@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Reference evidence review</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #edf2f5;
+        color: #183242;
+        font: 16px/1.4 system-ui;
+      }
+      header,
+      nav,
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.7rem;
+        align-items: center;
+        padding: 0.8rem 2vw;
+      }
+      header {
+        background: #133544;
+        color: white;
+      }
+      strong {
+        font-weight: 650;
+      }
+      header strong {
+        font-size: 1.23rem;
+      }
+      main {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 1rem;
+        margin: 0 2vw;
+      }
+      section,
+      article {
+        min-width: 0;
+        background: white;
+        padding: 1rem;
+        border-radius: 0.6rem;
+        border: 1px solid #cedbe0;
+      }
+      h1 {
+        font-size: 1.25rem;
+        margin: 0;
+      }
+      h2 {
+        font-size: 1.1rem;
+        margin: 0.8rem 0 0.25rem;
+      }
+      label {
+        display: block;
+        margin: 0.35rem 0;
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+        border: 1px solid #698591;
+        background: white;
+        color: inherit;
+        border-radius: 0.35rem;
+        padding: 0.35rem 0.55rem;
+        max-width: 100%;
+      }
+      textarea {
+        width: 100%;
+        min-height: 4em;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button {
+        background: #11655c;
+        color: white;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: auto;
+      }
+      #list {
+        max-width: 65vw;
+      }
+      #source {
+        overflow: auto;
+        max-height: 72vh;
+        background: #eee;
+      }
+      #sheet {
+        position: relative;
+        width: 100%;
+      }
+      img {
+        display: block;
+        width: 100%;
+      }
+      #region {
+        position: absolute;
+        outline: 3px solid #b64007;
+        background: #ee88231a;
+        pointer-events: none;
+      }
+      p {
+        margin: 0.4rem 0;
+        overflow-wrap: anywhere;
+        white-space: pre-line;
+      }
+      #why {
+        background: #fff3d8;
+        color: #784010;
+        padding: 0.45rem;
+      }
+      details {
+        margin: 0.5rem 0;
+      }
+      summary {
+        cursor: pointer;
+        color: #075e70;
+      }
+      fieldset {
+        margin: 0.6rem 0;
+        border: 1px solid #cedbe0;
+      }
+      #evidence button {
+        margin: 0.2rem 0.4rem 0.2rem 0;
+      }
+      #msg {
+        color: #9a3000;
+        font-weight: 600;
+      }
+      footer {
+        border-top: 1px solid #cddce0;
+        margin-top: 1rem;
+      }
+      footer input {
+        max-width: 14rem;
+      }
+      @media (max-width: 850px) {
+        main {
+          grid-template-columns: 1fr;
+        }
+        #source {
+          max-height: 48vh;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>Reference evidence review</strong><span>Research only · No product approval</span
+      ><span id="progress"></span>
+    </header>
+    <nav>
+      <button id="prev">Previous</button
+      ><select aria-label="Review item" id="list"></select
+      ><button id="next">Next</button>
+    </nav>
+    <main>
+      <section>
+        <h1 id="model"></h1>
+        <p id="position"></p>
+        <button id="smaller">Zoom out</button> <button id="larger">Zoom in</button>
+        <select id="page" aria-label="Original page"></select>
+        <div id="source">
+          <div id="sheet">
+            <img id="pdf" alt="Full original page" />
+            <div id="region"></div>
+          </div>
+        </div>
+        <p id="location"></p>
+      </section>
+      <article>
+        <p id="why"></p>
+        <div id="claim"></div>
+        <div id="evidence"></div>
+        <div id="others"></div>
+        <fieldset id="actions"><legend>Owner determination</legend></fieldset>
+        <div id="editor"></div>
+        <label>Reason or specific question<textarea id="reason"></textarea></label>
+        <button id="save">Record locally</button>
+        <p id="msg" role="alert"></p>
+      </article>
+    </main>
+    <footer>
+      <label>Reviewer <input id="who" /></label
+      ><label>Measured seconds <input type="number" min="0" id="seconds" /></label
+      ><label>Measured cost in micro-USD <input type="number" min="0" id="cost" /></label
+      ><label>Measurement basis <input id="basis" placeholder="Unknown if blank" /></label>
+      <label>Resume this queue <input type="file" id="resume" accept=".json" /></label
+      ><button id="export">Export research decisions</button>
+      <p>Nothing is sent. Export before closing. Unmeasured values remain unknown.</p>
+    </footer>
+    <script>
+      const data = __RESEARCH_DATA__;
+      const rows = data.queue.rows,
+        actions = {},
+        keys = Object.keys(rows).filter((k) => rows[k].reasons.length);
+      const el = (id) => document.getElementById(id);
+      function add(parent, tag, content = '') {
+        const t = document.createElement(tag);
+        t.textContent = content;
+        parent.appendChild(t);
+        return t;
+      }
+      let index = 0,
+        zoom = 1,
+        edit = null;
+      const current = () => rows[keys[index]];
+      function show(page, box) {
+        const im = el('pdf'),
+          r = el('region');
+        el('save').disabled = true;
+        im.onload = () => {
+          el('save').disabled = false;
+        };
+        im.onerror = () => {
+          el('msg').textContent = 'Missing rendered page. Reopen the sealed evidence.';
+        };
+        const nextPage = './' + current().publication + '-' + page + '.png';
+        if (im.getAttribute('src') === nextPage && im.naturalWidth) el('save').disabled = false;
+        else im.src = nextPage;
+        el('page').value = String(page);
+        r.hidden = !box;
+        if (box)
+          [r.style.left, r.style.top, r.style.width, r.style.height] = box.map(
+            (x) => x * 100 + '%',
+          );
+        if (box)
+          requestAnimationFrame(() => r.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+        el('location').textContent = box ? 'Highlighted area on page ' + page : 'Full page ' + page;
+      }
+      function details(parent, summary) {
+        const d = add(parent, 'details');
+        add(d, 'summary', summary);
+        return d;
+      }
+      function reading(parent, c) {
+        add(parent, 'h2', c.concept + ' · ' + c.subject);
+        for (const [key, x] of Object.entries(c)) {
+          if (['concept', 'evidence', 'subject'].includes(key)) continue;
+          add(parent, 'p', key + ' · ' + (Array.isArray(x) ? x.join(' · ') : x || '—'));
+        }
+        for (const e of c.evidence) {
+          const b = add(parent, 'button', 'Page ' + e.page + ' · ' + e.locator);
+          b.onclick = () => show(e.page, e.box);
+          add(parent, 'p', e.passage);
+        }
+      }
+      function editing(c) {
+        const root = el('editor');
+        root.replaceChildren();
+        edit = structuredClone(c);
+        if (!edit) return;
+        function field(obj, key, label = key) {
+          const f = add(add(root, 'label', label), 'textarea');
+          const a = Array.isArray(obj[key]);
+          f.value = a ? obj[key].join('\n') : obj[key];
+          f.oninput = () => {
+            obj[key] = a ? f.value.split('\n').filter(Boolean) : f.value;
+          };
+        }
+        for (const k of Object.keys(edit)) if (k !== 'evidence') field(edit, k);
+        for (const e of edit.evidence) {
+          add(root, 'strong', 'Evidence · page ' + e.page);
+          field(e, 'locator');
+          field(e, 'passage');
+        }
+      }
+      function progress() {
+        el('progress').textContent =
+          Object.keys(actions).length + ' of ' + keys.length + ' recorded';
+        for (const [i, k] of keys.entries()) {
+          const row = rows[k];
+          el('list').options[i].textContent =
+            (actions[k] ? '✓ ' : '') +
+            (i + 1) +
+            ' · ' +
+            row.binding.identity.model +
+            ' · ' +
+            (row.claim?.concept ?? 'Section sample');
+        }
+      }
+      function openRow(i) {
+        index = i;
+        el('prev').disabled = !i;
+        el('next').disabled = i + 1 === keys.length;
+        el('list').selectedIndex = i;
+        const r = current(),
+          c = r.claim,
+          prior = actions[keys[i]];
+        el('msg').textContent = '';
+        el('reason').value = prior?.reason ?? '';
+        el('model').textContent =
+          r.binding.identity.manufacturer + ' · ' + r.binding.identity.model;
+        el('position').textContent = 'Original PDF · ' + r.binding.pages + ' pages';
+        el('why').textContent = r.reasons.join(' · ');
+        for (const k of ['claim', 'others', 'editor', 'page']) el(k).replaceChildren();
+        for (let j = 1; j <= r.binding.pages; j++) add(el('page'), 'option', 'Page ' + j).value = j;
+        if (c) {
+          reading(el('claim'), c);
+          const d = details(el('others'), 'Reader evidence and challenge');
+          for (const [name, x] of Object.entries(r.readings)) {
+            add(d, 'strong', name);
+            reading(d, x);
+          }
+          for (const x of r.challenge) add(el('others'), 'p', x.category + ' · ' + x.reason);
+          for (const peer of r.related)
+            reading(
+              details(el('others'), 'Compare related reading'),
+              rows[r.publication + '-' + peer].claim,
+            );
+          show(c.evidence[0].page, c.evidence[0].box);
+        } else {
+          add(
+            el('claim'),
+            'p',
+            'Inspect the highlighted area for omitted statements. Confirm only if the sample needs no follow-up. Request clarification for a missed assertion.',
+          );
+          show(r.page, r.box);
+        }
+        for (const radio of document.querySelectorAll('input[name=action]')) {
+          radio.checked = prior?.action === radio.value;
+          radio.disabled = !c && radio.value === 'correct';
+        }
+        editing(prior?.correction);
+        progress();
+      }
+      for (const k of keys) add(el('list'), 'option');
+      for (const [value, label] of Object.entries({
+        confirm: 'Confirm',
+        correct: 'Correct',
+        insufficient: 'Insufficient evidence',
+        clarification: 'Request clarification',
+      })) {
+        const l = add(el('actions'), 'label');
+        const f = add(l, 'input');
+        f.type = 'radio';
+        f.name = 'action';
+        f.value = value;
+        l.append(' ' + label);
+        f.onchange = () => editing(value === 'correct' ? current().claim : null);
+      }
+      el('page').onchange = () => show(Number(el('page').value));
+      el('prev').onclick = () => openRow(index - 1);
+      el('next').onclick = () => openRow(index + 1);
+      el('list').onchange = () => openRow(el('list').selectedIndex);
+      function scale(x) {
+        zoom = Math.max(1, Math.min(5, x));
+        el('sheet').style.width = zoom * 100 + '%';
+      }
+      el('larger').onclick = () => scale(zoom + 0.5);
+      el('smaller').onclick = () => scale(zoom - 0.5);
+      el('save').onclick = () => {
+        const r = current(),
+          action = document.querySelector('input[name=action]:checked')?.value,
+          reason = el('reason').value.trim();
+        const warn = (x) => {
+          el('msg').textContent = x;
+        };
+        if (!action) return warn('Choose an action.');
+        if ((action !== 'confirm' || r.related?.length || r.challenge?.length) && !reason)
+          return warn('Explain the judgment or question.');
+        const c = edit ?? r.claim;
+        if (action === 'correct' && JSON.stringify(edit) === JSON.stringify(r.claim))
+          return warn('Enter the actual correction.');
+        if (
+          ['confirm', 'correct'].includes(action) &&
+          c &&
+          (c.subject !== r.binding.identity.model ||
+            c.uncertainty.trim() ||
+            c.kind === 'unavailable')
+        )
+          return warn(
+            'Hold uncertain or out-of-scope evidence, or correct the interpretation with evidence.',
+          );
+        actions[keys[index]] = { action, reason, correction: structuredClone(edit) };
+        progress();
+        warn('Recorded for export.');
+      };
+      el('resume').onchange = async () => {
+        try {
+          const file = el('resume').files[0],
+            saved = JSON.parse(await file.text());
+          if (
+            saved.queue !== data.digest ||
+            Object.keys(actions).length ||
+            !confirm('Load this matching work file for review?')
+          )
+            throw Error();
+          for (const [k, x] of Object.entries(saved.actions))
+            if (
+              !keys.includes(k) ||
+              !['confirm', 'correct', 'insufficient', 'clarification'].includes(x.action) ||
+              typeof x.reason !== 'string'
+            )
+              throw Error();
+          Object.assign(actions, saved.actions);
+          openRow(
+            Math.max(
+              0,
+              keys.findIndex((k) => !actions[k]),
+            ),
+          );
+        } catch {
+          el('msg').textContent = 'Use a matching export in a fresh queue.';
+        }
+      };
+      el('export').onclick = () => {
+        const reviewer = el('who').value.trim(),
+          get = (id) => (el(id).value === '' ? null : Number(el(id).value));
+        if (!reviewer) {
+          el('msg').textContent = 'Enter the reviewer identity.';
+          return;
+        }
+        const effort = {
+          seconds: get('seconds'),
+          micro_usd: get('cost'),
+          basis: el('basis').value.trim() || 'unmeasured',
+        };
+        const doc = { reviewer, effort, actions, queue: data.digest };
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(doc)], { type: 'application/json' }));
+        a.download = 'research-actions.json';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      };
+      openRow(0);
+    </script>
+  </body>
+</html>

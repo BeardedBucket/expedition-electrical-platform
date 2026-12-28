@@ -1713,3 +1713,9 @@ The [complete publication contract](HYBRID_INGESTION.md#complete-publication-exe
 Keep the complete paired request immutable. Only evidence under test may vary in an attributable comparison. A change from 30 A to 20 A at 960 W changes the requested bank point from 32 V to 48 V. A changed bank result under this input is a sensitivity result. Match the full project, supply, ordered equipment, configuration and point before counting any effect. An independent fixture reads the expected model column and nominal class separately from both admission and the software replay.
 
 A hold is an explicit decision to leave evidence missing. The operator may reuse its explanation only after an individual affirmative action. Nameplate charging current, delivery at the regulated voltage, configurable current and battery acceptance are separate. A personal correction, disputed interpretation or exception still requires its own reason. Keep the final scope approval distinct.
+
+## Independent research boundary
+
+[Reference preparation](REFERENCE_PREPARATION.md) consumes byte-bound historical request identities offline. No runtime, design, review or approval code depends on the study. Evidence is read in separate fresh contexts with a disclosure barrier before challenge. A research determination concerns the measurement baseline only. Freeze its exact provenance, sampling, owner decisions and unresolved exclusions separately from production content. A successor comparison changes the schedule commitment even when every individual payload remains identical.
+
+An HTML reader can identify an asset already catalogued as unavailable. Preserve one canonical exclusion per known URI. An exact repeat can explain incomplete coverage for transport sequencing. Preserve every unrecognized report and all page, parsing, status and truncation failures independently. No transport disposition grants coverage or product authority.

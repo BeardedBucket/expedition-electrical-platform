@@ -224,3 +224,11 @@ class OwnerReviewTest(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 build(checkout, run, plan)
         self.assertEqual(verify(run / 'handoff', (self.head, self.tree))['members'], 5)
+
+
+# The contributor and hosted packaging gate also owns the offline research
+# lifecycle. A clean reader package must never become an authority channel.
+def load_tests(loader, tests, pattern):
+    from test_reference_inventory import ReferenceInventoryTest
+    tests.addTests(loader.loadTestsFromTestCase(ReferenceInventoryTest))
+    return tests

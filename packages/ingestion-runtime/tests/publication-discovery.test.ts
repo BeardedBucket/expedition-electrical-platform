@@ -227,6 +227,14 @@ it('separates coverage, truncation and unknown billing, never redispatching a st
     (await runPublicationDiscovery(f.inputs, f.terms, undefined, f.ledger, send, sink)).status,
   ).toBe('disabled');
   expect((await submit({ ...f.terms, project: 'other' })).status).toBe('scope_changed');
+  // New scoring evidence invalidates an earlier grant even with identical
+  // manufacturer bytes, model, request limits and transition history.
+  const successor = { ...f.terms, comparison: sha('separately sealed reference') };
+  const next = discoverySchedule(f.inputs, successor);
+  expect(next.plans[0]!.hash).toBe(f.plan.hash);
+  expect(next.digest).not.toBe(f.grant.authorization);
+  expect((await submit(successor)).status).toBe('scope_changed');
+  expect(sends).toBe(0);
   expect((await submit(f.terms, { ...f.grant, available_micro_usd: 0 })).status).toBe(
     'insufficient_capacity',
   );
@@ -318,6 +326,62 @@ it('preserves original markup and binds exact assets without fetching links', as
   ).rejects.toThrow();
   expect(() => planPublication(m, 2048)).toThrow();
   expect(() => planPublication(m, 100000)).toThrow();
+});
+
+it('separates exact catalogued asset reports from new gaps [assetgap]', async ({ task }) => {
+  const known = 'https://example.test/missing.png';
+  async function exercise(omissions: string[], coverage = 'incomplete') {
+    const f = await fixture();
+    const bytes = Buffer.from('<img src="missing.png">');
+    const capture = {
+      ...f.p.captures[0]!,
+      content_digest: 'sha256:' + sha(bytes.toString()),
+      media_type: 'text/html',
+      final_uri: 'https://example.test/index',
+    };
+    const material = await discoveryMaterial(f.p.intake, capture, bytes);
+    const inputs = [{ material, output: 12288 }],
+      plan = discoverySchedule(inputs, f.terms);
+    const raw = f.reply(
+      [{ ...sample, citations: [{ location: 'html', quote: reading, region: '' }] }],
+      {},
+      { coverage, omissions, inspected: ['html'] },
+    );
+    const trial = await runPublicationDiscovery(
+      inputs,
+      f.terms,
+      { ...f.grant, authorization: plan.digest },
+      f.ledger,
+      async () => raw,
+      sink,
+    );
+    expect(trial.steps[0]?.packet?.coverage).toBe('incomplete');
+    return trial.status;
+  }
+  const observed = {
+    known: await exercise([known]),
+    repeated: await exercise(['Image outside retained material: ' + known, known]),
+    unreported: await exercise([]),
+    mixed: await exercise([known, 'unreadable table']),
+    similar: await exercise([known + '?edited'], 'complete'),
+  };
+  expect(observed).toEqual({
+    known: 'settled',
+    repeated: 'settled',
+    unreported: 'incomplete',
+    mixed: 'incomplete',
+    similar: 'incomplete',
+  });
+  recordProof(
+    task,
+    'assetgap',
+    Object.entries(observed).map(([id, result]) => ({
+      scenario: 'html',
+      id,
+      result,
+      evidence: [known, id],
+    })),
+  );
 });
 
 it('rechecks the next request against the settled batch and stops before exceeding it', async () => {

@@ -165,3 +165,7 @@ Require a single authorized human approval followed by auditable admission and a
 ## PR #91 discovery readiness
 
 Prepare whole publications, controls, independent scoring references, asset gaps, signed implementation, sequential accounting rehearsal and one scoped owner decision with separate historical transition authority. The next evidence is an owner-authorized independent reading, conditional on the frozen terms. Preserve provider-free design, the single human review, separate software comparison, stricter policies and the original adverse controls. Use measured results before changing extraction strategy. Experimental readiness does not require closing unrelated designs and grants no milestone acceptance.
+
+## Independent reference prerequisite for discovery comparison
+
+Within the existing integrated gate prepare clean inputs, seal two independent rendered first reads per product, challenge them, inspect a consolidated exception and sample queue, then seal the resulting strata. Require renewed commitment and authorization before the independent experiment. Preserve earlier sample audits as historical development controls. This step creates no new acceptance gate, provider requirement, blind credit or product approval. See [reference preparation](REFERENCE_PREPARATION.md).

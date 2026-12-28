@@ -18,6 +18,7 @@ import type { Ledger, Ticket, AccountingReport } from './accounting-journal.js';
 import { pricedResponse } from './openai-interpretation.js';
 import { uniqueResponse } from './interpretation-provider.js';
 import {
+  withinDeclaredCoverage,
   planPublication,
   readerModel,
   readPublicationResponse,
@@ -233,7 +234,7 @@ export async function runPublicationDiscovery(
       step.state = statement = after;
       step.packet = readPublicationResponse({ manifest, plan, hash }, raw);
       if (step.packet.coverage === 'failed') return stop('unusable');
-      if (body.status !== 'completed' || step.packet.omissions.length !== manifest.missing.length)
+      if (body.status !== 'completed' || !withinDeclaredCoverage(step.packet, manifest))
         return stop('incomplete');
     } catch {
       // Never persist exception text. It can contain headers or raw material.

@@ -120,3 +120,7 @@ Use the [single review contract](docs/ARCHITECTURE.md#single-human-review-and-au
 ### Reader and comparison regressions
 
 Run the publication discovery, document reader, provider and accounting suites together, then the full built operator lifecycle. The publication test uses a local transport, a real attachment and an isolated journal. Run it without provider credentials. Check the working UI for explicit unresolved evidence acknowledgments, the separate consent and the retained verification receipt. The registered current crossover detects false attribution. Verify that a changed condition fails a separately authored semantic check even if approval and verification agree. Include the request manifests and coverage gaps in private continuation records.
+
+## Independent reference controls
+
+Run the ordinary Python archive test command above. It discovers the fictional research lifecycle through test_owner_review.load_tests. Run the publication-discovery Vitest file without name filters for the registered catalogued-asset and commitment controls. Use [the offline research procedure](docs/REFERENCE_PREPARATION.md) for any comparative inventory. Preserve independent first reads, strictly limited packet contents, raw positions and sample selection. Never import study output into a product. Keep optional Poppler rendering in the research workflow outside ordinary builds and deterministic design.

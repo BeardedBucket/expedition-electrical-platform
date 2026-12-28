@@ -247,8 +247,14 @@ export function readPublicationResponse(plan: PublicationPlan, raw: string) {
   )
     omissions.push('Incomplete or unexpected page or asset inventory');
   if (!v.findings.length) omissions.push('No reported findings');
-  if (v.coverage !== 'complete') omissions.push('Reader reports incomplete coverage');
-  omissions.push(...v.omissions);
+  // Keep declared exclusions once. Only an exact URI or our exact inventory
+  // label can explain an incomplete report. Free prose, changed query
+  // strings and missing inspected pages always remain separate gaps.
+  const known = new Set(plan.manifest.missing.flatMap(({ uri }) => [uri, missingLabel(uri)]));
+  const additional = v.omissions.filter((reason) => !known.has(reason));
+  if (v.coverage !== 'complete' && (!v.omissions.length || additional.length))
+    omissions.push('Reader reports incomplete coverage');
+  omissions.push(...additional);
   const findings: DiscoveryFinding[] = [];
   for (const f of v.findings) {
     if (
@@ -290,8 +296,7 @@ export function readPublicationResponse(plan: PublicationPlan, raw: string) {
   }
   if (omissions.some((x) => !x.trim())) return failed('Unspecified omission');
   // Linked HTML visuals outside the supplied set are explicit coverage gaps.
-  for (const gap of plan.manifest.missing)
-    omissions.push('Image outside retained material: ' + gap.uri);
+  for (const gap of plan.manifest.missing) omissions.push(missingLabel(gap.uri));
   return {
     id: binding.packet,
     revision: 0,
@@ -300,4 +305,20 @@ export function readPublicationResponse(plan: PublicationPlan, raw: string) {
     findings,
     omissions,
   } satisfies DiscoveryPacket;
+}
+
+const missingLabel = (uri: string) => 'Image outside retained material: ' + uri;
+
+// Coverage and authority remain incomplete for a catalogued exclusion.
+// Transport may advance only if the complete discrepancy set is accounted for.
+export function withinDeclaredCoverage(
+  packet: DiscoveryPacket,
+  manifest: PublicationPlan['manifest'],
+) {
+  const expected = manifest.missing.map((x) => missingLabel(x.uri));
+  return (
+    packet.coverage === (expected.length ? 'incomplete' : 'complete') &&
+    packet.omissions.length === expected.length &&
+    expected.every((reason, i) => packet.omissions[i] === reason)
+  );
 }

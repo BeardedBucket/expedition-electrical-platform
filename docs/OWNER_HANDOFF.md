@@ -151,3 +151,7 @@ Include the human decision and selected scope, the unverified admission receipt 
 ## Complete publication readiness
 
 Include the frozen A through D arms, exact plan and wire digests, attachment readback, absent assets, input comparisons, costs in integer units, stop conditions, historical prefix rehearsal and separate transfer and transition decisions. Keep restricted publication bytes and unredacted request bodies in the private archive. Give portable manifests, byte counts, locators and a reconstruction recipe. Preserve raw replies and failures before scoring. Report exact coverage, semantic counterexamples and unmatched variations. Offline receipts have no live effectiveness or billing credit. A ready experiment can coexist with an incomplete integrated milestone.
+
+## Independent research handoff
+
+For an explicitly authorized local reference preparation include each original as a separate clean reader ZIP inside the private owner ZIP. This narrow local packaging instruction applies only to the selected publications. Keep the two-file outer folder. Check exact member allowlist, neutral identity, instructions, PDF bytes, page count, signed plan and individual request binding. Keep acquisition failures, previous commitments, permissions, sampling, challenge and owner context outside reader ZIPs. Disclose incomplete stages, access limits and next permissions. Never send the full owner archive to a reader. Keep restricted publications private. External transfer requires separate explicit authority.

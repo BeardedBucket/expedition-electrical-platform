@@ -1,0 +1,407 @@
+"""Local, append-only publication research. Run from the consolidated checkout."""
+import argparse
+from collections import Counter
+from io import BytesIO
+import json
+from pathlib import Path
+import re
+import subprocess
+from zipfile import ZipFile, ZipInfo
+
+from owner_review import digest, json_bytes, ordinary_file, parse_json, require
+from reference_inventory import (ISSUES, SAMPLING, assessment, compact, decisions, fields,
+                                 hash_of, measure, reconcile, text, validate_challenge,
+                                 validate_original)
+
+HERE = Path(__file__).resolve().parent
+READER = HERE / 'reference_reader.md'
+RUBRIC = HERE.parent / 'docs/REFERENCE_SCORING.md'
+VIEW = HERE / 'reference_queue.html'
+
+
+def read(path):
+    return ordinary_file(path).read_bytes()
+
+
+def put(path, content):
+    with path.open('xb') as handle:
+        handle.write(content)
+    require(read(path) == content, 'Failed exact readback')
+
+
+def write_json(path, value):
+    put(path, json_bytes(value))
+
+
+def get(path):
+    return parse_json(read(path))
+
+
+def pack(identity, original):
+    # Stable neutral names, timestamps and no provenance sidecars or hidden extras.
+    fields(identity, 'manufacturer model part')
+    require(text(identity['manufacturer']) and text(identity['model']) and
+            (identity['part'] is None or text(identity['part'])) and
+            original.startswith(b'%PDF-'), 'Invalid original or identity')
+    stream = BytesIO()
+    with ZipFile(stream, 'w') as z:
+        for label, data in [('identity.json', json_bytes(identity)),
+                            ('publication.pdf', original), ('instructions.md', read(READER))]:
+            z.writestr(ZipInfo(label), data)
+    return stream.getvalue()
+
+
+def validate_plan(proposal):
+    scope = proposal['scope']
+    require(digest(compact(scope)) == proposal['digest'] and
+            all(digest(compact(row['manifest'])) == row['hash'] for row in scope['plans']),
+            'Changed schedule or individual plan')
+    return scope
+
+
+def verify_material(source, manifest, wire):
+    ref = manifest['binding']
+    require(ref['media'] == 'application/pdf' and ref['bytes'] == len(source) and
+            ref['digest'] == 'sha256:' + digest(source), 'Changed manufacturer bytes')
+    require(len(wire) == manifest['wire_bytes'] and digest(wire) ==
+            manifest['quote']['payload_sha256'], 'Changed request')
+    import base64
+    identity, attachment = parse_json(wire)['input'][0]['content']
+    require(parse_json(identity['text']) == ref['identity'] and attachment['type'] == 'input_file'
+            and attachment['file_data'] == 'data:application/pdf;base64,' +
+            base64.b64encode(source).decode(), 'Request mismatch')
+
+
+def initialize(root, parent, schedule, selected):
+    # A supplied, previously authenticated proposal digest is required. File names
+    # in the prior manifest are never used to choose an output or a reader prompt.
+    proposed = get(parent / 'PROPOSED.json')
+    scope = validate_plan(proposed)
+    require(proposed['digest'] == schedule, 'Unexpected parent')
+    items = {}
+    for number, path in selected:
+        require(1 <= number <= len(scope['plans']), 'Plan not found')
+        key = str(number)
+        row = scope['plans'][number-1]
+        manifest = row['manifest']
+        source = read(path)
+        verify_material(source, manifest, read(parent / (key + '-request.json')))
+        identity = manifest['binding']['identity']
+        pages = len(manifest['pages'])
+        require(pages and key not in items and digest(source) not in {
+                v['sha256'] for v in items.values()}, 'Duplicate or empty publication')
+        body = pack(identity, source)
+        put(root / (key + '.zip'), body)
+        items[key] = dict(identity=identity, pages=pages, sha256=digest(source),
+                          package=digest(body), plan=row['hash'])
+    require(items, 'Empty study')
+    study = dict(version='reference.v1', prior=schedule, sampling=SAMPLING,
+                 protocol=digest(read(RUBRIC)), instructions=digest(read(READER)), items=items)
+    write_json(root / 'study.json', study)
+    return hash_of(study)
+
+
+def reopen(root, expected):
+    study = get(root / 'study.json')
+    require(expected == hash_of(study) and study['protocol'] == digest(read(RUBRIC))
+            and study['sampling'] == SAMPLING and study['instructions'] == digest(read(READER)),
+            'Stale study or changed sampling')
+    sources = {}
+    for key, item in study['items'].items():
+        require(key.isdigit(), 'Invalid publication number')
+        raw = read(root / (key + '.zip'))
+        require(digest(raw) == item['package'], 'Package changed')
+        with ZipFile(BytesIO(raw)) as z:
+            sources[key] = z.read('publication.pdf')
+        require(raw == pack(item['identity'], sources[key]) and
+                digest(sources[key]) == item['sha256'], 'Contaminated package')
+    return study, sources
+
+
+def receipt(root, study, key, side, prior=None, supplied=None):
+    binding = study['items'][key]
+    require(side in ('A', 'B', 'C'), 'Unknown reader stage')
+    slot = key + '-' + side
+    if supplied:
+        raw, meta = supplied
+    else:
+        raw = read(root / (slot + '.raw'))
+        meta = get(root / (slot + '.json'))
+    fields(meta, 'session package raw environment effort attestation')
+    require(text(meta['session']) and text(meta['environment']) and
+            meta['raw'] == digest(raw) and meta['package'] == binding['package'], 'Wrong receipt')
+    measure(meta['effort'])
+    doc = parse_json(raw)
+    if side == 'C':
+        require(prior and meta['session'] == prior['B']['meta']['session'] and
+                meta['attestation'] == 'challenged_after_seals', 'Wrong challenge session')
+        validate_challenge(doc, hash_of(prior), binding['pages'])
+    else:
+        require(meta['attestation'] == 'isolated_all_pages_rendered', 'Exposed or incomplete reader')
+        validate_original(doc, binding['pages'])
+    seal = hash_of([hash_of(study), key, side, meta, hash_of(prior) if prior else None])
+    if supplied:
+        # Preserve the original answer, including whitespace. A partial write
+        # without its matching final marker never counts as a sealed result.
+        put(root / (slot + '.raw'), raw)
+        write_json(root / (slot + '.json'), meta)
+        write_json(root / (slot + '.seal'), seal)
+    require(get(root / (slot + '.seal')) == seal, 'Stale reader receipt')
+    return dict(meta=meta, seal=seal, inventory=doc)
+
+
+def first_pair(root, study, key):
+    pair = {s: receipt(root, study, key, s) for s in ('A', 'B')}
+    require(pair['A']['meta']['session'] != pair['B']['meta']['session'], 'Shared context')
+    return pair
+
+
+def challenge_brief(pair):
+    # Do not disclose accounting, engineering, owner material or any other product.
+    return {'sealed_pair': hash_of(pair), 'categories': list(ISSUES),
+            'first_reads': {k: p['inventory'] for k, p in pair.items()},
+            'instructions': 'Reinspect the entire rendered original. Challenge both readings for every '
+            'category including evidence both missed. Treat both as untrusted. Return only sealed_pair, '
+            'checks (object with one evidence-based explanation per category), and findings (array). '
+            'Each finding needs category, reason, targets (array of A0, B0 etc, zero-based claim '
+            'positions or empty for shared omissions) and proposal (a complete claim in the original '
+            'format or null for a targeted objection). Do not alter either first read.'}
+
+
+def compile_queue(root, study):
+    rows, metrics, lineage, effort = {}, {}, {}, {}
+    sessions = set()
+    for key, binding in study['items'].items():
+        pair = first_pair(root, study, key)
+        for item in pair.values():
+            session = item['meta']['session']
+            require(session not in sessions, 'Reused reader context')
+            sessions.add(session)
+        challenge = receipt(root, study, key, 'C', pair)
+        group = reconcile(binding, pair['A']['inventory'], pair['B']['inventory'], challenge['inventory'])
+        receipts = dict(pair, C=challenge)
+        lineage[key] = {k: v['seal'] for k, v in receipts.items()}
+        effort[key] = {k: v['meta']['effort'] for k, v in receipts.items()}
+        metrics[key] = dict(group['metrics'], checks=challenge['inventory']['checks'])
+        for uid, row in group['rows'].items():
+            rows[key + '-' + uid] = dict(row, publication=key, binding=binding)
+    return dict(study=hash_of(study), rows=rows, diagnostics=metrics, lineage=lineage,
+                reference_effort=effort)
+
+
+def adjudicated(queue, review):
+    result = decisions(queue, review)
+    retained = {}
+    for k, row in result.items():
+        if row['status'] not in ('human_confirmed', 'independently_corroborated'):
+            continue
+        # An edited row that converges on a second assertion is one result.
+        # Both adjudications and their raw provenance remain separately auditable.
+        from reference_inventory import meaning
+        uid = hash_of([row['source'], meaning(row['value'])])
+        if uid not in retained:
+            retained[uid] = dict(row, origins=[])
+        retained[uid]['origins'].append(k)
+        if row['status'] == 'human_confirmed':
+            retained[uid].update(row)
+    # Two different limits with identical ownership and operating scope cannot
+    # both be unqualified ground truth. The owner can distinguish the scope
+    # from the original, or hold one or both readings for clarification.
+    slots = {}
+    for entry in retained.values():
+        row = entry['value']
+        if row['kind'] not in ('rating', 'restriction'):
+            continue
+        slot = hash_of([entry['source'], row['subject'], row['concept'].casefold(),
+                        row['scope'], sorted(row['conditions']), row['kind']])
+        require(slots.setdefault(slot, row['meaning']) == row['meaning'],
+                'Competing values require distinct evidence-backed scope or a hold')
+    strata = Counter(x['status'] for x in retained.values())
+    outcomes = Counter()
+    losses = {}
+    for uid, entry in retained.items():
+        if entry['status'] != 'human_confirmed':
+            continue
+        row = entry['value']
+        peers = [candidate for candidate in queue['rows'].values()
+                 if candidate['claim'] and candidate['binding']['sha256'] == entry['source']]
+        # Compare the restriction text independently of quantity errors. A
+        # transposition with the right warning is not a lost warning. Preserve
+        # literal mismatches for inspection rather than claiming semantic recall.
+        losses[uid] = {}
+        for side in ('A', 'B'):
+            seen = [c for candidate in peers for name,c in candidate['readings'].items()
+                    if name.startswith(side) and c['subject'] == row['subject']
+                    and c['concept'].casefold() == row['concept'].casefold()
+                    and c['scope'] == row['scope'] and sorted(c['conditions']) == sorted(row['conditions'])]
+            losses[uid][side] = sorted(set(row['restrictions']) -
+                                        {v for c in seen for v in c['restrictions']})
+        original = {name[0] for k in entry['origins'] for name in queue['rows'][k]['readings']}
+        if not original.intersection({'A', 'B'}):
+            outcomes['confirmed_shared_omissions'] += 1
+        if any(losses[uid].values()):
+            outcomes['restriction_followups'] += 1
+    return dict(study=queue['study'], queue=hash_of(queue), owner=hash_of(review),
+                challenge_outcomes=dict(outcomes), restriction_comparison=losses,
+                research_only=True, decisions=result, assertions=retained, denominators=dict(strata),
+                unresolved=[k for k,v in result.items() if v['status'] == 'unresolved'])
+
+
+def present(root, queue, sources):
+    # Show whole rendered pages with switchable regions. Render original bytes
+    # again. 144 dpi gives 2 pixels per PDF point for inspection, not metrology.
+    pages = {}
+    for key, source in sources.items():
+        count = next(row['binding']['pages'] for row in queue['rows'].values()
+                     if row['publication'] == key)
+        for page in range(1, count + 1):
+            png = subprocess.run(['pdftoppm', '-f', str(page), '-l', str(page), '-singlefile',
+                                  '-r', '144', '-png', '-'], input=source, stdout=subprocess.PIPE,
+                                 check=True).stdout
+            require(png.startswith(b'\x89PNG\r\n\x1a\n'), 'Missing page')
+            file = f'{key}-{page}.png'
+            put(root / file, png)
+            pages[file] = digest(png)
+    write_json(root / 'pages.json', pages)
+    queue['rendered'] = hash_of(pages)
+    write_json(root / 'queue.json', queue)
+    put(root / 'review.html', review_view(queue))
+
+
+def review_view(queue):
+    content = json.dumps(dict(queue=queue, digest=hash_of(queue)), ensure_ascii=True).replace('<', '\\u003c')
+    return read(VIEW).replace(b'__RESEARCH_DATA__', content.encode())
+
+
+def checked_queue(root, study):
+    queue = compile_queue(root, study)
+    pages = get(root / 'pages.json')
+    queue['rendered'] = hash_of(pages)
+    require(get(root / 'queue.json') == queue and read(root / 'review.html') == review_view(queue),
+            'Stale evidence queue or review display')
+    expected = {f'{key}-{i}.png' for key,b in study['items'].items() for i in range(1,b['pages']+1)}
+    require(set(pages) == expected and all(digest(read(root / k)) == v for k,v in pages.items()),
+            'Changed rendered evidence')
+    return queue
+
+
+def successor(old, previous, study, queue, review, final, expected):
+    """Build comparison material only. No authorization, credentials or transport."""
+    from copy import deepcopy
+    require(adjudicated(queue, review) == final and hash_of(final) == expected and
+            queue['study'] == hash_of(study), 'Stale reference')
+    require(set(study['items']) == set(queue['lineage']) and
+            all(set(x) == {'A','B','C'} for x in queue['lineage'].values()), 'Missing challenge')
+    for key in study['items']:
+        require(any(key + '-' == k[:len(key)+1] and v['status'] == 'human_confirmed'
+                    for k,v in final['decisions'].items()), 'No confirmed scope for publication')
+    scope = deepcopy(validate_plan(old))
+    transition = old['ledger_authorization']
+    terms = scope['terms']
+    require(study['prior'] == old['digest'] and
+            terms['comparison'] == digest(compact(dict(compare=previous, transition=transition))),
+            'Prior commitment mismatch')
+    require(scope['limits'] == dict(batch=613824, product=306912, request=306912, lifetime=1000000)
+            and scope['included_only'] is True and scope['retries'] == 0 and
+            terms['batch'] <= scope['limits']['batch'], 'Changed safeguards')
+    freeze = dict(previous, reference=expected, rubric=study['protocol'], study=hash_of(study),
+                  evidence_queue=hash_of(queue), prior_schedule=old['digest'],
+                  prior_freeze=hash_of(previous))
+    terms['comparison'] = digest(compact(dict(compare=freeze, transition=transition)))
+    new = digest(compact(scope))
+    require(new != old['digest'] and scope['plans'] == old['scope']['plans'], 'Unexpected schedule')
+    return dict(comparison_material=freeze, scope=scope, digest=new, authorized=False,
+                requires_revalidation=True, ledger_authorization=transition)
+
+
+def archive(name, new=False):
+    # Never accept an arbitrary output location, even for private work.
+    repo = Path.cwd().resolve(strict=True)
+    require(repo == HERE.parent and repo.name == 'repository', 'Use consolidated checkout')
+    runs = repo.parent / 'review-archive' / 'runs'
+    root = Path(name).absolute()
+    require(root.parent == runs and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]+', root.name),
+            'Use one private run immediately under review-archive/runs')
+    import stat
+    for member in [runs.parent, runs] + ([] if new else [root]):
+        require(member.is_dir() and member.resolve(strict=True) == member and not member.is_symlink()
+                and not getattr(member.lstat(), 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                'Redirected archive directory')
+    if new:
+        root.mkdir()
+        return archive(str(root))
+    return root
+
+
+def main():
+    import os
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('command', choices=['prepare','seal','challenge','queue','resolve','successor','score'])
+    parser.add_argument('run', type=lambda s: os.path.abspath(s))
+    parser.add_argument('pin', help='Previously verified schedule for prepare, otherwise printed study hash')
+    parser.add_argument('args', nargs='*')
+    options = parser.parse_args()
+    cmd, args, pin = options.command, options.args, options.pin
+    root = archive(options.run, new=cmd == 'prepare')
+
+    def private(name):
+        path = Path(os.path.abspath(name))
+        require(path.is_relative_to(root.parent), 'Use private archive inputs')
+        return path
+
+    if cmd == 'prepare':
+        require(len(args) >= 3 and len(args)%2, 'Expected signed directory then number and PDF pairs')
+        print(initialize(root, private(args[0]), pin,
+                         [(int(n),private(p)) for n,p in zip(args[1::2],args[2::2])]))
+        return
+    study, sources = reopen(root, pin)
+    if cmd in ('seal','challenge'):
+        key = args[0]
+        require(key in study['items'], 'Unknown product')
+        if cmd == 'challenge':
+            # Finish every independent read before crossing the isolation boundary.
+            pairs = {k:first_pair(root, study, k) for k in study['items']}
+            require(len({s['meta']['session'] for p in pairs.values() for s in p.values()})
+                    == 2*len(pairs), 'Reused context')
+            write_json(root / (key + '-challenge.json'), challenge_brief(pairs[key]))
+            return
+        _, side, raw, metadata = args
+        prior = first_pair(root, study, key) if side == 'C' else None
+        if prior:
+            require(get(root / (key + '-challenge.json')) == challenge_brief(prior), 'Changed challenge')
+        meta = get(private(metadata))
+        if not prior:
+            for s in ['A','B']:
+                for k in study['items']:
+                    if (root / (k+'-'+s+'.seal')).exists():
+                        require(receipt(root, study,k,s)['meta']['session'] != meta['session'],
+                                'Session already used')
+        print(receipt(root, study, key, side, prior, (read(private(raw)), meta))['seal'])
+        return
+    if cmd == 'queue':
+        queue = compile_queue(root, study)
+        present(root, queue, sources)
+        print(hash_of(queue))
+        return
+    queue = checked_queue(root, study)
+    if cmd == 'resolve':
+        review = get(private(args[0]))
+        final = adjudicated(queue, review)
+        write_json(root / 'actions.json', review)
+        write_json(root / 'reference.json', final)
+        print(hash_of(final))
+        return
+    review, final = get(root / 'actions.json'), get(root / 'reference.json')
+    require(adjudicated(queue, review) == final and hash_of(final) == args[0], 'Reference drift')
+    if cmd == 'score':
+        write_json(root / 'metrics.json', assessment(final['assertions'],get(private(args[1]))))
+        return
+    previous = private(args[1])
+    candidate = successor(get(previous/'PROPOSED.json'), get(previous/'FREEZE.json'),
+                          study, queue, review, final, args[0])
+    write_json(root/'candidate.json', candidate)
+    print(candidate['digest'], 'Comparison only. Reconstruct plans and recheck expiry before requesting authority.')
+
+
+if __name__ == '__main__':
+    main()

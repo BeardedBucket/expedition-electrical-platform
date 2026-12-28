@@ -320,7 +320,17 @@ const publication: Expectations = {
     unmatched: false,
   },
 };
+const assetgap: Expectations = {
+  html: {
+    known: 'settled',
+    repeated: 'settled',
+    unreported: 'incomplete',
+    mixed: 'incomplete',
+    similar: 'incomplete',
+  },
+};
 export const obligations = {
+  assetgap,
   publication,
   automatic,
   visual,
