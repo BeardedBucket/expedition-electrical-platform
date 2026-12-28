@@ -184,6 +184,7 @@
       </section>
       <article>
         <p id="why"></p>
+        <div id="choices"></div>
         <div id="claim"></div>
         <div id="evidence"></div>
         <div id="others"></div>
@@ -201,6 +202,7 @@
       ><label>Measurement basis <input id="basis" placeholder="Unknown if blank" /></label>
       <label>Resume this queue <input type="file" id="resume" accept=".json" /></label
       ><button id="export">Export research decisions</button>
+      <details id="sampled"><summary id="counts"></summary></details>
       <p>Nothing is sent. Export before closing. Unmeasured values remain unknown.</p>
     </footer>
     <script>
@@ -247,7 +249,7 @@
         add(d, 'summary', summary);
         return d;
       }
-      function reading(parent, c) {
+      function reading(parent, c, auditPublication) {
         add(parent, 'h2', c.concept + ' · ' + c.subject);
         for (const [key, x] of Object.entries(c)) {
           if (['concept', 'evidence', 'subject'].includes(key)) continue;
@@ -255,7 +257,15 @@
         }
         for (const e of c.evidence) {
           const b = add(parent, 'button', 'Page ' + e.page + ' · ' + e.locator);
-          b.onclick = () => show(e.page, e.box);
+          if (auditPublication) {
+            b.textContent += ' · Open full sheet';
+            b.onclick = () =>
+              window.open(
+                './' + auditPublication + '-' + e.page + '.png',
+                '_blank',
+                'noopener,noreferrer',
+              );
+          } else b.onclick = () => show(e.page, e.box);
           add(parent, 'p', e.passage);
         }
       }
@@ -293,6 +303,13 @@
             (row.claim?.concept ?? 'Section sample');
         }
       }
+      function selection() {
+        return document.querySelector('input[name=option]:checked')?.value ?? null;
+      }
+      function selectedClaim() {
+        const r = current();
+        return r.alternatives ? r.alternatives[selection()] : r.claim;
+      }
       function openRow(i) {
         index = i;
         el('prev').disabled = !i;
@@ -307,10 +324,33 @@
           r.binding.identity.manufacturer + ' · ' + r.binding.identity.model;
         el('position').textContent = 'Original PDF · ' + r.binding.pages + ' pages';
         el('why').textContent = r.reasons.join(' · ');
-        for (const k of ['claim', 'others', 'editor', 'page']) el(k).replaceChildren();
+        for (const k of ['choices', 'claim', 'others', 'editor', 'page']) el(k).replaceChildren();
         for (let j = 1; j <= r.binding.pages; j++) add(el('page'), 'option', 'Page ' + j).value = j;
         if (c) {
-          reading(el('claim'), c);
+          if (r.alternatives) {
+            add(
+              el('choices'),
+              'strong',
+              'Disputed evidence · select one reading or hold the whole question',
+            );
+            for (const [key, candidate] of Object.entries(r.alternatives)) {
+              const label = add(el('choices'), 'label');
+              const f = add(label, 'input');
+              f.type = 'radio';
+              f.name = 'option';
+              f.value = key;
+              f.checked = prior?.selection === key;
+              label.append('Use this interpretation');
+              reading(el('choices'), candidate);
+              f.onchange = () => {
+                editing(null);
+                for (const a of document.querySelectorAll('[name=action]')) a.checked = false;
+                el('reason').value = '';
+                el('msg').textContent = '';
+                show(candidate.evidence[0].page, candidate.evidence[0].box);
+              };
+            }
+          } else reading(el('claim'), c);
           const d = details(el('others'), 'Reader evidence and challenge');
           for (const [name, x] of Object.entries(r.readings)) {
             add(d, 'strong', name);
@@ -322,13 +362,18 @@
               details(el('others'), 'Compare related reading'),
               rows[r.publication + '-' + peer].claim,
             );
-          show(c.evidence[0].page, c.evidence[0].box);
+          const focus = selectedClaim() ?? c;
+          show(focus.evidence[0].page, focus.evidence[0].box);
         } else {
           add(
             el('claim'),
             'p',
             'Inspect the highlighted area for omitted statements. Confirm only if the sample needs no follow-up. Request clarification for a missed assertion.',
           );
+          for (const [side, items] of Object.entries(r.absences)) {
+            for (const item of items)
+              add(el('claim'), 'p', side + ' · ' + item.locator + ' · ' + item.reason);
+          }
           show(r.page, r.box);
         }
         for (const radio of document.querySelectorAll('input[name=action]')) {
@@ -351,7 +396,17 @@
         f.name = 'action';
         f.value = value;
         l.append(' ' + label);
-        f.onchange = () => editing(value === 'correct' ? current().claim : null);
+        f.onchange = () => {
+          if (current().alternatives && ['confirm', 'correct'].includes(value) && !selection()) {
+            f.checked = false;
+            el('msg').textContent = 'Select a reading first or hold the question.';
+            return;
+          }
+          if (['clarification', 'insufficient'].includes(value)) {
+            for (const choice of document.querySelectorAll('[name=option]')) choice.checked = false;
+          }
+          editing(value === 'correct' ? selectedClaim() : null);
+        };
       }
       el('page').onchange = () => show(Number(el('page').value));
       el('prev').onclick = () => openRow(index - 1);
@@ -371,10 +426,15 @@
           el('msg').textContent = x;
         };
         if (!action) return warn('Choose an action.');
-        if ((action !== 'confirm' || r.related?.length || r.challenge?.length) && !reason)
+        if (
+          (action !== 'confirm' || r.alternatives || r.related?.length || r.challenge?.length) &&
+          !reason
+        )
           return warn('Explain the judgment or question.');
-        const c = edit ?? r.claim;
-        if (action === 'correct' && JSON.stringify(edit) === JSON.stringify(r.claim))
+        const c = edit ?? selectedClaim();
+        if (r.alternatives && ['confirm', 'correct'].includes(action) && !selection())
+          return warn('Select a reading.');
+        if (action === 'correct' && JSON.stringify(edit) === JSON.stringify(selectedClaim()))
           return warn('Enter the actual correction.');
         if (
           ['confirm', 'correct'].includes(action) &&
@@ -386,7 +446,12 @@
           return warn(
             'Hold uncertain or out-of-scope evidence, or correct the interpretation with evidence.',
           );
-        actions[keys[index]] = { action, reason, correction: structuredClone(edit) };
+        actions[keys[index]] = {
+          action,
+          reason,
+          correction: structuredClone(edit),
+          ...(r.alternatives ? { selection: selection() } : {}),
+        };
         progress();
         warn('Recorded for export.');
       };
@@ -404,10 +469,16 @@
             if (
               !keys.includes(k) ||
               !['confirm', 'correct', 'insufficient', 'clarification'].includes(x.action) ||
+              (rows[k].alternatives &&
+                ['confirm', 'correct'].includes(x.action) &&
+                !Object.hasOwn(rows[k].alternatives, x.selection)) ||
               typeof x.reason !== 'string'
             )
               throw Error();
           Object.assign(actions, saved.actions);
+          el('seconds').value = saved.effort?.seconds ?? '';
+          el('cost').value = saved.effort?.micro_usd ?? '';
+          el('basis').value = saved.effort?.basis ?? '';
           openRow(
             Math.max(
               0,
@@ -437,6 +508,19 @@
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       };
+      const routine = Object.values(rows).filter((r) => !r.reasons.length);
+      el('counts').textContent =
+        routine.length + ' independently corroborated outside the owner sample · audit only';
+      for (const r of routine) {
+        const item = details(
+          el('sampled'),
+          r.binding.identity.model + ' · ' + r.claim.concept + ' · ' + r.claim.literal,
+        );
+        for (const [side, c] of Object.entries(r.readings)) {
+          add(item, 'strong', side);
+          reading(item, c, r.publication);
+        }
+      }
       openRow(0);
     </script>
   </body>

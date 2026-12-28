@@ -124,3 +124,5 @@ Run the publication discovery, document reader, provider and accounting suites t
 ## Independent reference controls
 
 Run the ordinary Python archive test command above. It discovers the fictional research lifecycle through test_owner_review.load_tests. Run the publication-discovery Vitest file without name filters for the registered catalogued-asset and commitment controls. Use [the offline research procedure](docs/REFERENCE_PREPARATION.md) for any comparative inventory. Preserve independent first reads, strictly limited packet contents, raw positions and sample selection. Never import study output into a product. Keep optional Poppler rendering in the research workflow outside ordinary builds and deterministic design.
+
+For research changes exercise the full reconciliation, rendered choices, export and final scoring. A workload test must include routine agreements, equivalent wordings, material exceptions and unaccounted pages. Inspect the v2 coverage screen before disclosure. Preserve both original seals and demonstrate stale scope rejection.

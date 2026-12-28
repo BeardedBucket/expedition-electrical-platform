@@ -5,8 +5,8 @@ import unittest
 from zipfile import ZipFile
 
 from reference_inventory import (ISSUES, assessment, compact, decisions,
-                                 hash_of, reconcile, validate_original)
-from reference_study import (adjudicated, challenge_brief, compile_queue, digest, first_pair,
+                                 hash_of, meaning, reconcile, validate_original)
+from reference_study import (adjudicated, challenge_brief, compile_queue, coverage, digest, first_pair,
                              initialize, pack, receipt, reopen, successor, validate_plan)
 
 
@@ -113,7 +113,7 @@ class ReferenceInventoryTest(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             first_pair(self.root,self.study,'1')
         with self.assertRaises(FileExistsError):
-            self.add('A',original())
+            self.add('A',original(claim('second')))
         self.add('B',original(claim()),session='A')
         with self.assertRaises(ValueError):
             first_pair(self.root,self.study,'1')
@@ -251,3 +251,164 @@ class ReferenceInventoryTest(unittest.TestCase):
         self.assertEqual(len(report['assertions']),1)
         self.assertEqual(report['challenge_outcomes'],{})
         self.assertEqual(list(report['restriction_comparison'].values()),[dict(A=[],B=[])])
+
+    def worksheet(self, variant='original'):
+        rows = []
+        for i in range(24):
+            val = f'{i+5} A'
+            label = f'Output {i+1}'
+            rows.append(claim(label+' current',val,conditions=[],restrictions=[],
+                              meaning='Rated at '+val if variant=='meaning' else val+' rated',
+                              scope='Output rating' if variant=='scope' else 'Output',
+                              evidence=[dict(page=1,locator=label,passage=label+' Rated current '+val,
+                                             box=[.1,i/24,.7,.03])]))
+        return rows
+
+    def test_workload_and_both_denominators(self):
+        a = self.worksheet()
+        expected = None
+        for v in ('original','meaning','scope'):
+            b = self.worksheet(v)
+            group = reconcile(self.binding,original(*a),original(*b[::-1]),challenge({}))
+            self.assertEqual(len(group['metrics']['matched_evidence']),24)
+            rows = {k:dict(row,binding=self.binding) for k,row in group['rows'].items()}
+            self.assertTrue(all(len(x['readings'])==2 for x in rows.values()))
+            queue = dict(rows=rows,study=self.pin)
+            actions = {k:dict(action='confirm',reason='',correction=None)
+                       for k,row in rows.items() if row['reasons']}
+            self.assertEqual(len(actions),3)
+            if expected is None:
+                expected = set(actions)
+            self.assertEqual(set(actions),expected)
+            review = dict(queue=hash_of(queue),reviewer='fictional',actions=actions,
+                          effort=meta(b'',self.binding,'A')['effort'])
+            result = adjudicated(queue,review)
+            self.assertEqual(result['denominators'],dict(human_confirmed=3,independently_corroborated=21))
+            scores = {k:dict(ordinary='missed',independent='found',causes=['extraction'],
+                             evidence='p1',restriction_lost=False,uses=[]) for k in result['assertions']}
+            report = assessment(result['assertions'],scores)
+            self.assertEqual(sum(g['paired_results']['missed_found'] for g in report.values()),24)
+            del scores[next(iter(scores))]
+            with self.assertRaises(ValueError):
+                assessment(result['assertions'],scores)
+
+    def test_equivalent_edit_and_repeated_challenge_cannot_inflate_total(self):
+        a = self.worksheet()[0]
+        b = self.worksheet('meaning')[0]
+        self.add('A',original(a,a))
+        self.add('B',original(b))
+        pair=first_pair(self.root,self.study,'1')
+        self.add('C',challenge(pair,[dict(category='scope',reason='Recheck output',
+                 targets=['B0'],proposal=self.worksheet('scope')[0])]),pair)
+        q=compile_queue(self.root,self.study)
+        actions={k:dict(action='confirm',reason='Verified on p1',correction=None)
+                 for k in q['rows']}
+        key=next(k for k,r in q['rows'].items() if r['claim'])
+        actions[key].update(action='correct',correction=b)
+        review=dict(queue=hash_of(q),actions=actions,reviewer='fixture',
+                    effort=meta(b'',self.binding,'A')['effort'])
+        result=adjudicated(q,review)
+        self.assertEqual(len(result['assertions']),1)
+        self.assertFalse(result['challenge_outcomes'])
+        self.assertEqual(set(q['rows'][key]['readings']),{'A0','A1','B0','C0'})
+
+    def test_disputes_are_explicit_and_never_sampled(self):
+        a=self.worksheet()[0]
+        for delta in [dict(subject='QY'),dict(scope='Input'),dict(scope='Output, wet'),
+                      dict(meaning='<5 A'),dict(meaning='≤5 A'),dict(meaning='5 A continuous'),
+                      dict(meaning='5 A peak'),dict(meaning='50 A rated'),dict(unit='mA'),
+                      dict(conditions=['at 30 C']),dict(restrictions=['dry']),
+                      dict(meaning='up to 5 A under load'),dict(concept='input power')]:
+            b=dict(a,**delta)
+            self.assertNotEqual(meaning(a),meaning(b))
+            report=reconcile(self.binding,original(a),original(b),challenge({}))
+            self.assertFalse(report['metrics']['matched_evidence'])
+            q=dict(rows={k:dict(row,binding=self.binding) for k,row in report['rows'].items()},
+                   study=self.pin)
+            k,= [k for k,r in q['rows'].items() if r['claim']]
+            self.assertTrue(q['rows'][k]['reasons'])
+            self.assertEqual(set(q['rows'][k]['alternatives']),{meaning(a),meaning(b)})
+            actions={name:dict(action='confirm',reason='P1',correction=None) for name in q['rows']}
+            review=dict(queue=hash_of(q),actions=actions,reviewer='fixture',
+                        effort=meta(b'',self.binding,'A')['effort'])
+            with self.assertRaises(ValueError):
+                adjudicated(q,review)
+            actions[k].update(action='clarification',selection=None)
+            self.assertFalse(adjudicated(q,review)['assertions'])
+            actions[k].update(action='confirm',selection=meaning(a))
+            final=adjudicated(q,review)
+            self.assertEqual(final['denominators'],{'human_confirmed':1})
+            self.assertEqual(final['decisions'][k]['unselected'],[meaning(b)])
+
+    def test_conditional_points_survive_and_exceptions_stay_mandatory(self):
+        rows=self.worksheet()
+        for i,delta in enumerate([dict(conditions=['low range']),dict(meaning='5 A peak'),
+                                   dict(restrictions=['dry']),dict(kind='warning'),
+                                   dict(meaning='>5 A'),dict(scope='Fuse interrupt'),
+                                   dict(uncertainty='variant unclear')]):
+            rows[i].update(delta)
+        rows.append(dict(rows[0],conditions=['high range']))
+        rows.append(dict(rows[0],conditions=['medium range']))
+        q=reconcile(self.binding,original(*rows),original(*rows),challenge({}))
+        self.assertEqual(len(q['rows']),26)
+        for row in rows[:7]+rows[-2:]:
+            reasons=q['rows'][meaning(row)]['reasons']
+            self.assertTrue(reasons)
+            self.assertNotIn('Predetermined agreement sample',reasons)
+
+    def test_absence_and_sparse_coverage_precede_challenge(self):
+        a=original(*self.worksheet())
+        with self.assertRaisesRegex(ValueError,'Unaccounted'):
+            self.add('A',original())
+        self.assertFalse((self.root/'1-A.raw').exists())
+        with self.assertRaisesRegex(ValueError,'Unaccounted'):
+            validate_original(dict(a,rendered_pages=[1,2]),2)
+        absent=dict(original(),absences=[dict(page=1,locator='Index',reason='No target statements')])
+        self.add('A',a)
+        self.add('B',absent)
+        pair=first_pair(self.root,self.study,'1')
+        report=coverage(self.study,{'1':pair})
+        self.assertEqual(len(report['concerns']),2)
+        self.assertEqual(report['pairs']['1']['B']['absences'],absent['absences'])
+        self.assertFalse((self.root/'1-challenge.json').exists())
+        q=reconcile(self.binding,absent,absent,challenge({}))
+        self.assertTrue(all(r['claim'] is None for r in q['rows'].values()))
+
+    def test_old_version_fails_even_when_rehashed(self):
+        old=dict(self.study,version='reference.v1')
+        (self.root/'study.json').write_bytes(compact(old))
+        with self.assertRaisesRegex(ValueError,'Stale'):
+            reopen(self.root,hash_of(old))
+
+    def test_mixed_inventory_keeps_exceptions_outside_sample(self):
+        left=self.worksheet()
+        right=self.worksheet('meaning')
+        right[0].update(literal='50 A',meaning='50 A rated')
+        right[1].update(conditions=['configured series only'])
+        right.pop()
+        pair=challenge({},[dict(category='omission',reason='Line 24',targets=['A23'],proposal=None)])
+        report=reconcile(self.binding,original(*left),original(*right),pair)
+        self.assertEqual(report['metrics']['workload'],
+                         dict(disputes=2,routine=21,sampled=3,required=6))
+        for n in ('A0','A1','A23'):
+            self.assertTrue(any(n in row['readings'] and row['reasons'] and
+                            'Predetermined agreement sample' not in row['reasons']
+                            for row in report['rows'].values()))
+
+    def test_shared_restrictions_do_not_make_a_distant_region_equal(self):
+        a=self.worksheet()[0]
+        e=a['evidence'][0]
+        left=dict(a,evidence=[e,dict(e,locator='Note',box=[.1,.35,.1,.02])])
+        right=dict(a,evidence=[e,dict(e,locator='Note',box=[.7,.35,.1,.02])])
+        report=reconcile(self.binding,original(left),original(right),challenge({}))
+        self.assertFalse(report['metrics']['matched_evidence'])
+        self.assertIn('Different evidence',report['rows'][meaning(left)]['reasons'])
+
+    def test_technical_restrictions_are_not_routine_by_agreement(self):
+        from reference_inventory import routine
+        a=self.worksheet()[0]
+        self.assertTrue(routine(a))
+        for text in ['Output 1 Rated voltage 5 A','Rated current 5 A',
+                     'Output 1 Rated current <5 A','Output 1 Rated current 5 A dry only',
+                     'Output 1 Rated current 5 A 20 V','Output 1 Rated current 5 mA']:
+            self.assertFalse(routine(dict(a,evidence=[dict(a['evidence'][0],passage=text)])))

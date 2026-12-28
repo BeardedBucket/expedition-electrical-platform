@@ -10,7 +10,9 @@ ISSUES = ('omission', 'quantity', 'sibling', 'restriction', 'conflict', 'scope',
 KINDS = ('rating', 'restriction', 'relationship', 'instruction', 'warning', 'option',
          'description', 'identification', 'unavailable')
 ACTIONS = ('confirm', 'correct', 'insufficient', 'clarification')
-SAMPLING = {'version': 'bands.v1', 'bands': 3, 'agreements': 3, 'empty': 2}
+# Three routine checks and two unoccupied bands bound the extra inspection
+# effort per publication. Mandatory disputes and exceptions have no quota.
+SAMPLING = {'version': 'risk.bands.v2', 'bands': 3, 'agreements': 3, 'empty': 2}
 
 
 def compact(value):
@@ -70,11 +72,22 @@ def validate_claim(row, pages):
 
 
 def validate_original(doc, pages):
-    fields(doc, 'rendered_pages claims')
+    fields(doc, 'rendered_pages claims' + (' absences' if 'absences' in doc else ''))
     require(all(type(x) is int for x in items(doc['rendered_pages'])) and
             doc['rendered_pages'] == list(range(1, pages + 1)), 'Incomplete page coverage')
     for row in items(doc['claims']):
         validate_claim(row, pages)
+    # A repeated heading on every page cannot stand in for reading every page.
+    # Each page needs a primary observation or an explicit, bounded search.
+    covered = {row['evidence'][0]['page'] for row in doc['claims']
+               if row['kind'] != 'unavailable'}
+    for entry in items(doc.get('absences', [])):
+        fields(entry, 'page locator reason')
+        page = entry['page']
+        require(type(page) is int and 1 <= page <= pages and page not in covered
+                and text(entry['locator']) and text(entry['reason']), 'Invalid absence declaration')
+        covered.add(page)
+    require(len(covered) == pages, 'Unaccounted page or empty inventory before disclosure')
 
 
 def validate_challenge(doc, pair, pages):
@@ -92,34 +105,166 @@ def validate_challenge(doc, pair, pages):
             validate_claim(item['proposal'], pages)
 
 
+# Keep a closed scalar grammar. Consume the entire expression or preserve
+# it verbatim. Never strip modifiers, negate signs, fold SI case, reorder
+# prose tokens or convert units to obtain apparent agreement.
+NUMBER = r'[+-]?(?:\d+(?:\.\d+)?|\.\d+)'
+BASIS = r'(?:rated|nominal|continuous|peak|maximum|minimum|typical)'
+QUALIFIER = r'(?:<|>|<=|>=|≤|≥|=|±|~)'
+
+
+def scalar(row):
+    unit = row['unit']
+    if row['kind'] != 'rating' or not unit or unit != unit.strip():
+        return None
+    token = rf'(?P<op>{QUALIFIER})?\s*(?P<number>{NUMBER})\s*{re.escape(unit)}'
+    # Keep printed signs and precision separately, including where one
+    # interpretation disagrees with the literal. Only the grammar words
+    # are case-insensitive.
+    match = re.fullmatch(
+        rf'(?:(?P<before>(?i:{BASIS}))\s+(?:(?i:at|of)\s+)?)?{token}'
+        rf'(?:\s+(?P<after>(?i:{BASIS})))?', row['meaning'].strip())
+    if not match or (match['before'] and match['after']):
+        return None
+    return dict(value=match['number'], operator=match['op'],
+                basis=(match['before'] or match['after'] or '').lower(), unit=unit)
+
+
+def technical(row):
+    # One definition for grouping, decisions, corrected identities and scoring.
+    # Natural-language residuals require adjudication. A scope noun is
+    # redundant only when the same rating basis is established independently.
+    result = {k: v for k,v in row.items() if k != 'evidence'}
+    for key in ('conditions', 'restrictions'):
+        result[key] = sorted(set(row[key]))
+    quantity = scalar(row)
+    if quantity:
+        result['meaning'] = quantity
+        descriptor = re.fullmatch(r'(input|output)( rating)?', row['scope'].strip(), re.I)
+        if descriptor and (not descriptor[2] or quantity['basis'] == 'rated'):
+            result['scope'] = {'endpoint': descriptor[1].lower()}
+    return result
+
+
 def meaning(row):
-    # Preserve inequality, case-sensitive units and significant wording. Unequal
-    # normalization goes to review. Evidence is compared independently below.
-    return hash_of({k: sorted(set(v)) if k in ('restrictions', 'conditions') else v
-                    for k, v in row.items() if k != 'evidence'})
+    return hash_of(technical(row))
 
 
-def anchors(row):
-    return {(v['page'], v['locator'], v['passage']) for v in row['evidence']}
+def slot(row):
+    value = technical(row)
+    q = scalar(row)
+    return hash_of([value['subject'], value['concept'], value['scope'], value['conditions'],
+                    value['kind'], q and q['basis']])
 
 
-def aligned(a, b):
-    # Equal numbers on different table cells are never enough. Allow differences
-    # in the margins of two drawn boxes on the same printed statement.
-    if anchors(a) != anchors(b):
+def routine(row):
+    # Sample only uncomplicated, direct readings. Free interpretations,
+    # safety exceptions, limits and qualifications always get inspection.
+    if row['conditions'] or row['restrictions'] or text(row['uncertainty']):
         return False
-    left, right = a['evidence'][0], b['evidence'][0]
-    if left['page'] != right['page'] or left['passage'] != right['passage']:
+    if len(row['evidence']) != 1:
+        return False
+    if row['kind'] in ('description','identification'):
+        return (row['concept'].lower().startswith(('label','identifier')) and not row['unit'] and row['literal'] == row['meaning'] and
+                re.fullmatch(r'[A-Za-z]+', row['meaning']) is not None and
+                row['literal'] == row['evidence'][0]['passage'].strip())
+    q = scalar(row)
+    properties = {'A':'current', 'V':'voltage', 'W':'power', 'Ah':'capacity',
+                  'Wh':'capacity', 'Hz':'frequency'}
+    if not (q and not q['operator'] and q['basis'] in ('rated','nominal')
+            and q['unit'] in properties and
+            isinstance(technical(row)['scope'], dict)):
+        return False
+    # Limit sampling to simple tabulated observations with an explicit
+    # manufacturer basis. Anything outside this vocabulary is review work.
+    e = row['evidence'][0]
+    atom = re.escape(q['value']) + r'\s*' + re.escape(q['unit'])
+    if not re.fullmatch(atom, row['literal'].strip()):
+        return False
+    tokens = re.findall(r'[A-Za-z]+|[^\sA-Za-z\d]', row['concept']+' '+e['locator']+' '+e['passage'])
+    allowed = {'input','output','current','voltage','power','frequency','capacity',
+               'channel','port','dc','ac','rating',q['basis'],'at','of',':','.',q['unit'].lower()}
+    endpoint = technical(row)['scope']['endpoint']
+    words = {x.lower() for x in tokens}
+    return (words <= allowed and
+            words & set(properties.values()) == {properties[q['unit']]} and
+            words & {'input','output'} == {endpoint} and
+            re.search(r'\b'+endpoint+r'\b',e['passage'],re.I) is not None and
+            len(re.findall(r'(?<!\w)'+NUMBER+r'\s*(?:V|A|W|Hz|Ah|Wh)\b', e['passage'])) == 1 and
+            re.search(r'\b'+q['basis']+r'\b',e['passage'],re.I) is not None and
+            re.search(r'(?<![\w.+-])'+atom+r'(?!\w)',e['passage']) is not None)
+
+
+def overlaps(left, right):
+    if left['page'] != right['page']:
         return False
     x, y, w, h = left['box']
     u, v, s, t = right['box']
     return max(x, u) < min(x+w, u+s) and max(y, v) < min(y+h, v+t)
 
 
+def aligned(a, b):
+    # Match primary and secondary printed locations, including geometry.
+    # Even identical words in disjoint variant columns are not corroboration.
+    def matches(x, y):
+        return (x['locator'] == y['locator'] and x['passage'] == y['passage']
+                and overlaps(x,y))
+    aa, bb = a['evidence'], b['evidence']
+    return (matches(aa[0],bb[0]) and
+            all(any(matches(x,y) for y in bb) for x in aa) and
+            all(any(matches(x,y) for x in aa) for y in bb))
+
+
 def sample(rows, source, group):
     # Sample only after the first reads and challenges are sealed. Using the
     # original digest and stable IDs keeps random seeds and row order out.
     return sorted(rows, key=lambda k: hash_of([source, group, k]))[:SAMPLING[group]]
+
+
+def alternatives(rows):
+    """One explicit choice for incompatible readings of one printed assertion.
+
+    This is a presentation group only. Distinct technical identities remain in
+    the ledger. Multiple readings by one reader may be simultaneous or
+    conditioned assertions and retain separate judgments. No transitive fuzzy
+    matching of neighbouring cells.
+    """
+    candidates = defaultdict(list)
+    for key, row in rows.items():
+        e = row['claim']['evidence'][0]
+        candidates[(e['page'], e['locator'], e['passage'])].append(key)
+    result = dict(rows)
+    for keys in candidates.values():
+        if len(keys) < 2:
+            continue
+        counts = Counter(side for key in keys for side in
+                         {name[0] for name in rows[key]['readings']})
+        if counts['A'] > 1 or counts['B'] > 1 or counts['C'] > 1:
+            continue
+        if not all(overlaps(rows[x]['claim']['evidence'][0],rows[y]['claim']['evidence'][0])
+                   for x in keys for y in keys):
+            continue
+        # A challenge can introduce a second fact even on the same line.
+        # Only a targeted alternative belongs in a first-read dispute.
+        if any(not any(name[0] in 'AB' for name in rows[k]['readings'])
+               and not any(set(v['targets']) & set(rows[j]['readings'])
+                           for v in rows[k]['challenge'] for j in keys) for k in keys):
+            continue
+        alias = hash_of(['choice', sorted(keys)])
+        options = {k: rows[k]['claim'] for k in sorted(keys)}
+        first = dict(result[keys[0]])
+        first.update(id=alias, alternatives=options, agreement=False,
+                     reasons=['Choose one interpretation or hold the disputed passage'] +
+                             sorted({reason for k in keys for reason in rows[k]['reasons']}),
+                     readings={n:r for k in keys for n,r in rows[k]['readings'].items()},
+                     challenge=[c for k in keys for c in rows[k]['challenge']],
+                     related=sorted(set().union(*(result[k]['related'] for k in keys))-set(keys)))
+        for k in keys:
+            result.pop(k)
+        for row in result.values():
+            row['related'] = sorted({alias if x in keys else x for x in row['related']})
+        result[alias] = first
+    return result
 
 
 def reconcile(binding, left, right, challenge):
@@ -155,10 +300,14 @@ def reconcile(binding, left, right, challenge):
 
     a, b = side_ids('A'), side_ids('B')
     rows, eligible = {}, []
+    slots = {k: slot(readings[ns[0]]) for k,ns in groups.items()}
+    primary = {k: tuple(readings[ns[0]]['evidence'][0][field]
+                        for field in ('page','locator','passage')) for k,ns in groups.items()}
     for key, names in sorted(groups.items()):
         row = readings[names[0]]
         sources = {n: readings[n] for n in names}
-        agreed = key in a & b and all(aligned(row, x) for x in sources.values())
+        agreed = key in a & b and all(aligned(row, x) for n,x in sources.items()
+                                      if not n.startswith('C'))
         reasons = []
         if not agreed:
             reasons.append('Different evidence' if key in a & b else
@@ -171,19 +320,23 @@ def reconcile(binding, left, right, challenge):
             reasons.append('Challenged')
         # Preserve competing assertions individually. Different conditions may be
         # legitimate alternatives, never collapse them or vote on a common value.
+        # Link printed alternatives and conflicts by their primary location.
+        # A shared title or variant header is not a conflict between every
+        # pair of cells in a table.
         related = [k for k, ns in groups.items() if key != k and
-                   (row['concept'].casefold() == readings[ns[0]]['concept'].casefold() or
-                    anchors(row) & anchors(readings[ns[0]]))]
+                   (slots[key] == slots[k] or primary[key] == primary[k])]
         if related:
             reasons.append('Check alternative, contradiction or lost qualification')
-        if row['kind'] not in ('description', 'identification') or row['conditions'] or row[
-                'restrictions'] or row['unit'] or re.search(r'\d', row['meaning']):
-            reasons.append('Potential engineering consequence')
+        if not all(routine(item) for item in sources.values()):
+            reasons.append('Engineering exception or interpretation outside routine scope')
         if not reasons:
             eligible.append(key)
         rows[key] = dict(id=key, claim=row, readings=sources, related=sorted(related), agreement=agreed,
                          challenge=[issue for n in names for issue in issues[n]], reasons=reasons)
 
+    matched = sorted(k for k in a & b if rows[k]['agreement'])
+    competing = sorted([k, peer] for k in groups for peer in rows[k]['related'] if k < peer)
+    rows = alternatives(rows)
     for key in sample(eligible, source, 'agreements'):
         rows[key]['reasons'].append('Predetermined agreement sample')
     empty = {f'p{page}-band{band+1}': (page, band)
@@ -191,16 +344,22 @@ def reconcile(binding, left, right, challenge):
              if (page, band) not in occupied}
     for key in sample(empty, source, 'empty'):
         page, band = empty[key]
-        rows[key] = dict(id=key, claim=None, page=page, box=[0, band/SAMPLING['bands'], 1,
+        rows[key] = dict(id=key, claim=None, page=page,
+                         absences={side: [e for e in doc.get('absences',[]) if e['page']==page]
+                                   for side,doc in [('A',left),('B',right)]},
+                         box=[0, band/SAMPLING['bands'], 1,
                          1/SAMPLING['bands']], reasons=['Apparently empty section sample'])
     # Stable identities rather than count differences. Challenge additions never
     # enter either original reader's score.
     return dict(binding=binding, rows=rows, metrics=dict(
+        workload=dict(disputes=sum('alternatives' in r for r in rows.values()),
+                      routine=len(eligible), sampled=min(len(eligible),SAMPLING['agreements']),
+                      required=sum(bool(r['reasons']) for r in rows.values())),
         first_only=sorted(a-b), second_only=sorted(b-a), shared_meanings=sorted(a & b),
-        matched_evidence=sorted(k for k in a & b if rows[k]['agreement']),
+        matched_evidence=matched,
         duplicate_occurrences=len(original)-len(a)-len(b),
         challenge_only=sorted(set(groups)-a-b), empty_candidates=len(empty),
-        competing_pairs=sorted([k, peer] for k in groups for peer in rows[k]['related'] if k < peer),
+        competing_pairs=competing,
         challenge_categories=dict(Counter(x['category'] for x in challenge['findings']))))
 
 
@@ -219,10 +378,20 @@ def decisions(queue, review):
             status = 'independently_corroborated'
         else:
             action = actions[key]
-            fields(action, 'action reason correction')
+            options = row.get('alternatives')
+            fields(action, 'action reason correction' + (' selection' if options else ''))
             verb = action['action']
             require(verb in ACTIONS and isinstance(action['reason'], str), 'Invalid action')
-            if verb != 'confirm' or row.get('challenge') or row.get('related'):
+            if options:
+                selection = action['selection']
+                require(selection is None or selection in options, 'Foreign reading')
+                if verb in ('confirm','correct'):
+                    require(selection in options, 'Select an interpretation')
+                    value = options[selection]
+                else:
+                    require(selection is None, 'Hold the entire dispute')
+                    value = None
+            if verb != 'confirm' or row.get('challenge') or row.get('related') or options:
                 require(text(action['reason']), 'Explain the judgment')
             if verb == 'correct':
                 require(value is not None, 'Request a new reading of an empty region')
@@ -239,6 +408,9 @@ def decisions(queue, review):
                         value['kind'] != 'unavailable' and not text(value['uncertainty']),
                         'Hold ambiguous, absent or wrong-subject evidence')
         results[key] = dict(status=status, value=value, source=row['binding']['sha256'])
+        if row.get('alternatives'):
+            results[key]['selection'] = action['selection']
+            results[key]['unselected'] = sorted(set(row['alternatives']) - {action['selection']})
     return results
 
 def assessment(results, scores):
@@ -253,6 +425,7 @@ def assessment(results, scores):
         metrics = {name: [] for name in ['both_missed', 'unavailable', 'restriction_lost',
                                         'unmeasured', 'compared']}
         causes, uses = Counter(), set()
+        outcomes = Counter()
         for key in cohort:
             exact = (eligible[key]['source'], meaning(eligible[key]['value']))
             require(exact not in seen, 'Duplicate resolved assertion')
@@ -265,13 +438,15 @@ def assessment(results, scores):
             reasons = items(row['causes'])
             require(set(reasons) <= {'extraction', 'interpretation', 'validator', 'schema',
                     'consumer', 'unavailable', 'uncertain'}, 'Unknown failure stage')
+            require(('unavailable' in pair) == ('unavailable' in reasons),
+                    'Availability and stage evidence disagree')
             if 'unavailable' in pair:
-                require('unavailable' in reasons, 'Document missing evidence')
                 metrics['unavailable'].append(key)
             elif 'untested' in pair:
                 metrics['unmeasured'].append(key)
             else:
                 metrics['compared'].append(key)
+                outcomes['_'.join(pair)] += 1
                 if pair == ['missed', 'missed']:
                     metrics['both_missed'].append(key)
             if 'missed' in pair or row['restriction_lost']:
@@ -285,5 +460,5 @@ def assessment(results, scores):
                 require(all(map(text, use.values())), 'Unbound operating use')
                 uses.add((key, use['request'], use['alternative'], use['decision']))
         strata[group] = dict(denominator=len(cohort), paired_denominator=len(metrics['compared']),
-                             uses=len(uses), causes=dict(causes), **metrics)
+                             uses=len(uses), paired_results=dict(outcomes), causes=dict(causes), **metrics)
     return strata

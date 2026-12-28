@@ -11,6 +11,7 @@ from zipfile import ZipFile, ZipInfo
 from owner_review import digest, json_bytes, ordinary_file, parse_json, require
 from reference_inventory import (ISSUES, SAMPLING, assessment, compact, decisions, fields,
                                  hash_of, measure, reconcile, text, validate_challenge,
+                                 meaning, technical, slot,
                                  validate_original)
 
 HERE = Path(__file__).resolve().parent
@@ -72,6 +73,13 @@ def verify_material(source, manifest, wire):
             base64.b64encode(source).decode(), 'Request mismatch')
 
 
+def protocol():
+    # Bind the behavior as well as its prose. No v1 result or draft can
+    # silently resume against a new normalization, sampling or UI contract.
+    return {p.name: digest(read(p)) for p in
+            (RUBRIC, READER, VIEW, HERE/'reference_inventory.py', HERE/'reference_study.py')}
+
+
 def initialize(root, parent, schedule, selected):
     # A supplied, previously authenticated proposal digest is required. File names
     # in the prior manifest are never used to choose an output or a reader prompt.
@@ -95,7 +103,7 @@ def initialize(root, parent, schedule, selected):
         items[key] = dict(identity=identity, pages=pages, sha256=digest(source),
                           package=digest(body), plan=row['hash'])
     require(items, 'Empty study')
-    study = dict(version='reference.v1', prior=schedule, sampling=SAMPLING,
+    study = dict(version='reference.v2', implementation=protocol(), prior=schedule, sampling=SAMPLING,
                  protocol=digest(read(RUBRIC)), instructions=digest(read(READER)), items=items)
     write_json(root / 'study.json', study)
     return hash_of(study)
@@ -103,7 +111,8 @@ def initialize(root, parent, schedule, selected):
 
 def reopen(root, expected):
     study = get(root / 'study.json')
-    require(expected == hash_of(study) and study['protocol'] == digest(read(RUBRIC))
+    require(study.get('version') == 'reference.v2' and study.get('implementation') == protocol()
+            and expected == hash_of(study) and study['protocol'] == digest(read(RUBRIC))
             and study['sampling'] == SAMPLING and study['instructions'] == digest(read(READER)),
             'Stale study or changed sampling')
     sources = {}
@@ -156,6 +165,36 @@ def first_pair(root, study, key):
     return pair
 
 
+def coverage(study, pairs):
+    """A local custody screen before any inventories cross contexts.
+
+    Count unique readings so repeats cannot conceal a sparse inventory.
+    A page can legitimately contain no relevant evidence. Absences and
+    disjoint support trigger a coordinator check, never invented findings.
+    """
+    sessions = {p['meta']['session'] for pair in pairs.values() for p in pair.values()}
+    require(len(sessions) == 2*len(pairs), 'Reused context')
+    report = dict(study=hash_of(study), pairs={}, concerns=[])
+    for key, pair in pairs.items():
+        members = {}
+        for side, p in pair.items():
+            doc = p['inventory']
+            claims = [c for c in doc['claims'] if c['kind'] != 'unavailable']
+            unique = {meaning(c) for c in claims}
+            pages = sorted({c['evidence'][0]['page'] for c in claims})
+            members[side] = dict(seal=p['seal'], count=len(unique), primary_pages=pages,
+                                 absences=doc.get('absences', []))
+            if not claims or members[side]['absences']:
+                report['concerns'].append([key, side, 'Explicit absence requires page inspection'])
+        counts = [member['count'] for member in members.values()]
+        # Twofold divergence is a conservative QA prompt, never an accuracy
+        # threshold. Retune only from reviewed omission/workload evidence.
+        if max(counts) and 2*min(counts) <= max(counts):
+            report['concerns'].append([key, 'pair', 'Uneven unique coverage'])
+        report['pairs'][key] = members
+    return report
+
+
 def challenge_brief(pair):
     # Do not disclose accounting, engineering, owner material or any other product.
     return {'sealed_pair': hash_of(pair), 'categories': list(ISSUES),
@@ -182,7 +221,8 @@ def compile_queue(root, study):
         receipts = dict(pair, C=challenge)
         lineage[key] = {k: v['seal'] for k, v in receipts.items()}
         effort[key] = {k: v['meta']['effort'] for k, v in receipts.items()}
-        metrics[key] = dict(group['metrics'], checks=challenge['inventory']['checks'])
+        metrics[key] = dict(group['metrics'], checks=challenge['inventory']['checks'],
+                            absence={s: p['inventory'].get('absences', []) for s,p in pair.items()})
         for uid, row in group['rows'].items():
             rows[key + '-' + uid] = dict(row, publication=key, binding=binding)
     return dict(study=hash_of(study), rows=rows, diagnostics=metrics, lineage=lineage,
@@ -197,10 +237,10 @@ def adjudicated(queue, review):
             continue
         # An edited row that converges on a second assertion is one result.
         # Both adjudications and their raw provenance remain separately auditable.
-        from reference_inventory import meaning
         uid = hash_of([row['source'], meaning(row['value'])])
         if uid not in retained:
             retained[uid] = dict(row, origins=[])
+        retained[uid]['technical'] = technical(row['value'])
         retained[uid]['origins'].append(k)
         if row['status'] == 'human_confirmed':
             retained[uid].update(row)
@@ -212,9 +252,8 @@ def adjudicated(queue, review):
         row = entry['value']
         if row['kind'] not in ('rating', 'restriction'):
             continue
-        slot = hash_of([entry['source'], row['subject'], row['concept'].casefold(),
-                        row['scope'], sorted(row['conditions']), row['kind']])
-        require(slots.setdefault(slot, row['meaning']) == row['meaning'],
+        identity = (entry['source'], slot(row))
+        require(slots.setdefault(identity, meaning(row)) == meaning(row),
                 'Competing values require distinct evidence-backed scope or a hold')
     strata = Counter(x['status'] for x in retained.values())
     outcomes = Counter()
@@ -233,11 +272,13 @@ def adjudicated(queue, review):
             seen = [c for candidate in peers for name,c in candidate['readings'].items()
                     if name.startswith(side) and c['subject'] == row['subject']
                     and c['concept'].casefold() == row['concept'].casefold()
-                    and c['scope'] == row['scope'] and sorted(c['conditions']) == sorted(row['conditions'])]
+                    and technical(c)['scope'] == technical(row)['scope']
+                    and sorted(c['conditions']) == sorted(row['conditions'])]
             losses[uid][side] = sorted(set(row['restrictions']) -
                                         {v for c in seen for v in c['restrictions']})
-        original = {name[0] for k in entry['origins'] for name in queue['rows'][k]['readings']}
-        if not original.intersection({'A', 'B'}):
+        supported_by = {name[0] for candidate in peers for name,c in candidate['readings'].items()
+                        if meaning(c) == meaning(row)}
+        if supported_by == {'C'}:
             outcomes['confirmed_shared_omissions'] += 1
         if any(losses[uid].values()):
             outcomes['restriction_followups'] += 1
@@ -336,7 +377,7 @@ def archive(name, new=False):
 def main():
     import os
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['prepare','seal','challenge','queue','resolve','successor','score'])
+    parser.add_argument('command', choices=['prepare','seal','coverage','challenge','queue','resolve','successor','score'])
     parser.add_argument('run', type=lambda s: os.path.abspath(s))
     parser.add_argument('pin', help='Previously verified schedule for prepare, otherwise printed study hash')
     parser.add_argument('args', nargs='*')
@@ -355,14 +396,21 @@ def main():
                          [(int(n),private(p)) for n,p in zip(args[1::2],args[2::2])]))
         return
     study, sources = reopen(root, pin)
+    if cmd in ('coverage','challenge'):
+        pairs = {k: first_pair(root, study, k) for k in study['items']}
+        screening = coverage(study,pairs)
+        if cmd == 'coverage':
+            write_json(root/'coverage.json', screening)
+            print(hash_of(screening), 'Coordinator concerns', len(screening['concerns']))
+            return
+        if screening['concerns']:
+            require(len(args) == 2 and get(root/'coverage.json') == screening and
+                    args[1] == hash_of(screening), 'Inspect coverage concerns before disclosure')
     if cmd in ('seal','challenge'):
         key = args[0]
         require(key in study['items'], 'Unknown product')
         if cmd == 'challenge':
             # Finish every independent read before crossing the isolation boundary.
-            pairs = {k:first_pair(root, study, k) for k in study['items']}
-            require(len({s['meta']['session'] for p in pairs.values() for s in p.values()})
-                    == 2*len(pairs), 'Reused context')
             write_json(root / (key + '-challenge.json'), challenge_brief(pairs[key]))
             return
         _, side, raw, metadata = args

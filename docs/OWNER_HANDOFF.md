@@ -155,3 +155,5 @@ Include the frozen A through D arms, exact plan and wire digests, attachment rea
 ## Independent research handoff
 
 For an explicitly authorized local reference preparation include each original as a separate clean reader ZIP inside the private owner ZIP. This narrow local packaging instruction applies only to the selected publications. Keep the two-file outer folder. Check exact member allowlist, neutral identity, instructions, PDF bytes, page count, signed plan and individual request binding. Keep acquisition failures, previous commitments, permissions, sampling, challenge and owner context outside reader ZIPs. Disclose incomplete stages, access limits and next permissions. Never send the full owner archive to a reader. Keep restricted publications private. External transfer requires separate explicit authority.
+
+Include the current version pin, before and after workload, excluded or disputed interpretations, separate sampling and confirmation totals, absence screen, actual rendered export proof and any proposed reader limits. Mark prior packets historical. Only the current explicitly authorized clean packets can be released.

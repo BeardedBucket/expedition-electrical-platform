@@ -169,3 +169,5 @@ Prepare whole publications, controls, independent scoring references, asset gaps
 ## Independent reference prerequisite for discovery comparison
 
 Within the existing integrated gate prepare clean inputs, seal two independent rendered first reads per product, challenge them, inspect a consolidated exception and sample queue, then seal the resulting strata. Require renewed commitment and authorization before the independent experiment. Preserve earlier sample audits as historical development controls. This step creates no new acceptance gate, provider requirement, blind credit or product approval. See [reference preparation](REFERENCE_PREPARATION.md).
+
+Before releasing the independent readers, freeze the v2 preparation and check coverage, unique reference denominators and owner workload on the fictional control. Authorize the four isolated contexts and two later challenges as one bounded research operation. Keep discovery execution and ledger authority separate. Carry unperformed research and real workload forward as unmeasured.
