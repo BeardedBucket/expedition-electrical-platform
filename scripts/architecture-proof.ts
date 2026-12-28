@@ -353,7 +353,19 @@ const counting: Expectations = {
     overLimit: false,
   },
 };
+const incremental: Expectations = {
+  funding: {
+    maximum: 4978640,
+    oneOver: 1,
+    claims: 1,
+    renewed: 0,
+    warning: true,
+    shortfall: 2000000,
+    successor: 25000000,
+  },
+};
 export const obligations = {
+  incremental,
   counting,
   research,
   study,

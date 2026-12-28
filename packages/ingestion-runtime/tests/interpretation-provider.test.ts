@@ -561,3 +561,36 @@ it('withholds stale prices, mismatched transport evidence and ambiguous usage an
     billed_micro_usd: null,
   });
 });
+
+it('uses refreshed included funding for targeted review without borrowing unused run authority', async () => {
+  const { p, target, grant, plan, response } = await scenario();
+  const { ledger } = await storage();
+  let sends = 0;
+  const mock = responsesProvider(async (a) => {
+    if (a === 'Status') return 'present_unchecked';
+    sends++;
+    return response();
+  });
+  const until = Date.parse(grant.expires_utc);
+  const run = (available: number) =>
+    interpretWithProvider(p, target, mock, ledger, grant, async (reflected) => ({
+      receipt: grant.permission_receipt_sha256,
+      authorization: grant.run_micro_usd,
+      until,
+      advisoryPercent: 80,
+      funds: {
+        reflected,
+        period: 'fixture',
+        starts: 0,
+        ends: until,
+        asOf: Date.now(),
+        expires: until,
+        available,
+      },
+    }));
+  expect((await run(plan.worst_micro_usd - 1)).status).toBe('budget');
+  expect(sends).toBe(0);
+  expect((await run(plan.worst_micro_usd)).status).toBe('review_only');
+  expect((await run(plan.worst_micro_usd)).status).toBe('duplicate');
+  expect(sends).toBe(1);
+});

@@ -1,3 +1,4 @@
+import type { FundingCheck } from './incremental-budget.js';
 import {
   documentReplay,
   expectedPublications,
@@ -113,6 +114,10 @@ export async function runPublicationDiscovery(
   ledger: ReadLedger,
   send: Transport,
   seal: Seal,
+  continuation?: {
+    funding: FundingCheck;
+    reopen: (key: string) => Promise<string | undefined>;
+  },
 ) {
   const steps: PublicationAttempt[] = [];
   const stop = (status: string) => ({ status, steps });
@@ -133,21 +138,36 @@ export async function runPublicationDiscovery(
   const t = structuredClone(terms);
   const { digest: scope, plans } = discoverySchedule(input, t);
   if (scope !== g.authorization) return stop('scope_changed');
-  let statement = await ledger.accounting();
-  if (
-    statement.status !== 'available' ||
-    !('transactions' in statement) ||
-    digest(statement) !== t.historical
-  )
-    return stop('reconcile');
-  if (t.batch > Math.min(statement.available_micro_usd, g.available_micro_usd))
-    return stop('insufficient_capacity');
-  const credits = Math.min(pilotMaximum, statement.committed_micro_usd + t.batch);
+  const statement = await ledger.accounting();
+  if (!('transactions' in statement)) return stop('reconcile');
+  const initial =
+    digest(statement) === t.historical
+      ? statement
+      : continuation
+        ? await ledger.prefix?.(t.historical)
+        : undefined;
+  if (!initial || initial.status !== 'available') return stop('reconcile');
+  // The batch is an owner limit. A smaller available balance can still
+  // admit the next request. Historical snapshots are cumulative credits.
+  const credits = continuation
+    ? pilotMaximum
+    : Math.min(
+        pilotMaximum,
+        initial.committed_micro_usd + Math.min(t.batch, g.available_micro_usd),
+      );
+  const check: FundingCheck | undefined = continuation
+    ? async (cp) => {
+        const f = await continuation.funding(cp);
+        return {
+          ...f,
+          authorization: Math.min(t.batch, f.authorization),
+          until: Math.min(Date.parse(t.expires), f.until),
+        };
+      }
+    : undefined;
   for (const { manifest, plan, hash } of plans) {
-    if (Date.now() >= Date.parse(t.expires)) return stop('expired');
     const latest = await ledger.accounting();
-    if (!('transactions' in latest) || digest(latest) !== digest(statement))
-      return stop('reconcile');
+    if (!('transactions' in latest)) return stop('reconcile');
     const entry = makeReservation(
       plan,
       manifest.key,
@@ -166,7 +186,68 @@ export async function runPublicationDiscovery(
       },
       Date.now(),
     );
-    const reserved = await ledger.reserve(entry);
+    if (continuation) {
+      entry.incremental = true;
+      entry.expires = Date.parse(t.expires);
+      const saved = await ledger.record?.(entry.key);
+      if (saved) {
+        // A continuation can retire an interrupted sealed response. A
+        // missing response after dispatch must never cause another send.
+        const previous = saved.entry;
+        entry.period = previous.period;
+        if (binding(previous).transaction !== binding(entry).transaction)
+          return stop('scope_changed');
+        if (saved.state !== 'reserved') {
+          if (!['in_flight', 'uncertain', 'usage', 'billed'].includes(saved.state))
+            return stop('reconcile');
+          const raw = await continuation.reopen(entry.key);
+          if (!raw) return stop('reconcile');
+          const body = pricedResponse(raw, readerModel, plan.output_limit);
+          if (!body) return stop('reconcile');
+          const usage: Settlement = {
+            kind: 'usage',
+            ...binding(entry),
+            input_tokens: body.usage.input_tokens,
+            output_tokens: body.usage.output_tokens,
+            provider_id_sha256: sha(body.id),
+            response_sha256: sha(raw),
+          };
+          if (
+            saved.usage
+              ? sha(JSON.stringify(usage)) !== sha(JSON.stringify(saved.usage))
+              : (await ledger.append(usage)) !== 'ok'
+          )
+            return stop('reconcile');
+          const packet = readPublicationResponse({ manifest, plan, hash }, raw);
+          steps.push({
+            plan: hash,
+            reserved: entry.amount,
+            transaction: usage.transaction,
+            raw_sha256: usage.response_sha256,
+            usage,
+            packet,
+          });
+          if (body.status !== 'completed' || !withinDeclaredCoverage(packet, manifest))
+            return stop('incomplete');
+          continue;
+        }
+      }
+    }
+    if (Date.now() >= Date.parse(t.expires)) return stop('expired');
+    if (
+      latest.unresolved &&
+      (!continuation ||
+        latest.transactions.some((x) => x.hold && (x.id !== entry.key || x.state !== 'reserved')))
+    )
+      return stop('reconcile');
+    if (
+      !continuation &&
+      entry.amount > Math.min(latest.available_micro_usd, credits - latest.committed_micro_usd) &&
+      g.available_micro_usd < t.batch
+    )
+      return stop('insufficient_capacity');
+    const pending = latest.transactions.some((t) => t.id === entry.key && t.state === 'reserved');
+    const reserved = pending && continuation ? 'ok' : await ledger.reserve(entry, check);
     if (reserved !== 'ok') return stop(reserved);
     const match = binding(entry);
     const step: PublicationAttempt = {
@@ -175,7 +256,7 @@ export async function runPublicationDiscovery(
       transaction: match.transaction,
     };
     steps.push(step);
-    const ticket = await ledger.begin(entry);
+    const ticket = await ledger.begin(entry, check);
     if (typeof ticket === 'string') {
       if (ticket === 'expired') await ledger.append({ ...match, kind: 'cancel' });
       return stop(ticket);
@@ -226,12 +307,10 @@ export async function runPublicationDiscovery(
       if (
         !('transactions' in after) ||
         after.status !== 'available' ||
-        after.transactions.length !== statement.transactions.length + 1 ||
-        after.transactions.at(-1)?.id !== entry.key ||
-        after.transactions.at(-1)?.recognized === null
+        !after.transactions.some((t) => t.id === entry.key && t.recognized !== null)
       )
         return stop('reconcile');
-      step.state = statement = after;
+      step.state = after;
       step.packet = readPublicationResponse({ manifest, plan, hash }, raw);
       if (step.packet.coverage === 'failed') return stop('unusable');
       if (body.status !== 'completed' || !withinDeclaredCoverage(step.packet, manifest))

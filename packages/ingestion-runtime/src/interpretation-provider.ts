@@ -1,3 +1,4 @@
+import type { FundingCheck } from './incremental-budget.js';
 import {
   charge,
   sha,
@@ -164,6 +165,7 @@ export async function interpretWithProvider(
   provider: InterpretationProvider,
   ledger: Ledger,
   grant?: Readonly<PilotGrant>,
+  currentFunds?: FundingCheck,
 ): Promise<InterpretationOutcome> {
   const usage: Usage[] = [];
   let reserved_micro_usd = 0;
@@ -224,11 +226,32 @@ export async function interpretWithProvider(
     )
       return result('budget');
     if (!(await provider.available())) return result('unavailable');
-    const entry = makeReservation(plan, key, product, g, Date.now());
-    const reserved = await ledger.reserve(entry);
+    // A static historical grant has a cumulative credit allotment. A
+    // trusted balance callback is different: the provider has already
+    // deducted the settled prefix. The callback cannot widen the grant.
+    const entry = makeReservation(
+      plan,
+      key,
+      product,
+      currentFunds ? { ...g, credits_micro_usd: pilotMaximum } : g,
+      Date.now(),
+    );
+    const check: FundingCheck | undefined = currentFunds
+      ? async (cp) => {
+          const e = await currentFunds(cp);
+          return {
+            ...e,
+            authorization: Math.min(e.authorization, g.run_micro_usd),
+            until: Math.min(e.until, entry.expires),
+            funds: { ...e.funds, available: Math.min(e.funds.available, g.credits_micro_usd) },
+          };
+        }
+      : undefined;
+    if (check) entry.incremental = true;
+    const reserved = await ledger.reserve(entry, check);
     if (reserved !== 'ok') return result(reserved);
     reserved_micro_usd = amount;
-    const ticket = await ledger.begin(entry);
+    const ticket = await ledger.begin(entry, check);
     if (typeof ticket === 'string') {
       // Cancellation can win only if the dispatch event never committed.
       // A competing ticket permanently forecloses this release.

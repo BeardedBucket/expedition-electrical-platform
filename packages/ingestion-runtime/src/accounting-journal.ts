@@ -1,3 +1,4 @@
+import type { FundingCheck, BudgetPosition } from './incremental-budget.js';
 import { referencePolicy } from './reference-policy.js';
 import { randomBytes } from 'node:crypto';
 import { open, mkdir, readFile, readdir, realpath, lstat, link, unlink } from 'node:fs/promises';
@@ -24,8 +25,12 @@ export type Ticket = {
   transaction: string;
 };
 export type Ledger = {
-  reserve(entry: Reservation): Promise<Decision>;
-  begin(entry: Reservation): Promise<Decision | Ticket>;
+  countClaim?(key: string, digest: string, create: boolean): Promise<boolean>;
+  record?(key: string): Promise<ReturnType<AccountingBook['record']>>;
+  prefix?(digest: string): Promise<Statement | undefined>;
+  inspect?(entry: Reservation, check: FundingCheck): Promise<BudgetPosition>;
+  reserve(entry: Reservation, check?: FundingCheck): Promise<Decision>;
+  begin(entry: Reservation, check?: FundingCheck): Promise<Decision | Ticket>;
   append(
     event: Billing | Settlement | Extract<Event, { kind: 'cancel' | 'uncertain' }>,
   ): Promise<Decision>;
@@ -52,6 +57,7 @@ type Fold = {
   last: string;
   size: number;
   positions: Map<string, number>;
+  historical?: Statement;
   legacy?: Extract<AccountingReport, { status: 'legacy' }>;
 };
 
@@ -66,7 +72,7 @@ export function filePilotLedger(path: string, rehearsalSeal?: string) {
 // Different purpose, different directory, same append-only transaction guards.
 // A research book must never migrate or open a pilot ledger.
 export function fileResearchLedger(path: string) {
-  if (basename(resolve(path)) !== 'research-v2') throw Error('Dedicated research journal required');
+  if (basename(resolve(path)) !== 'research-v3') throw Error('Dedicated research journal required');
   return journal(path, undefined, referencePolicy);
 }
 function journal(path: string, rehearsalSeal?: string, study?: typeof referencePolicy) {
@@ -100,7 +106,7 @@ function journal(path: string, rehearsalSeal?: string, study?: typeof referenceP
     return true;
   }
 
-  async function read(): Promise<Fold> {
+  async function read(want?: string): Promise<Fold> {
     const state: Fold = {
       book: new AccountingBook(study),
       last: '',
@@ -116,6 +122,9 @@ function journal(path: string, rehearsalSeal?: string, study?: typeof referenceP
     // A rehearsal uses exactly one root. The old writer refuses the
     // unknown seal member. The new writer must prove every original member
     // and the path-bound immutable prefix before each subsequent append.
+    // Count claims have no monetary value. Keep them in the same protected
+    // namespace as generation attempts, outside the financial hash chain.
+    if (study) names = names.filter((n) => !/^[a-f0-9]{64}\.count$/.test(n));
     if (study && names.some((n) => !sent.test(n) && !/^\d+\.event$/.test(n)))
       throw Error('Invalid research journal');
     if (rehearsalSeal !== undefined) {
@@ -190,6 +199,15 @@ function journal(path: string, rehearsalSeal?: string, study?: typeof referenceP
       return state;
     }
     const events = names.filter((n) => !sent.test(n)).sort((a, b) => parseInt(a) - parseInt(b));
+    // A pinned prefix may precede unrelated operations in the same pool.
+    // Only expose a match after validating the complete journal.
+    function checkpoint() {
+      if (want && !state.historical) {
+        const report = state.book.report();
+        if (sha(JSON.stringify(report)) === want) state.historical = report;
+      }
+    }
+    checkpoint();
     const dispatched = new Set<string>();
     for (const n of events) {
       if (n !== member(++state.size)) throw Error('Discontinuous ledger');
@@ -207,6 +225,7 @@ function journal(path: string, rehearsalSeal?: string, study?: typeof referenceP
       if (event.kind === 'reserve') state.positions.set(event.entry.key, state.size);
       if (event.kind === 'dispatch') dispatched.add(event.key);
       state.last = checksum;
+      checkpoint();
     }
     for (const n of names)
       if (sent.test(n) && (!dispatched.has(n.split('.')[0]!) || (await lstat(join(root, n))).size))
@@ -219,7 +238,11 @@ function journal(path: string, rehearsalSeal?: string, study?: typeof referenceP
       (event.kind === 'usage' && (decision === 'conflict' || decision === 'overrun'))
     );
   }
-  async function transact(input: Event, nonce?: string): Promise<Decision | Ticket> {
+  async function transact(
+    input: Event,
+    nonce?: string,
+    check?: FundingCheck,
+  ): Promise<Decision | Ticket> {
     const event = structuredClone(input);
     try {
       await directory();
@@ -228,7 +251,12 @@ function journal(path: string, rehearsalSeal?: string, study?: typeof referenceP
       for (let i = 0; i < 32; i++) {
         const state = await read();
         if (state.legacy) return 'ledger_unavailable';
-        if (event.kind === 'reserve' || event.kind === 'dispatch') event.time = Date.now();
+        if (event.kind === 'reserve' || event.kind === 'dispatch') {
+          // A competing winner invalidates this observation. Sample again
+          // against the winning history before trying the next sequence.
+          if (check) event.funding = await check(sha(JSON.stringify(state.book.report())));
+          event.time = Date.now();
+        }
         const decision = state.book.apply(event);
         if (!stored(event, decision)) return decision;
         const previous = state.last;
@@ -269,14 +297,46 @@ function journal(path: string, rehearsalSeal?: string, study?: typeof referenceP
     return 'ledger_unavailable';
   }
   const ledger: Ledger = {
-    async reserve(entry) {
-      return (await transact({ kind: 'reserve', entry, time: 0 })) as Decision;
+    async countClaim(key, digest, create) {
+      if (!study || !keyPattern.test(key) || !keyPattern.test(digest) || !(await directory(create)))
+        return false;
+      const target = join(root, key + '.count');
+      if (create) {
+        // A partial marker is uncertain, never a retry opportunity.
+        const f = await open(target, 'wx', 0o600);
+        try {
+          await f.writeFile(digest);
+          await f.sync();
+        } finally {
+          await f.close();
+        }
+      }
+      return (await lstat(target)).isFile() && (await readFile(target, 'utf8')) === digest;
     },
-    async begin(entry) {
+    async record(key) {
+      return (await read()).book.record(key);
+    },
+    async prefix(digest) {
+      return (await read(digest)).historical;
+    },
+    async inspect(entry, check) {
+      const state = await read();
+      if (state.legacy) throw Error('Legacy accounting');
+      return state.book.position(
+        entry,
+        await check(sha(JSON.stringify(state.book.report()))),
+        Date.now(),
+      );
+    },
+    async reserve(entry, check) {
+      return (await transact({ kind: 'reserve', entry, time: 0 }, undefined, check)) as Decision;
+    },
+    async begin(entry, check) {
       const nonce = randomBytes(32).toString('hex');
       return transact(
         { ...binding(entry), kind: 'dispatch', nonce_sha256: sha(nonce), time: 0 },
         nonce,
+        check,
       );
     },
     async append(event) {

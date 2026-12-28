@@ -16,7 +16,7 @@ function Confirm-AccountingTicket($ledger,$packet){
  $key=[string]$packet.ticket.key
  $attempt=[int]$packet.ticket.attempt
  if ($key -cnotmatch '^[0-9a-f]{64}$' -or $attempt -ne 0 -or
-     $packet.intent -cnotin @('reserved.responses.v2','reserved.publication.v1','simulation.research.v2') -or
+     $packet.intent -cnotin @('reserved.responses.v2','reserved.publication.v1','simulation.research.v3') -or
      [long]$packet.expires -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {return $false}
  $ticket=$packet.ticket
  if ($ticket.reservation -notmatch '^[1-9][0-9]*$' -or $ticket.dispatch -notmatch '^[1-9][0-9]*$' -or
@@ -36,7 +36,7 @@ function Confirm-AccountingTicket($ledger,$packet){
      $claim.plan -cne $entry.plan -or $claim.pricing -cne $entry.pricing -or $entry.permission -cnotmatch '^[0-9a-f]{64}$' -or
      $entry.payload_sha256 -cne $hash -or $claim.payload_sha256 -cne $hash -or $claim.attempt -ne 0 -or $entry.attempt -ne 0 -or
      $entry.expires -ne $packet.expires -or $entry.output_limit -ne $wire.max_output_tokens -or
-     ($packet.intent -cne 'simulation.research.v2' -and $entry.basis -cne 'context_fallback') -or $entry.period -cne [DateTime]::UtcNow.ToString('yyyy-MM',[Globalization.CultureInfo]::InvariantCulture)) {return $false}
+     ($packet.intent -cne 'simulation.research.v3' -and ($entry.basis -cne 'context_fallback' -or $entry.period -cne [DateTime]::UtcNow.ToString('yyyy-MM',[Globalization.CultureInfo]::InvariantCulture)))) {return $false}
  if($packet.intent -ceq 'reserved.publication.v1'){
    # The new path requires the exact successor seal, pricing and plan.
    # It cannot consume an excerpt claim or an unmigrated installation.
@@ -46,7 +46,21 @@ function Confirm-AccountingTicket($ledger,$packet){
        ((Get-Item -Force -LiteralPath $prefix).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
        (Get-FileHash -LiteralPath $prefix -Algorithm SHA256).Hash.ToLowerInvariant() -cne $packet.seal){return $false}
  }
- if($packet.intent -ceq 'simulation.research.v2'){
+ if($packet.intent -ceq 'simulation.research.v3'){
+   # A grant is not a funding observation. Require both admissions, and
+   # enforce the fresh dispatch period instead of using the UTC month.
+   $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+   if ($entry.incremental -ne $true -or $null -eq $reservation.funding -or $null -eq $claim.funding) {return $false}
+   foreach($event in @($reservation,$claim)){
+     $e=$event.funding
+     $f=$e.funds
+     if($e.receipt -cnotmatch '^[a-f0-9]{64}$' -or $f.reflected -cnotmatch '^[a-f0-9]{64}$' -or
+        $e.authorization -gt $entry.limits.batch -or $entry.limits.batch -gt 25000000 -or
+        $e.authorization -lt $entry.amount -or $f.available -lt $entry.amount -or
+        [string]::IsNullOrWhiteSpace($f.period) -or $f.starts -gt $f.asOf -or $f.asOf -gt $event.time -or
+        $event.time -ge $f.expires -or $f.expires -gt $f.ends -or $event.time -ge $e.until -or $e.until -gt $entry.expires){return $false}
+   }
+   if($now -ge $claim.funding.until -or $now -ge $claim.funding.funds.expires){return $false}
    # This additional defense accepts only the pinned research contract.
    # The two established production intents still require their own rates.
    if ($Action -cne 'RehearseResearch' -or $entry.plan -cne $packet.plan -or
@@ -93,14 +107,14 @@ function Invoke-ResearchRehearsal {
  # Return the bound payload digest to the simulated transport. Never initialize
  # a client or even resolve the credential path during rehearsal.
  $packet=ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd()) -Depth 100
- if ($packet.intent -cne 'simulation.research.v2'){return 'unsupported'}
+ if ($packet.intent -cne 'simulation.research.v3'){return 'unsupported'}
  $project=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..'))
  $archive=Join-Path $project 'review-archive'
  $runs=Join-Path $archive 'runs'
  $run=[IO.Path]::GetFullPath($packet.root)
  if ([IO.Path]::GetDirectoryName($run) -cne $runs -or
      [IO.Path]::GetFileName($run) -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9_-]+$'){return 'unsupported'}
- $ledger=Join-Path $run 'research-v2'
+ $ledger=Join-Path $run 'research-v3'
  foreach($item in @($project,$archive,$runs,$run,$ledger)){
   if (((Get-Item -LiteralPath $item -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return 'unsupported'}
  }

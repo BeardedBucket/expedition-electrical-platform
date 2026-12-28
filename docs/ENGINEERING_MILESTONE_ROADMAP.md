@@ -176,7 +176,11 @@ Before releasing the independent readers, freeze the v2 preparation and check co
 
 Automated Independent Reference Study Orchestration remains a permanent part of the integrated milestone. Require one bounded owner authorization, four isolated first readings of the initial two publications, two automatic gated challenges, one consolidated queue and separate research acceptance. Require the built short and long fictional proofs before any live proposal. An offline demonstration provides no authority for real processing, discovery, blind credit, product adoption or milestone acceptance.
 
-The [v5 readiness checkpoint](REFERENCE_PREPARATION.md) adds the selected reasoning pair, original-context XHigh challenges, coverage recovery and a separate provisional $25 policy to the offline proof. The six full reservations exceed that ceiling. Keep live activation deferred pending enforceable exposure, included-only funding, processing rights, installation evidence and fresh scoped consent. Preserve the original discovery payloads as controls and keep all downstream acceptance obligations open.
+The [v6 readiness checkpoint](REFERENCE_PREPARATION.md) adds the selected reasoning pair, original-context XHigh challenges, coverage recovery and a separate provisional $25 policy to the offline proof. The six full reservations exceed that ceiling. Check the next whole exposure, included-only funding, processing rights, installation evidence and scoped consent before execution. Preserve the original discovery payloads as controls and keep all downstream acceptance obligations open.
+
+### Incremental execution checkpoint
+
+Require shared per-request admission for research, targeted interpretation, independent discovery, ingestion, families and future bulk processing. The $25 proposed research ceiling remains hard, with one outstanding generation, no retries and included funds only. Whole-study completion remains a forecast. Require preserved work across pause, inspection, funding renewal and a bounded successor authorization. Real execution, transfers, financial authority and production activation remain separate decisions. Preserve scorecard v1 and all eight discovery payloads.
 
 ## Publication-First Product Family Ingestion and Consolidated Review
 

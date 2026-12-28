@@ -468,3 +468,84 @@ it('guards every supplied project and operating input and ordered binding', () =
       compareOperatingRequests(freezeOperatingRequest(item), freezeOperatingRequest(base)),
     ).toThrow();
 });
+
+it('admits an affordable publication under a larger schedule and recovers a sealed interrupted settlement', async () => {
+  const f = await fixture();
+  const amount = f.plan.manifest.quote.amount;
+  const g = { ...f.grant, available_micro_usd: amount };
+  let sent = 0,
+    raw = '';
+  const send = async () => {
+    sent++;
+    return f.reply();
+  };
+  const seal = async (x: { raw: string }) => {
+    raw = x.raw;
+    return sha(raw);
+  };
+  const until = Date.parse(f.terms.expires);
+  const continuation = {
+    funding: async (reflected: string) => ({
+      authorization: f.terms.batch,
+      receipt: g.receipt,
+      until,
+      advisoryPercent: 80,
+      funds: {
+        period: 'cycle',
+        starts: 0,
+        ends: until,
+        asOf: Date.now(),
+        expires: until,
+        available: amount,
+        reflected,
+      },
+    }),
+    reopen: async () => raw,
+  };
+  const failed = await runPublicationDiscovery(
+    f.inputs,
+    f.terms,
+    g,
+    { ...f.ledger, append: async () => 'ledger_unavailable' },
+    send,
+    seal,
+    continuation,
+  );
+  expect(failed.status).toBe('uncertain');
+  const recovered = await runPublicationDiscovery(
+    f.inputs,
+    f.terms,
+    g,
+    f.ledger,
+    send,
+    seal,
+    continuation,
+  );
+  expect(recovered.status).toBe('settled');
+  expect(
+    (await runPublicationDiscovery(f.inputs, f.terms, g, f.ledger, send, seal, continuation))
+      .status,
+  ).toBe('settled');
+  expect(
+    (
+      await runPublicationDiscovery(f.inputs, f.terms, g, f.ledger, send, seal, {
+        ...continuation,
+        reopen: async () => raw + ' ',
+      })
+    ).status,
+  ).toBe('reconcile');
+  expect(sent).toBe(1);
+  const separate = await fixture();
+  expect(
+    (
+      await runPublicationDiscovery(
+        separate.inputs,
+        separate.terms,
+        { ...separate.grant, available_micro_usd: amount },
+        separate.ledger,
+        send,
+        seal,
+      )
+    ).status,
+  ).toBe('settled');
+});

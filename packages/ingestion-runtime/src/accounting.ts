@@ -1,4 +1,10 @@
 import {
+  assessBudget,
+  financialPosition,
+  type Eligibility,
+  type BudgetPosition,
+} from './incremental-budget.js';
+import {
   referencePolicy,
   researchMaximum,
   capability,
@@ -110,6 +116,7 @@ type Limits = {
   credits: number;
 };
 export type Reservation = Quote & {
+  incremental?: true;
   research?: {
     version: typeof referencePolicy;
     model: string;
@@ -200,8 +207,8 @@ export type Billing = Match & {
   amount: number;
 };
 export type Event =
-  | { kind: 'reserve'; entry: Reservation; time: number }
-  | (Match & { kind: 'dispatch'; time: number; nonce_sha256: string })
+  | { kind: 'reserve'; entry: Reservation; time: number; funding?: Eligibility }
+  | (Match & { kind: 'dispatch'; time: number; nonce_sha256: string; funding?: Eligibility })
   | (Match & { kind: 'cancel' | 'uncertain' })
   | Settlement
   | Billing;
@@ -216,6 +223,7 @@ export type Decision =
   | 'overrun';
 type Account = {
   entry: Reservation;
+  budget?: BudgetPosition;
   dispatch?: string;
   uncertain?: boolean;
   cancelled?: boolean;
@@ -348,15 +356,69 @@ export class AccountingBook {
     this.lifetime = study === referencePolicy ? researchMaximum : pilotMaximum;
   }
   private lastTime = 0;
+  record(key: string) {
+    const a = this.accounts.get(key);
+    return a
+      ? structuredClone({
+          entry: a.entry,
+          usage: a.usage,
+          budget: a.budget,
+          state: measure(a).state,
+        })
+      : undefined;
+  }
   report() {
     return totals([...this.accounts.values()], this.lifetime);
+  }
+  // The same reducer evaluates the pre-disclosure view and both serialized
+  // journal gates. Exclude only this exact still-unsent hold from the next
+  // request comparison. It remains visible in the totals.
+  position(r: Reservation, e: Eligibility, time: number) {
+    const rows = [...this.accounts.values()];
+    const own = this.accounts.get(r.key);
+    if (own && (hash(own.entry) !== hash(r) || measure(own).state !== 'reserved'))
+      throw Error('Not a pending reservation');
+    const ownHold = own ? r.amount : 0;
+    const sum = (match: (x: Reservation) => boolean) =>
+      rows.reduce((n, a) => n + (match(a.entry) ? measure(a).net : 0), 0);
+    const run = rows.filter((a) => a.entry.run === r.run);
+    const s = this.report();
+    const charged = sum((x) => x.run === r.run);
+    return financialPosition(
+      e,
+      hash(s),
+      time,
+      r.amount,
+      {
+        charged,
+        held: s.held_micro_usd,
+        ownHold,
+        committed: s.committed_micro_usd,
+        runHeld: run.reduce((n, a) => n + measure(a).hold, 0),
+        recognized: run.reduce((n, a) => n + (measure(a).recognized ?? 0), 0),
+      },
+      {
+        request: r.limits.request,
+        run: r.limits.batch - (charged - ownHold),
+        lifetime: Math.min(this.lifetime, r.limits.lifetime) - (s.committed_micro_usd - ownHold),
+        product: r.limits.product - (sum((x) => x.product === r.product) - ownHold),
+        period: r.limits.period - (sum((x) => x.period === r.period) - ownHold),
+      },
+    );
+  }
+  private permits(r: Reservation, event: { funding?: Eligibility; time: number }) {
+    if (!r.incremental) return !event.funding;
+    const e = event.funding;
+    if (!e || e.authorization > r.limits.batch || e.until > r.expires) return false;
+    return !this.position(r, e, event.time).reason;
   }
   apply(event: Event): Decision {
     if (event.kind === 'reserve') {
       const r = event.entry;
       check(r);
       if (this.study === referencePolicy) {
-        if (!r.research || r.research.version !== referencePolicy) return 'budget';
+        if (!r.incremental || !r.research || r.research.version !== referencePolicy)
+          return 'budget';
         const c = capability(r.research.model);
         if (
           !fitsWindow(c, r.input_limit, r.output_limit) ||
@@ -379,7 +441,7 @@ export class AccountingBook {
         !positive(event.time) ||
         event.time < this.lastTime ||
         event.time >= r.expires ||
-        month(event.time) !== r.period
+        (!r.incremental && month(event.time) !== r.period)
       )
         return 'expired';
       const limits = r.limits;
@@ -409,12 +471,19 @@ export class AccountingBook {
         this.study === referencePolicy ? researchMaximum : pilotMaximum,
         limits.lifetime,
       );
+      // Older entries have a cumulative credit allotment baked into the
+      // signed policy. Never reinterpret that number as a fresh balance.
       if (
-        r.amount > limits.request ||
-        total + r.amount > Math.min(ceiling, limits.credits) ||
-        period + r.amount > limits.period ||
-        batch + r.amount > limits.batch ||
-        product + r.amount > limits.product
+        !this.permits(r, event) ||
+        assessBudget(r.amount, {
+          request: limits.request,
+          authorization: limits.batch - batch,
+          run: limits.batch - batch,
+          product: limits.product - product,
+          period: limits.period - period,
+          lifetime: ceiling - total,
+          funding: (r.incremental ? ceiling : limits.credits) - total,
+        }).reason
       )
         return 'budget';
       if (pending) return 'ledger_unavailable';
@@ -441,7 +510,7 @@ export class AccountingBook {
         !positive(event.time) ||
         event.time < this.lastTime ||
         event.time >= r.expires ||
-        month(event.time) !== r.period
+        (!r.incremental && month(event.time) !== r.period)
       )
         return 'expired';
       if (!digest(event.nonce_sha256)) throw Error('Missing worker claim');
@@ -459,12 +528,14 @@ export class AccountingBook {
         if (t.entry.product === r.product) product += net;
       }
       if (
-        total > Math.min(this.lifetime, r.limits.credits) ||
+        !this.permits(r, event) ||
+        total > Math.min(this.lifetime, r.incremental ? this.lifetime : r.limits.credits) ||
         product > r.limits.product ||
         batch > r.limits.batch ||
         period > r.limits.period
       )
         return 'budget';
+      if (event.funding) a.budget = this.position(r, event.funding, event.time);
       a.dispatch = event.nonce_sha256;
       this.lastTime = event.time;
       return 'ok';

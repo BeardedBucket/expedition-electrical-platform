@@ -119,6 +119,9 @@ export function ReferenceStudies() {
   const [s, set] = useState<Snapshot>();
   const [error, message] = useState('');
   const [pending, busy] = useState(false);
+  const [amount, changeAmount] = useState('');
+  const [until, changeUntil] = useState('');
+  const [successor, consent] = useState(false);
   const [confirmed, confirm] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
@@ -151,11 +154,26 @@ export function ReferenceStudies() {
         intent,
         digest: s.plan.digest,
         revision: s.revision,
-        confirmed,
+        control: s.control,
+        ...(intent === 'authorize' || intent === 'successor'
+          ? {
+              authorization: amount
+                ? Number(amount)
+                : intent === 'successor'
+                  ? s.authorization
+                  : s.plan.scope.cap,
+              until: until ? Date.parse(until) : Date.parse(s.plan.scope.terms.expires),
+            }
+          : {}),
+        confirmed: intent === 'successor' ? successor : confirmed,
         work,
         reference: s.summary?.reference,
       });
       set(value);
+      consent(false);
+      confirm(false);
+      changeAmount('');
+      changeUntil('');
       if (intent === 'save')
         frame.current?.contentWindow?.postMessage(
           { type: 'saved', queue: value.queue?.queue },
@@ -232,6 +250,104 @@ export function ReferenceStudies() {
           <strong>{dollars(s.steps.reduce((n, x) => n + (x.usage ?? 0), 0))}</strong>
         </div>
       </div>
+      <section aria-label="Incremental spending">
+        <h2>Work and financial status</h2>
+        <p>
+          {scope.tasks.length - s.steps.filter((x) => x.seal).length} remaining ·{' '}
+          {s.reason ?? s.phase} · hard lifetime ceiling {dollars(scope.limits.lifetime)} · threshold{' '}
+          {scope.advisoryPercent}%
+        </p>
+        {s.budget ? (
+          <>
+            <p>
+              Last funding check {new Date(s.budget.asOf).toISOString()} · period {s.budget.period}{' '}
+              through {new Date(s.budget.ends).toISOString()}
+            </p>
+            <p>
+              Run usage {dollars(s.budget.recognized)} · run holds {dollars(s.budget.runHeld)} ·
+              pool holds {dollars(s.budget.held)} · observed eligible credits{' '}
+              {dollars(s.budget.credits)}
+            </p>
+            <p>
+              Authorized {dollars(s.budget.authorization)} · remaining authorization{' '}
+              {dollars(s.budget.remainingAuthorization)} · shortfall {dollars(s.budget.shortfall)}
+            </p>
+            <details>
+              <summary>Limits at the last admission check</summary>
+              {s.budget.limits.map((x) => (
+                <p key={x.name}>
+                  {x.name} · available {dollars(x.available)} · shortfall {dollars(x.shortfall)}
+                </p>
+              ))}
+            </details>
+          </>
+        ) : (
+          <p>No current financial observation. A proposal creates no active hold.</p>
+        )}
+        {s.advisory && (
+          <p role="status">Advisory threshold reached. Affordable work can continue.</p>
+        )}
+        {s.phase === 'reading' && s.control && (
+          <button disabled={pending} onClick={() => void act('defer')}>
+            Defer after current operation
+          </button>
+        )}
+        {(s.phase === 'proposed' || s.phase === 'paused') && (
+          <div>
+            <label>
+              Run authorization in micro-USD{' '}
+              <input
+                type="number"
+                min="1"
+                max={scope.cap}
+                value={amount}
+                placeholder={String(s.authorization ?? scope.cap)}
+                onChange={(e) => {
+                  changeAmount(e.target.value);
+                  confirm(false);
+                  consent(false);
+                }}
+              />
+            </label>
+            <label>
+              Exclusive expiry in UTC{' '}
+              <input
+                type="text"
+                value={until}
+                placeholder={scope.terms.expires}
+                onChange={(e) => {
+                  changeUntil(e.target.value);
+                  confirm(false);
+                  consent(false);
+                }}
+              />
+            </label>
+          </div>
+        )}
+        {s.phase === 'paused' && (
+          <div>
+            <p>{s.issue} Review the limits before continuing.</p>
+            <button
+              disabled={pending || s.reason === 'expired_permission' || !!amount || !!until}
+              onClick={() => void act('resume')}
+            >
+              Resume existing authorization
+            </button>
+            <label>
+              <input
+                type="checkbox"
+                checked={successor}
+                onChange={(e) => consent(e.target.checked)}
+              />
+              I approve the new allowance and expiry for this unchanged work. Prior spending and
+              attempts remain in force.
+            </label>
+            <button disabled={pending || !successor} onClick={() => void act('successor')}>
+              Approve successor and resume
+            </button>
+          </div>
+        )}
+      </section>
       <details open={s.phase === 'proposed'}>
         <summary>Publications, permissions and spending limits</summary>
         <p>
@@ -243,8 +359,8 @@ export function ReferenceStudies() {
         </p>
         <p>
           Included funding only. No paid fallback or retries. Sequential settlement. Shared lifetime
-          ceiling {dollars(scope.limits.lifetime)}. Expires {scope.terms.expires} or earlier at the
-          reservation month boundary.
+          ceiling {dollars(scope.limits.lifetime)}. Expires {scope.terms.expires}. Funding periods
+          are checked independently.
         </p>
         <table>
           <thead>
@@ -310,7 +426,7 @@ export function ReferenceStudies() {
             lower reservations or establish inventory completeness.
           </p>
           <p>
-            Next whole reservation ·{' '}
+            Proposed next maximum ·{' '}
             {s.steps.filter((x) => x.seal).length === scope.tasks.length
               ? 'No remaining request'
               : dollars(scope.tasks[s.steps.filter((x) => x.seal).length]!.quote.amount)}
@@ -320,8 +436,8 @@ export function ReferenceStudies() {
       )}
       {!scope.completionCovered && (
         <p>
-          Full reservations total {dollars(scope.total)}. Completion is uncertain. Stop before a
-          reservation would exceed the remaining ceiling.
+          Advisory forecast · full reservations total {dollars(scope.total)}. Completion is
+          uncertain. Stop before a reservation would exceed the remaining ceiling.
         </p>
       )}
       {s.phase === 'coverage' && s.coverage && (
@@ -342,7 +458,7 @@ export function ReferenceStudies() {
             />{' '}
             I authorize this exact{' '}
             {scope.terms.mode === 'simulation' ? 'simulation' : 'research study'} and confirm
-            handling rights, isolated processing, retention, rates and sufficient included funding.
+            handling rights, isolated processing, retention, rates and included-only funding.
           </label>
           <button disabled={!confirmed || pending} onClick={() => void act('authorize')}>
             Authorize bounded study

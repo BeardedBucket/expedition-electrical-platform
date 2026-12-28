@@ -82,6 +82,8 @@ def protocol():
              HERE.parent/'packages/ingestion-runtime/src/reference-coordinator.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-policy.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-count.ts',
+             HERE.parent/'packages/ingestion-runtime/src/incremental-budget.ts',
+             HERE.parent/'packages/ingestion-runtime/src/workload-control.ts',
              HERE.parent/'packages/ingestion-runtime/src/accounting.ts',
              HERE.parent/'packages/ingestion-runtime/src/accounting-journal.ts',
              HERE.parent/'packages/ingestion-runtime/windows/Invoke-IngestionResponses.ps1',
@@ -112,7 +114,7 @@ def initialize(root, parent, schedule, selected):
         items[key] = dict(identity=identity, pages=pages, sha256=digest(source),
                           package=digest(body), plan=row['hash'])
     require(items, 'Empty study')
-    study = dict(version='reference.v5', implementation=protocol(), prior=schedule, sampling=SAMPLING,
+    study = dict(version='reference.v6', implementation=protocol(), prior=schedule, sampling=SAMPLING,
                  protocol=digest(read(RUBRIC)), instructions=digest(read(READER)), items=items)
     write_json(root / 'study.json', study)
     return hash_of(study)
@@ -120,7 +122,7 @@ def initialize(root, parent, schedule, selected):
 
 def reopen(root, expected):
     study = get(root / 'study.json')
-    require(study.get('version') == 'reference.v5' and study.get('implementation') == protocol()
+    require(study.get('version') == 'reference.v6' and study.get('implementation') == protocol()
             and expected == hash_of(study) and study['protocol'] == digest(read(RUBRIC))
             and study['sampling'] == SAMPLING and study['instructions'] == digest(read(READER)),
             'Stale study or changed sampling')

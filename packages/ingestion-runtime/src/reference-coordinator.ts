@@ -1,3 +1,5 @@
+import { workloadControl, type PauseReason } from './workload-control.js';
+import type { Funds, FundingCheck, BudgetPosition } from './incremental-budget.js';
 import { spawn } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
@@ -28,6 +30,7 @@ import {
 const hash = (x: unknown) => sha(JSON.stringify(x));
 const bytes = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 class StudyFailure extends Error {}
+class FundingExpired extends Error {}
 function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw new StudyFailure(message);
 }
@@ -39,6 +42,9 @@ type Receipt = {
   confirmed: true;
   time: number;
   credits: number;
+  authorization: number;
+  until: number;
+  version: 'incremental.v1';
   initial: Statement;
 };
 type Queue = {
@@ -60,7 +66,7 @@ type Connection = {
   principal?: string;
   ledger: ReadLedger;
   send: Provider;
-  funding: () => Promise<number>;
+  funding: (checkpoint: string) => Promise<Funds>;
 };
 export type StudyOptions = { repository: string; root: string; terms: Terms };
 type Step = {
@@ -79,8 +85,21 @@ type Gate = {
   pages: Record<string, { page: number; model: string; white: boolean; sha256: string }>;
 };
 type State = {
+  reason?:
+    | PauseReason
+    | 'coverage_review'
+    | 'uncertain_dispatch'
+    | 'integrity_failure'
+    | 'complete'
+    | 'reconciliation';
+  budget?: BudgetPosition;
+  advisory?: boolean;
+  control?: string;
+  authorization?: number;
+  until?: number;
   coverage?: Gate;
-  phase: 'coverage' | 'proposed' | 'reading' | 'blocked' | 'review' | 'resolved' | 'accepted';
+  phase:
+    'paused' | 'coverage' | 'proposed' | 'reading' | 'blocked' | 'review' | 'resolved' | 'accepted';
   steps: Step[];
   issue?: string;
   queue?: Queue;
@@ -206,9 +225,86 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         (!connection.principal || connection.principal === r.owner) &&
         historicalBinding(r.initial) === terms.accounting &&
         r.time < expires &&
-        r.credits >= cap,
+        r.version === 'incremental.v1' &&
+        r.credits >= 0 &&
+        Number.isSafeInteger(r.authorization) &&
+        r.authorization > 0 &&
+        r.authorization <= cap &&
+        Number.isSafeInteger(r.until) &&
+        r.time < r.until &&
+        r.until <= expires,
       'Stale study permission',
     );
+  }
+  const controls = (r: Receipt) =>
+    workloadControl<State>(
+      config.root,
+      r.owner,
+      {
+        receipt: hash(r),
+        until: r.until,
+        authorization: r.authorization,
+        advisoryPercent: plan.scope.advisoryPercent,
+      },
+      cap,
+      expires,
+    );
+  const showControl = (c: Awaited<ReturnType<ReturnType<typeof controls>['inspect']>>) => {
+    state.control = c.revision;
+    state.authorization = c.mandate.authorization;
+    state.until = c.mandate.until;
+  };
+
+  class Stopped extends Error {}
+  async function pause(r: Receipt, reason: PauseReason, issue: string) {
+    const chain = controls(r);
+    const c = await chain.inspect();
+    if (!c.pause) {
+      const view: State = { ...state, phase: 'paused', reason, issue };
+      const stop = await chain.append(c.revision, { kind: 'pause', reason, view });
+      state = view;
+      showControl(stop);
+    } else {
+      state = c.pause.view;
+      showControl(c);
+    }
+    throw new Stopped();
+  }
+  async function permission(r: Receipt) {
+    const c = await controls(r).inspect();
+    if (c.pause) {
+      state = c.pause.view;
+      showControl(c);
+      throw new Stopped();
+    }
+    showControl(c);
+    if (Date.now() >= c.mandate.until)
+      await pause(r, 'expired_permission', 'Permission expired before the next operation.');
+    return c;
+  }
+  function guard(r: Receipt): FundingCheck {
+    return async (checkpoint) => {
+      const c = await permission(r);
+      const funds = await funding(checkpoint);
+      if (funds.expires <= Date.now() || funds.ends <= Date.now()) throw new FundingExpired();
+      const current = await permission(r);
+      check(c.mandate.receipt === current.mandate.receipt, 'Changed workload permission');
+      return { ...c.mandate, funds };
+    };
+  }
+  async function affordable(r: Receipt, entry: ReturnType<typeof makeReservation>) {
+    check(ledger.inspect, 'Shared accounting inspection unavailable');
+    const b = await ledger.inspect(entry, guard(r));
+    state.budget = b;
+    const c = await permission(r);
+    if (b.advisory && !c.warned) {
+      showControl(await controls(r).append(c.revision, { kind: 'advisory' }));
+      state.advisory = true;
+    }
+    const current = await statement();
+    if (current.transactions.some((t) => t.id !== entry.key && t.hold > 0))
+      await pause(r, 'pool_busy', 'Another liability requires settlement before this request.');
+    if (b.reason) await pause(r, b.reason, 'Insufficient capacity for the next whole reservation.');
   }
   // Bind the provider envelopes as well as the extracted inventory. Check
   // again before cross-disclosure and owner resolution, even without restart.
@@ -221,6 +317,16 @@ export async function createStudy(options: StudyOptions, connection: Connection)
   }
   async function execute(r: Receipt) {
     await checkScope(r);
+    const initialControl = await controls(r).inspect();
+    if (r.initial.transactions.length > 0)
+      check(await ledger.prefix?.(terms.accounting), 'Stale historical accounting');
+    if (initialControl.pause) {
+      state = initialControl.pause.view;
+      showControl(initialControl);
+      return;
+    }
+    showControl(initialControl);
+
     const slots: Record<string, Prior> = {};
     const complete: Step[] = [];
     let briefs: Record<string, Brief> | undefined;
@@ -234,7 +340,13 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         check(complete.length >= Object.keys(source.items).length * 2, 'First seals missing');
         const coverage = await bridge<Gate | null>(config, 'coverage');
         if (coverage) {
-          state = { phase: 'coverage', steps: complete, coverage };
+          state = {
+            ...state,
+            phase: 'coverage',
+            reason: 'coverage_review',
+            steps: complete,
+            coverage,
+          };
           return;
         }
         const approved = await existing<{ owner: string }>(
@@ -265,6 +377,50 @@ export async function createStudy(options: StudyOptions, connection: Connection)
       if (!prior) check(body === task.quote.payload_sha256, 'Changed initial request');
       const taskId = hash([plan.digest, slot, body, step.context ?? null]);
       const operation = sha(JSON.stringify([plan.scope.version, task.original, terms.pin, side]));
+      const prepare = (counted?: CountReceipt) => {
+        const base = {
+          ...makeReservation(
+            wire,
+            operation,
+            task.product,
+            {
+              project: terms.project,
+              run: plan.digest,
+              plan_sha256: taskId,
+              permission_receipt_sha256: hash([
+                hash(r),
+                taskId,
+                ...(counted ? [counted.digest] : []),
+              ]),
+              expires_utc: terms.expires,
+              product_micro_usd: limits.product,
+              lifetime_micro_usd: limits.lifetime,
+              period_micro_usd: limits.lifetime,
+              run_micro_usd: cap,
+              request_micro_usd: task.quote.amount,
+              credits_micro_usd: limits.lifetime,
+              input_token_budget:
+                task.model === researchModel
+                  ? wire.context - wire.output_limit
+                  : task.quote.input_limit,
+            },
+            r.time,
+          ),
+          incremental: true as const,
+          expires,
+        };
+        return task.model !== researchModel
+          ? {
+              ...base,
+              research: {
+                version: referencePolicy as typeof referencePolicy,
+                model: task.model,
+                ...(counted ? { count: { digest: counted.digest, input: counted.input } } : {}),
+              },
+              estimate_micro_usd: task.quote.estimate_micro_usd,
+            }
+          : base;
+      };
       // A count uses its own durable one-shot claim, even though it cannot
       // release money. Never count a challenge before the actual seals and
       // coverage gate. A crash after the claim cannot mint another attempt.
@@ -272,10 +428,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         grant: hash(r),
         task: taskId,
         start: r.time,
-        expires: Math.min(
-          expires,
-          Date.UTC(new Date(r.time).getUTCFullYear(), new Date(r.time).getUTCMonth() + 1, 1),
-        ),
+        expires,
       };
       let counted: CountReceipt | undefined;
       if (connection.simulateCount) {
@@ -286,7 +439,12 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         const claim = { scope: countScope, binding: countBinding };
         const savedClaim = await existing<typeof claim>(claimPath);
         counted = await existing<CountReceipt>(resultPath);
+        const rawPath = file(slot + '-count-raw');
+        let savedRaw = await existing<{ claim: string; raw: string; at: number; digest: string }>(
+          rawPath,
+        );
         if (!savedClaim) {
+          await affordable(r, prepare());
           // A lost claim is not evidence of an unsent request. Look for
           // independent traces before creating the only allowed attempt.
           check(
@@ -298,6 +456,11 @@ export async function createStudy(options: StudyOptions, connection: Connection)
             'Foreign, missing or expired count',
           );
           await custody(r);
+          await permission(r);
+          check(
+            await ledger.countClaim?.(operation, hash(claim), true),
+            'Count already claimed in pool',
+          );
           // Exclusive create is intentional. A partial claim also fails closed.
           const handle = await open(claimPath, 'wx', 0o600);
           try {
@@ -306,61 +469,47 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           } finally {
             await handle.close();
           }
-          check(Date.now() < countScope.expires, 'Expired before count');
-          const raw = await connection.simulateCount(payload);
-          await preserve(file(slot + '-count-raw'), { claim: hash(claim), raw });
-          counted = await preserve(resultPath, simulatedCount(wire, countScope, raw, Date.now()));
+          check(
+            Date.now() < Math.min(state.until ?? 0, countScope.expires),
+            'Expired before count',
+          );
+          const raw = await connection.simulateCount(payload).catch(() => {
+            throw new StudyFailure('Count dispatch uncertain. No retry.');
+          });
+          const at = Date.now();
+          savedRaw = await preserve(rawPath, {
+            claim: hash(claim),
+            raw,
+            at,
+            digest: hash([hash(claim), raw, at]),
+          });
         }
         check(
-          counted &&
+          (await ledger.countClaim?.(operation, hash(claim), false)) &&
             hash(await existing(claimPath)) === hash(claim) &&
-            hash(await existing(file(slot + '-count-raw'))) ===
-              hash({ claim: hash(claim), raw: counted.raw }),
+            savedRaw &&
+            savedRaw.claim === hash(claim) &&
+            savedRaw.digest === hash([savedRaw.claim, savedRaw.raw, savedRaw.at]) &&
+            savedRaw.at <= Date.now(),
           'Missing or uncertain count. No retry.',
         );
+        // The completed raw reply is the durable boundary. Rebuild a lost
+        // derived count only from the original grant, wire and receipt time.
+        if (!counted)
+          counted = await preserve(
+            resultPath,
+            simulatedCount(wire, countScope, savedRaw.raw, savedRaw.at),
+          );
+        check(counted.raw === savedRaw.raw && counted.at === savedRaw.at, 'Changed count response');
         // A settled generation may reopen after expiry. A saved count alone
         // never extends the time to dispatch a new request.
         verifyCount(wire, countScope, counted, counted.at);
         records.set(claimPath, hash(claim));
         records.set(resultPath, hash(counted));
-        records.set(file(slot + '-count-raw'), hash({ claim: hash(claim), raw: counted.raw }));
+        records.set(file(slot + '-count-raw'), hash(savedRaw));
         step.count = { input: counted.input, allWrites: counted.allWrites };
       }
-      const base = makeReservation(
-        wire,
-        operation,
-        task.product,
-        {
-          project: terms.project,
-          run: plan.digest,
-          plan_sha256: taskId,
-          permission_receipt_sha256: hash([hash(r), taskId, ...(counted ? [counted.digest] : [])]),
-          expires_utc: terms.expires,
-          product_micro_usd: limits.product,
-          lifetime_micro_usd: limits.lifetime,
-          period_micro_usd: limits.lifetime,
-          run_micro_usd: cap,
-          request_micro_usd: task.quote.amount,
-          credits_micro_usd: Math.min(limits.lifetime, r.initial.committed_micro_usd + r.credits),
-          input_token_budget:
-            task.model === researchModel
-              ? wire.context - wire.output_limit
-              : task.quote.input_limit,
-        },
-        r.time,
-      );
-      const entry =
-        task.model !== researchModel
-          ? {
-              ...base,
-              research: {
-                version: referencePolicy as typeof referencePolicy,
-                model: task.model,
-                ...(counted ? { count: { digest: counted.digest, input: counted.input } } : {}),
-              },
-              estimate_micro_usd: task.quote.estimate_micro_usd,
-            }
-          : base;
+      const entry = prepare(counted);
       const match = binding(entry);
       const request = {
         scope: plan.digest,
@@ -371,55 +520,52 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         ...(counted ? { count: counted.digest } : {}),
         body: wire.payload,
       };
-      await preserve(file(slot + '-request'), request);
+
       const current = await statement();
       check(
-        hash(current.transactions.slice(0, r.initial.transactions.length)) ===
-          hash(r.initial.transactions),
-        'Historical statements changed',
+        r.initial.transactions.every(
+          (row, i) =>
+            current.transactions[i]?.id === row.id &&
+            current.transactions[i]?.reservation === row.reservation,
+        ),
+        'Historical transactions changed',
       );
-      const tail = current.transactions.slice(r.initial.transactions.length);
-      check(
-        tail.length >= complete.length &&
-          complete.every((s, i) => tail[i]?.id === s.state && tail[i]?.recognized === s.usage),
-        'Earlier settlement changed',
-      );
-      const found = tail[complete.length];
-      check(!found || found.id === operation, 'Unexpected reservation');
+      // Preserve original history while permitting unrelated valid appends.
+      // The journal identifies a transaction by immutable operation, not index.
+      for (const prior of complete) {
+        const row = current.transactions.find((t) => t.id === prior.state);
+        check(
+          row && row.recognized === prior.usage && row.hold === 0,
+          'Earlier settlement changed',
+        );
+      }
+      const found = current.transactions.find((t) => t.id === operation);
       const rawPath = file(slot + '-raw');
+      const savedRequest = await existing(file(slot + '-request'));
+      if (savedRequest || found)
+        check(hash(savedRequest) === hash(request), 'Request binding changed');
       let reply = await existing<{ raw: string; task: string; sha256: string }>(rawPath);
+      if (reply) check(found && savedRequest, 'Missing response authority');
       if (!reply) {
         check(
           !found || found.state === 'reserved',
           'Dispatch uncertain. Reconcile before any further use.',
         );
-        check(
-          tail.length === complete.length + Number(!!found) && Date.now() < entry.expires,
-          'Authorization expired or journal changed',
-        );
+        await affordable(r, entry);
         if (counted) verifyCount(wire, countScope, counted, Date.now());
-        if (side !== 'C' || counted) await custody(r);
-        const available = await funding();
-        check(
-          Number.isSafeInteger(available) && available >= task.quote.amount,
-          'Included funding unavailable',
-        );
-        const consumed =
-          current.committed_micro_usd -
-          r.initial.committed_micro_usd -
-          (found ? found.reservation : 0);
-        check(
-          consumed + entry.amount <= cap && entry.amount <= available,
-          'Remaining cap cannot reserve the next whole request',
-        );
+        await custody(r);
+        await preserve(file(slot + '-request'), request);
         if (!found) {
-          check(
-            current.status === 'available' && (await ledger.reserve(entry)) === 'ok',
-            'Reservation refused',
-          );
+          const reserved = await ledger.reserve(entry, guard(r));
+          if (reserved !== 'ok') {
+            await affordable(r, entry);
+            throw new StudyFailure('Reservation refused');
+          }
         }
         step.state = 'reserved';
-        const ticket = await ledger.begin(entry);
+        await affordable(r, entry);
+        const ticket = await ledger.begin(entry, guard(r));
+        if (typeof ticket === 'string') await affordable(r, entry);
         check(
           typeof ticket !== 'string' &&
             ticket.attempt === 0 &&
@@ -429,7 +575,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         );
         try {
           step.state = 'dispatch';
-          check(Date.now() < entry.expires, 'Expired');
+          check(Date.now() < Math.min(state.until ?? 0, entry.expires), 'Expired');
           if (counted) {
             await custody(r);
             verifyCount(wire, countScope, counted, Date.now());
@@ -470,9 +616,11 @@ export async function createStudy(options: StudyOptions, connection: Connection)
       }
       const amount = settledCharge(entry, usage);
       const settled = await statement();
-      const tx = settled.transactions[r.initial.transactions.length + complete.length];
+      const tx = settled.transactions.find((t) => t.id === operation);
       check(
-        tx?.id === operation && tx.state === 'usage' && tx.recognized === amount,
+        tx?.id === operation &&
+          (tx.state === 'usage' || tx.state === 'billed') &&
+          tx.recognized === amount,
         'Settlement mismatch',
       );
       const settlement = await preserve(file(slot + '-settled'), {
@@ -482,6 +630,33 @@ export async function createStudy(options: StudyOptions, connection: Connection)
       });
       records.set(file(slot + '-settled'), hash(settlement));
       step.usage = amount;
+      const record = await ledger.record?.(operation);
+      check(
+        record?.budget &&
+          binding(record.entry).transaction === match.transaction &&
+          hash(record.usage) === hash(usage),
+        'Wrong persisted transaction',
+      );
+      {
+        const b = record.budget;
+        const ids = new Set([...complete.map((t) => t.state), operation]);
+        const rows = settled.transactions.filter((t) => ids.has(t.id));
+        const charged = rows.reduce((n, t) => n + t.net, 0);
+        const recognized = rows.reduce((n, t) => n + (t.recognized ?? 0), 0);
+        const c = await controls(r).inspect();
+        state.budget = {
+          ...b,
+          recognized,
+          charged,
+          authorization: c.mandate.authorization,
+          until: c.mandate.until,
+          remainingAuthorization: Math.max(0, c.mandate.authorization - charged),
+          ownHold: 0,
+          runHeld: 0,
+          held: settled.held_micro_usd,
+          committed: settled.committed_micro_usd,
+        };
+      }
       step.response = reply.sha256;
       check(
         !counted || counted.input === input_tokens,
@@ -532,13 +707,50 @@ export async function createStudy(options: StudyOptions, connection: Connection)
       step.seal = seal;
       step.state = operation;
       complete.push(step);
+      const c = await controls(r).inspect();
+      if (c.pause) {
+        if (c.pause.reason === 'deferred') {
+          const view: State = {
+            ...state,
+            steps: complete,
+            phase: 'paused',
+            reason: 'deferred',
+            issue: c.pause.view.issue,
+          };
+          const held = await controls(r).append(c.revision, {
+            kind: 'pause',
+            reason: 'deferred',
+            view,
+          });
+          state = view;
+          showControl(held);
+        } else {
+          state = c.pause.view;
+          showControl(c);
+        }
+        return;
+      }
+      if (
+        !c.warned &&
+        state.budget &&
+        BigInt(state.budget.charged) * 100n >=
+          BigInt(c.mandate.authorization) * BigInt(c.mandate.advisoryPercent)
+      ) {
+        showControl(await controls(r).append(c.revision, { kind: 'advisory' }));
+        state.advisory = true;
+      }
     }
     const final = await statement();
     check(
-      final.status === 'available' &&
-        final.transactions.length === r.initial.transactions.length + complete.length,
+      complete.every((step) =>
+        final.transactions.some(
+          (t) => t.id === step.state && t.hold === 0 && t.recognized === step.usage,
+        ),
+      ),
       'Ledger changed during study',
     );
+    state.reason = 'complete';
+    state.steps = complete;
     state.queue = await bridge<Queue>(config, 'queue');
     const reviewed = await existing<{ review: Draft; summary: Summary }>(file('resolved'));
     while (true) {
@@ -571,8 +783,33 @@ export async function createStudy(options: StudyOptions, connection: Connection)
     busy = true;
     state = { phase: 'reading', steps: [] };
     void execute(r)
-      .catch((e: unknown) => {
+      .catch(async (e: unknown) => {
+        if (e instanceof Stopped) return;
+        if (e instanceof FundingExpired) {
+          try {
+            await pause(r, 'funding_expired', 'Refresh eligible funding evidence.');
+          } catch (err) {
+            if (err instanceof Stopped) return;
+          }
+        }
         state.phase = 'blocked';
+        state.reason =
+          e instanceof StudyFailure && /uncertain|unconfirmed provider/i.test(e.message)
+            ? 'uncertain_dispatch'
+            : 'integrity_failure';
+        const account = await statement().catch(() => null);
+        if (account && account.held_micro_usd && state.budget) {
+          state.reason = account.transactions.some(
+            (t) => t.state === 'uncertain' || t.state === 'in_flight',
+          )
+            ? 'uncertain_dispatch'
+            : 'reconciliation';
+          state.budget = {
+            ...state.budget,
+            held: account.held_micro_usd,
+            committed: account.committed_micro_usd,
+          };
+        }
         state.issue =
           e instanceof StudyFailure
             ? e.message
@@ -585,6 +822,29 @@ export async function createStudy(options: StudyOptions, connection: Connection)
   const initial = await existing<Receipt>(auth);
   if (initial) launch(initial);
   async function act(owner: string, input: Record<string, unknown>) {
+    if (input.intent === 'defer') {
+      const r = await existing<Receipt>(auth);
+      check(
+        r &&
+          r.owner === owner &&
+          r.digest === input.digest &&
+          r.digest === plan.digest &&
+          state.phase === 'reading' &&
+          (!connection.principal || connection.principal === owner),
+        'Cannot defer',
+      );
+      const chain = controls(r);
+      const c = await chain.inspect();
+      check(!c.pause && input.control === c.revision, 'Stale control');
+      const view: State = {
+        ...state,
+        phase: 'paused',
+        reason: 'deferred',
+        issue: 'Owner deferred further work. Saved replies will reconcile before any new dispatch.',
+      };
+      await chain.append(c.revision, { kind: 'pause', reason: 'deferred', view });
+      return;
+    }
     check(
       !busy &&
         owner.trim() &&
@@ -602,28 +862,73 @@ export async function createStudy(options: StudyOptions, connection: Connection)
             Date.now() < expires,
           'Consent unavailable',
         );
-        const statement0 = await statement();
+        const current = await statement();
+        const statement0 =
+          historicalBinding(current) === terms.accounting
+            ? current
+            : await ledger.prefix?.(terms.accounting);
+        check(statement0, 'Missing authorized accounting prefix');
         check(
           statement0.status === 'available' && historicalBinding(statement0) === terms.accounting,
           'Accounting changed',
         );
-        const credits = await funding();
+        const authorization = input.authorization === undefined ? cap : Number(input.authorization);
+        const until = input.until === undefined ? expires : Number(input.until);
         check(
-          Number.isSafeInteger(credits) && credits >= cap && statement0.available_micro_usd >= cap,
-          'Insufficient included capacity',
+          Number.isSafeInteger(authorization) &&
+            authorization > 0 &&
+            authorization <= cap &&
+            Number.isSafeInteger(until) &&
+            until > Date.now() &&
+            until <= expires,
+          'Invalid grant terms',
         );
+        const observed = await funding(historicalBinding(current));
+        const credits = observed.available;
+        check(Number.isSafeInteger(credits) && credits >= 0, 'Invalid funding');
         const r = await preserve<Receipt>(auth, {
           owner,
           digest: plan.digest,
           confirmed: true,
           time: Date.now(),
           credits,
+          authorization,
+          until,
+          version: 'incremental.v1',
           initial: statement0,
         });
         launch(r);
         return;
       }
       const r = await existing<Receipt>(auth);
+      if (input.intent === 'resume' || input.intent === 'successor') {
+        check(
+          state.phase === 'paused' && r && r.owner === owner && input.digest === r.digest,
+          'Wrong pause scope',
+        );
+        await checkScope(r);
+        const c = await controls(r).inspect();
+        check(c.pause && c.revision === input.control, 'Stale control');
+        check(hash(await existing(auth)) === hash(r), 'Changed initial authorization');
+        const change =
+          input.intent === 'successor'
+            ? {
+                kind: 'successor' as const,
+                authorization: Number(input.authorization),
+                until: Number(input.until),
+                confirmed: input.confirmed === true ? (true as const) : undefined,
+              }
+            : { kind: 'resume' as const };
+        if (change.kind === 'successor') {
+          check(change.confirmed, 'Explicit successor consent required');
+          await controls(r).append(c.revision, { ...change, confirmed: true });
+        } else {
+          check(Date.now() < c.mandate.until, 'Expired permission');
+          await controls(r).append(c.revision, change);
+        }
+        launch(r);
+        return;
+      }
       if (input.intent === 'coverage') {
         check(
           state.phase === 'coverage' &&
@@ -740,18 +1045,23 @@ export type ResearchInstallation = {
   owner: string;
   project: string;
   installation: string;
-  funding: () => Promise<{
-    project: string;
-    installation: string;
-    asOf: number;
-    expires: number;
-    available: number;
-    includedOnly: boolean;
-    paidOverflowBlocked: boolean;
-  }>;
+  // A single trusted directory and balance source per installation, shared
+  // by every work root. The browser supplies neither path nor identity.
+  poolRoot: string;
+  funding: (checkpoint: string) => Promise<
+    Funds & {
+      project: string;
+      installation: string;
+      asOf: number;
+      expires: number;
+      available: number;
+      includedOnly: boolean;
+      paidOverflowBlocked: boolean;
+    }
+  >;
   simulate: (payload: string) => Promise<string>;
 };
-export function windowsReferenceStudy(options: StudyOptions, session: ResearchInstallation) {
+export async function windowsReferenceStudy(options: StudyOptions, session: ResearchInstallation) {
   const { terms, root } = options;
   check(
     process.platform === 'win32' &&
@@ -762,15 +1072,21 @@ export function windowsReferenceStudy(options: StudyOptions, session: ResearchIn
       session.installation === terms.transition,
     'Unbound Windows study',
   );
-  const ledgerRoot = join(root, 'research-v2');
+  const pool = await pathSafe(session.poolRoot);
+  check(
+    resolve(pool, '..') === resolve(root, '..') && sha(pool) === session.installation,
+    'Unbound funding pool',
+  );
+  const ledgerRoot = join(pool, 'research-v3');
   return createStudy(options, {
     ledger: fileResearchLedger(ledgerRoot),
     principal: session.owner,
     ...(session.simulateCount ? { simulateCount: session.simulateCount } : {}),
-    funding: async () => {
+    funding: async (checkpoint) => {
       // Require a new attestation at each decision, including on resume.
       const since = Date.now();
-      const f = await session.funding();
+      const f = await session.funding(checkpoint);
+      if (Date.now() >= f.expires || Date.now() >= f.ends) throw new FundingExpired();
       check(
         f.includedOnly === true &&
           f.paidOverflowBlocked === true &&
@@ -781,15 +1097,28 @@ export function windowsReferenceStudy(options: StudyOptions, session: ResearchIn
           since <= f.asOf &&
           f.asOf <= Date.now() &&
           Date.now() < f.expires &&
-          f.expires <= Date.parse(terms.expires),
+          f.reflected === checkpoint &&
+          f.period.trim() &&
+          Number.isSafeInteger(f.starts) &&
+          Number.isSafeInteger(f.ends) &&
+          f.starts <= f.asOf &&
+          f.expires <= f.ends,
         'Missing fresh funding evidence',
       );
-      return f.available;
+      const { period, starts, ends, asOf, expires, available, reflected } = f;
+      return { period, starts, ends, asOf, expires, available, reflected };
     },
     send: async (payload, ticket, expires, plan) => {
       // Drive the native one-shot worker guard before the fake transport. This
       // action cannot execute the credential or network branch, even on error.
-      const input = { intent: 'simulation.research.v2', payload, ticket, expires, plan, root };
+      const input = {
+        intent: 'simulation.research.v3',
+        payload,
+        ticket,
+        expires,
+        plan,
+        root: pool,
+      };
       const approved = await new Promise<boolean>((done) => {
         const child = spawn(
           'pwsh',

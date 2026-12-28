@@ -1,3 +1,4 @@
+import { defaultAdvisory, threshold } from './incremental-budget.js';
 import { createHash } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { countProjection, countEndpoint } from './reference-count.js';
@@ -27,6 +28,7 @@ export type Terms = {
   models: { A: string; B: string; efforts?: { A: string; B: string; C: string } };
   mode: 'simulation' | 'included';
   counting?: 'simulation';
+  advisoryPercent?: number;
 };
 type Item = {
   identity: { manufacturer: string; model: string; part: string | null };
@@ -366,20 +368,16 @@ export function referenceSchedule(source: Materials, t: Terms) {
     }),
   );
   const total = tasks.reduce((n, x) => n + x.quote.amount, 0);
-  if (
-    !current &&
-    (total > legacyLimits.batch ||
-      Object.values(products).some((x) => x > legacyLimits.product) ||
-      tasks.some((x) => x.quote.amount > legacyLimits.request))
-  )
-    throw Error('Study exceeds shared ceiling');
+  if (!current && tasks.some((x) => x.quote.amount > legacyLimits.request))
+    throw Error('Request exceeds independent limit');
   const scope = {
-    version: current ? 'reference.responses.v5' : 'reference.simulation.v3',
+    advisoryPercent: threshold(terms.advisoryPercent ?? defaultAdvisory),
+    version: current ? 'reference.responses.v6' : 'reference.simulation.v3',
     tariff: current
       ? { version: referencePolicy, capabilities, threshold: longThreshold, cache: 'implicit 30m' }
       : null,
-    cap: current ? researchMaximum : total,
-    completionCovered: !current || total <= researchMaximum,
+    cap: current ? researchMaximum : Math.min(legacyLimits.batch, total),
+    completionCovered: total <= (current ? researchMaximum : legacyLimits.batch),
     activeAuthorization: 0,
     terms,
     tasks,
