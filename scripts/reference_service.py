@@ -49,12 +49,71 @@ def publication(raw, item):
     return dict(**item,render=screens,pdf=base64.b64encode(raw).decode('ascii'))
 
 
-def screen(root, study):
+def coverage_gate(root, study, sources, resolution=None):
+    """Show only the affected source pages. A report hash cannot be a verdict."""
+    pairs={k:first_pair(root,study,k) for k in study['items']}
+    proof=coverage(study,pairs)
+    publish(root/'coverage.json',json_bytes(proof))
+    if not proof['concerns']:
+        return None
+    questions={}
+    for key,side,_ in proof['concerns']:
+        require(side in ('A','B') and proof['pairs'][key][side]['count'],
+                'Empty or uneven inventories require a new investigation')
+        for a in proof['pairs'][key][side]['absences']:
+            page=str(a['page'])
+            require(not any(e['page']==int(page) for p in pairs[key].values()
+                    for c in p['inventory']['claims'] if c['kind']!='unavailable'
+                    for e in c['evidence']), 'Absence disputes a cited page')
+            name=key+'-'+page+'.png'
+            if name in questions:
+                continue
+            args=['pdftoppm','-f',page,'-l',page,'-singlefile','-r','144']
+            view=subprocess.run(args+['-png','-'],input=sources[key],capture_output=True,check=True)
+            require(not view.stderr and view.stdout.startswith(b'\x89PNG') and
+                    view.stdout.endswith(b'IEND\xaeB\x60\x82'),'Unusable coverage view')
+            publish(root/name,view.stdout)
+            # A positive blank claim additionally needs an all-white rendered
+            # page. White pixels cannot by themselves establish inspection.
+            gray=subprocess.run(args+['-gray','-'],input=sources[key],capture_output=True,check=True)
+            pixels=gray.stdout.split(b'\n',3)
+            require(not gray.stderr and len(pixels)==4 and pixels[0]==b'P5' and
+                    pixels[2]==b'255' and pixels[3],'Missing page pixels')
+            w,h=map(int,pixels[1].split())
+            require(len(pixels[3])==w*h,'Partial coverage render')
+            questions[name]=dict(model=study['items'][key]['identity']['model'],page=int(page),
+                                 sha256=digest(view.stdout),white=pixels[3].count(255)==w*h)
+    require(questions,'Unresolved material concern')
+    gate=dict(screen=hash_of(proof),pages=questions)
+    scope=hash_of(gate)
+    record=root/'coverage-resolution.json'
+    if resolution is None and not record.exists():
+        return dict(**gate,scope=scope)
+    review=resolution if resolution is not None else get(record)
+    require(set(review)=={'scope','owner','actions'} and review['scope']==scope and
+            isinstance(review['owner'],str) and review['owner'].strip() and
+            set(review['actions'])==set(questions),'Missing scoped coverage judgments')
+    held=False
+    for name,item in questions.items():
+        action=review['actions'][name]
+        permitted=['blank'] if item['white'] else ['irrelevant','no_applicable_evidence']
+        require(set(action)=={'page_hash','disposition','reason'} and
+                action['page_hash']==item['sha256'] and action['disposition'] in permitted+['missing','unreadable','incomplete','contamination','unresolved'] and
+                isinstance(action['reason'],str) and action['reason'].strip(),'Unresolved coverage')
+        held |= action['disposition'] not in permitted
+    publish(record,json_bytes(review))
+    require(not held,'Unresolved coverage hold')
+    return None
+
+
+def screen(root, study, sources=None):
     pairs = {k:first_pair(root,study,k) for k in study['items']}
     proof = coverage(study,pairs)
     publish(root/'coverage.json',json_bytes(proof))
     # No digest or self-report can override an unresolved coverage flag.
-    require(not proof['concerns'], 'Coverage concerns prevent disclosure')
+    if proof['concerns']:
+        require(sources and coverage_gate(root,study,sources) is None,
+                'Coverage concerns prevent disclosure')
     return pairs
 
 
@@ -65,9 +124,11 @@ def execute(root, pin, command, payload):
     if command=='open':
         return dict(instructions=read(READER).decode(),items={
             k:publication(raw,study['items'][k]) for k,raw in sources.items()})
+    if command=='coverage':
+        return coverage_gate(root,study,sources,payload.get('resolution'))
     if command=='seal':
         key,side=payload['key'],payload['side']
-        prior=screen(root,study)[key] if side=='C' else None
+        prior=screen(root,study,sources)[key] if side=='C' else None
         if prior:
             require(get(root/(key+'-challenge.json'))==challenge_brief(prior),'Stale brief')
         raw=payload['answer'].encode()
@@ -77,13 +138,13 @@ def execute(root, pin, command, payload):
         return record['seal']
     if command=='screen':
         briefs={}
-        for key,pair in screen(root,study).items():
+        for key,pair in screen(root,study,sources).items():
             brief=challenge_brief(pair)
             publish(root/(key+'-challenge.json'),json_bytes(brief))
             briefs[key]=brief
         return briefs
+    screen(root,study,sources)
     if command=='queue':
-        screen(root,study)
         present(root,compile_queue(root,study),sources,publish)
     q=checked_queue(root,study)
     if command=='queue':

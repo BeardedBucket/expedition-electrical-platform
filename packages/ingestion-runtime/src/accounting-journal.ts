@@ -1,6 +1,7 @@
+import { referencePolicy } from './reference-policy.js';
 import { randomBytes } from 'node:crypto';
 import { open, mkdir, readFile, readdir, realpath, lstat, link, unlink } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import {
   AccountingBook,
   binding,
@@ -60,6 +61,15 @@ type Fold = {
 // with a no-replace hard link. Each competing writer must reread and reduce
 // the winning prefix before it can claim another sequence number.
 export function filePilotLedger(path: string, rehearsalSeal?: string) {
+  return journal(path, rehearsalSeal);
+}
+// Different purpose, different directory, same append-only transaction guards.
+// A research book must never migrate or open a pilot ledger.
+export function fileResearchLedger(path: string) {
+  if (basename(resolve(path)) !== 'research-v1') throw Error('Dedicated research journal required');
+  return journal(path, undefined, referencePolicy);
+}
+function journal(path: string, rehearsalSeal?: string, study?: typeof referencePolicy) {
   const root = resolve(path);
   async function directory(create = true) {
     let d = root;
@@ -91,7 +101,12 @@ export function filePilotLedger(path: string, rehearsalSeal?: string) {
   }
 
   async function read(): Promise<Fold> {
-    const state: Fold = { book: new AccountingBook(), last: '', size: 0, positions: new Map() };
+    const state: Fold = {
+      book: new AccountingBook(study),
+      last: '',
+      size: 0,
+      positions: new Map(),
+    };
     if (!(await directory(false))) {
       if (rehearsalSeal !== undefined) throw Error('Missing transition');
       return state;
@@ -101,6 +116,8 @@ export function filePilotLedger(path: string, rehearsalSeal?: string) {
     // A rehearsal uses exactly one root. The old writer refuses the
     // unknown seal member. The new writer must prove every original member
     // and the path-bound immutable prefix before each subsequent append.
+    if (study && names.some((n) => !sent.test(n) && !/^\d+\.event$/.test(n)))
+      throw Error('Invalid research journal');
     if (rehearsalSeal !== undefined) {
       if (!names.includes('reconciled') || !keyPattern.test(rehearsalSeal))
         throw Error('Incomplete transition');

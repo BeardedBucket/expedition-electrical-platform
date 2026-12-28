@@ -175,3 +175,5 @@ Before releasing the independent readers, freeze the v2 preparation and check co
 ## Automated independent reference studies
 
 Automated Independent Reference Study Orchestration remains a permanent part of the integrated milestone. Require one bounded owner authorization, four isolated first readings of the initial two publications, two automatic gated challenges, one consolidated queue and separate research acceptance. Require the built short and long fictional proofs before any live proposal. An offline demonstration provides no authority for real processing, discovery, blind credit, product adoption or milestone acceptance.
+
+The [v4 readiness checkpoint](REFERENCE_PREPARATION.md) adds the selected reasoning pair, original-context XHigh challenges, coverage recovery and a separate provisional $25 policy to the offline proof. The six full reservations exceed that ceiling. Keep live activation deferred pending enforceable exposure, included-only funding, processing rights, installation evidence and fresh scoped consent. Preserve the original discovery payloads as controls and keep all downstream acceptance obligations open.

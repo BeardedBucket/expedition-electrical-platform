@@ -340,7 +340,11 @@ const study: Expectations = {
     reserved: 582400,
   },
 };
+const research: Expectations = {
+  research: { items: 4, ceiling: 25000000, covered: false, long: 4352076, maximum: 23211840 },
+};
 export const obligations = {
+  research,
   study,
   assetgap,
   publication,

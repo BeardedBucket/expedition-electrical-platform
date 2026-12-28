@@ -3,6 +3,7 @@ import { createOperatorApi } from './api.js';
 import { createProductionOperatorService, operatorConfiguration } from './runtime.js';
 import { LegacyReviewService, pilotAccounting } from '@expedition/ingestion-runtime';
 
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { windowsReferenceStudy, type StudyOptions } from '@expedition/ingestion-runtime';
 
@@ -13,15 +14,43 @@ export async function createAdminHost(
   config: ReturnType<typeof operatorConfiguration>,
   research?: {
     options: StudyOptions;
-    resolveOwner: (req: IncomingMessage) => Promise<string | undefined>;
-    funding: () => Promise<number>;
+    session: Parameters<typeof windowsReferenceStudy>[1];
+    // Bootstrapped by the trusted local host. Never send an owner ID or
+    // reusable secret in a URL, JSON action, archive or local storage.
+    sessionDigest: string;
+    sessionExpires: number;
   },
 ) {
   const service = await createProductionOperatorService(config);
+  if (
+    research &&
+    (config.host !== '127.0.0.1' ||
+      config.repositoryRoot !== research.options.repository ||
+      !/^[a-f0-9]{64}$/.test(research.sessionDigest) ||
+      !Number.isSafeInteger(research.sessionExpires) ||
+      research.sessionExpires <= Date.now())
+  )
+    throw Error('Invalid research installation');
   const scope = research
     ? {
-        study: await windowsReferenceStudy(research.options, research.funding),
-        resolveOwner: research.resolveOwner,
+        study: await windowsReferenceStudy(research.options, research.session),
+        resolveOwner: (req: IncomingMessage) => {
+          const found = (req.headers.cookie ?? '')
+            .split(';')
+            .map((x) => x.trim())
+            .filter((x) => x.startsWith('research='));
+          if (found.length !== 1 || Date.now() >= research.sessionExpires) return;
+          const key = found[0]!.slice('research='.length);
+          if (
+            !/^[a-f0-9]{64}$/.test(key) ||
+            !timingSafeEqual(
+              Buffer.from(research.sessionDigest, 'hex'),
+              createHash('sha256').update(key).digest(),
+            )
+          )
+            return;
+          return research.session.owner;
+        },
       }
     : undefined;
   return createOperatorApi(

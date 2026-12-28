@@ -1,6 +1,6 @@
 # Windows-only ingestion backend worker. No HTTP listener, profile, credential
 # argument, environment key or persistence. Only sanitized results go to stdout.
-param([Parameter(Mandatory=$true)][ValidateSet('Status','Execute')][string]$Action)
+param([Parameter(Mandatory=$true)][ValidateSet('Status','Execute','RehearseResearch')][string]$Action)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $WarningPreference='SilentlyContinue'
@@ -16,7 +16,7 @@ function Confirm-AccountingTicket($ledger,$packet){
  $key=[string]$packet.ticket.key
  $attempt=[int]$packet.ticket.attempt
  if ($key -cnotmatch '^[0-9a-f]{64}$' -or $attempt -ne 0 -or
-     $packet.intent -cnotin @('reserved.responses.v2','reserved.publication.v1') -or
+     $packet.intent -cnotin @('reserved.responses.v2','reserved.publication.v1','simulation.research.v1') -or
      [long]$packet.expires -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {return $false}
  $ticket=$packet.ticket
  if ($ticket.reservation -notmatch '^[1-9][0-9]*$' -or $ticket.dispatch -notmatch '^[1-9][0-9]*$' -or
@@ -46,11 +46,57 @@ function Confirm-AccountingTicket($ledger,$packet){
        ((Get-Item -Force -LiteralPath $prefix).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
        (Get-FileHash -LiteralPath $prefix -Algorithm SHA256).Hash.ToLowerInvariant() -cne $packet.seal){return $false}
  }
+ if($packet.intent -ceq 'simulation.research.v1'){
+   # This additional defense accepts only the pinned research contract.
+   # The two established production intents still require their own rates.
+   if ($Action -cne 'RehearseResearch' -or $entry.plan -cne $packet.plan -or
+     $entry.research.version -cne 'research.standard.2026-12-28.v1' -or
+     $entry.research.model -cne $wire.model -or $entry.input_limit -ne 1050000 -or
+     $entry.limits.lifetime -ne 25000000 -or $entry.amount -gt 25000000 -or
+     $wire.model -cnotin @('gpt-6.2-sol','gpt-6.3-astra') -or
+     $wire.reasoning.effort -cne 'high' -or $wire.reasoning.context -cne 'all_turns' -or
+     $wire.prompt_cache_options.ttl -cne '30m' -or $wire.prompt_cache_options.mode -cne 'implicit' -or
+     $wire.service_tier -cne 'default' -or $wire.store -ne $false -or $wire.stream -ne $false -or
+     $wire.input[0].content[1].detail -cne 'high' -or $wire.input[0].content[1].type -cne 'input_file' -or
+     $wire.truncation -cne 'disabled' -or $wire.tools -or $wire.previous_response_id -or $wire.conversation -or
+     $wire.text.format.name -cne 'publication_inventory' -or $wire.text.format.strict -ne $true -or
+     $wire.max_output_tokens -lt 1 -or $wire.max_output_tokens -gt 128000 -or
+     [Text.Encoding]::UTF8.GetByteCount($packet.payload) -gt 33554432){return $false}
+   if ($wire.model -ceq 'gpt-6.2-sol'){
+     if($entry.input_rate -ne 5000 -or $entry.output_rate -ne 15000){return $false}
+   } elseif ($entry.input_rate -ne 20000 -or $entry.output_rate -ne 60000){return $false}
+   if($wire.input.Count -gt 1){
+     $change=$wire.input[-2]
+     if ($wire.model -cne 'gpt-6.3-astra' -or $wire.input.Count -lt 5 -or
+       $wire.input[-3].phase -cne 'final_answer' -or $change.type -cne 'configuration_update' -or
+       $change.reasoning.effort -cne 'xhigh' -or $change.text.format.strict -ne $true -or
+       $wire.input[-1].role -cne 'user'){return $false}
+   }
+ }
  $sent=Join-Path $ledger ($key+'.'+$attempt+'.sent')
  try {
   [IO.File]::Open($sent,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None).Dispose()
  } catch [IO.IOException] {return $false}
  return $true
+}
+function Invoke-ResearchRehearsal {
+ # Only an isolated run directly below the consolidated archive can be used.
+ # Return the bound payload digest to the simulated transport. Never initialize
+ # a client or even resolve the credential path during rehearsal.
+ $packet=ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd()) -Depth 100
+ if ($packet.intent -cne 'simulation.research.v1'){return 'unsupported'}
+ $project=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..'))
+ $archive=Join-Path $project 'review-archive'
+ $runs=Join-Path $archive 'runs'
+ $run=[IO.Path]::GetFullPath($packet.root)
+ if ([IO.Path]::GetDirectoryName($run) -cne $runs -or
+     [IO.Path]::GetFileName($run) -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9_-]+$'){return 'unsupported'}
+ $ledger=Join-Path $run 'research-v1'
+ foreach($item in @($project,$archive,$runs,$run,$ledger)){
+  if (((Get-Item -LiteralPath $item -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return 'unsupported'}
+ }
+ if (-not (Confirm-AccountingTicket $ledger $packet)){return 'unsupported'}
+ return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($packet.payload))).ToLowerInvariant()
 }
 function Invoke-IngestionWorker {
  $local=[Environment]::GetFolderPath('LocalApplicationData')
@@ -140,5 +186,8 @@ function Invoke-IngestionWorker {
   $client.Dispose()
  }
 }
-try { [Console]::Out.Write((Invoke-IngestionWorker)) }
+try {
+ if ($Action -ceq 'RehearseResearch'){[Console]::Out.Write((Invoke-ResearchRehearsal))}
+ else {[Console]::Out.Write((Invoke-IngestionWorker))}
+}
 catch { [Console]::Out.Write('unavailable') }

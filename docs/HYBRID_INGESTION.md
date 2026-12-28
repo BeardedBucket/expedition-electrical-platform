@@ -167,4 +167,4 @@ Follow [independent research](REFERENCE_PREPARATION.md) before renewing an indep
 
 ## Automated independent reference studies
 
-The [optional reference coordinator](REFERENCE_PREPARATION.md) uses the publication worker under a separate purpose, grant, request order and settlement chain on the shared accounting book. Initial model settings are independent of discovery. Only the already supported model snapshot and tariff qualify, with no automatic model switch. Common model limitations, unverified rendering and external retention must remain visible. The coordinator records usage-based exposure separately from invoices and never upgrades a research proposal into a product fact.
+The [optional reference coordinator](REFERENCE_PREPARATION.md) keeps the nano study historical. The v4 provisional research policy has a separate purpose, model contract, journal, ceiling and approval. It reuses shared accounting safeguards. No automatic model switch, provider call, credit transition or authority follows from this configuration. Keep common model limitations, unverified rendering and external retention visible.

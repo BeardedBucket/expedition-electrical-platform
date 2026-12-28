@@ -1,12 +1,20 @@
 import { createHash } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { exposure, sha } from './accounting.js';
-import { discoveryLimits } from './publication-dispatch.js';
+import {
+  longThreshold,
+  capability,
+  referencePolicy,
+  researchMaximum,
+  researchCost,
+  sizing,
+  uncached,
+  capabilities,
+} from './reference-policy.js';
 import { uniqueResponse, type ProviderPlan } from './interpretation-provider.js';
 
-// Keep the snapshots independent of discovery. The existing Windows document
-// worker and tariff cover nano. Even a minimal document reservation for mini
-// exceeds the shared product ceiling. Never substitute a cheaper model silently.
+// V3 is an isolated simulation and historical comparison only.
+const legacyLimits = { batch: 613824, product: 306912, request: 306912, lifetime: 1000000 };
 export const researchModel = 'gpt-5.4-nano-2026-03-17';
 export type Terms = {
   project: string;
@@ -14,7 +22,7 @@ export type Terms = {
   pin: string;
   accounting: string;
   transition: string;
-  models: { A: string; B: string };
+  models: { A: string; B: string; efforts?: { A: string; B: string; C: string } };
   mode: 'simulation' | 'included';
 };
 type Item = {
@@ -105,6 +113,7 @@ export type Prior = {
   response: string;
   seal: string;
   output: string;
+  replay?: { items: unknown[]; digest: string; model: string; wire: string };
   answer: unknown;
 };
 export type Continuation = { A: Prior; B: Prior; brief: Brief };
@@ -130,10 +139,15 @@ export function referenceWire(
   side: Side,
   model: string,
   prior?: Continuation,
+  effort?: string,
 ) {
   const item = source.items[key],
     challenge = side === 'C';
-  if (!item || model !== researchModel) throw Error('Unsupported document model or source');
+  const current = model !== researchModel;
+  const caps = current ? capability(model) : null;
+  if (current && !(caps!.efforts as readonly string[]).includes(effort ?? ''))
+    throw Error('Unsupported research effort');
+  if (!item) throw Error('Unsupported document model or source');
   const pdf = Buffer.from(item.pdf, 'base64');
   if (
     !pdf.subarray(0, 5).equals(Buffer.from('%PDF-')) ||
@@ -143,14 +157,63 @@ export function referenceWire(
     item.render.length !== item.pages
   )
     throw Error('Unverified publication');
-  // Size classes reserve enough room for both first answers in the later
-  // challenge, without exceeding the product cap even at three full holds.
+  // Carry both capped first answers into the continuation estimate.
+  // Financial admission checks a whole reservation before each attempt.
   // No truncation or split fallback. Reassess after measured output lengths.
   const long = item.pages > 8;
-  const output = challenge ? (long ? 12288 : 8192) : long ? 18432 : 12288;
+  const output = current
+    ? sizing(item.pages, challenge).limit
+    : challenge
+      ? long
+        ? 12288
+        : 8192
+      : long
+        ? 18432
+        : 12288;
   const original = wrap(item);
   const input: unknown[] = [original];
-  if (challenge) {
+  const format = (f: unknown) => ({
+    type: 'json_schema',
+    name: 'publication_inventory',
+    strict: true,
+    schema: f,
+  });
+  if (challenge && current) {
+    // Keep the original top-level schema and effort. Change them at the
+    // turn boundary only, preserving the encrypted reasoning prefix.
+    const b = prior?.B.replay;
+    if (prior) {
+      const initial = referenceWire(source, key, 'B', model, undefined, 'high');
+      if (
+        !b ||
+        b.wire !== sha(initial.payload) ||
+        b.model !== model ||
+        hash([b.model, b.wire, prior.B.response, b.items]) !== b.digest ||
+        hash(prior.A.answer) !== hash(prior.brief.first_reads.A) ||
+        hash(prior.B.answer) !== hash(prior.brief.first_reads.B)
+      )
+        throw Error('Broken B continuation');
+    }
+    input.push(
+      ...(b?.items ?? ['{sealed ordered output items from B}']),
+      {
+        type: 'configuration_update',
+        reasoning: { effort },
+        text: { format: format(schema.challenge) },
+      },
+      {
+        role: 'user',
+        content: prior
+          ? JSON.stringify({
+              challenge: prior.brief.instructions,
+              categories: prior.brief.categories,
+              sealed_pair: prior.brief.sealed_pair,
+              other_reading: prior.A.answer,
+            })
+          : '{sealed same-product A inventory and challenge brief}',
+      },
+    );
+  } else if (challenge) {
     // The authorization binds this exact template, including the two
     // substitution positions. Only the local pair replay may fill them.
     input.push(
@@ -168,14 +231,19 @@ export function referenceWire(
       },
     );
   }
-  const form = challenge ? schema.challenge : schema.original;
+  const form = challenge && !current ? schema.challenge : schema.original;
   const wire = {
     model,
     store: false,
     stream: false,
     service_tier: 'default',
     truncation: 'disabled',
-    reasoning: { effort: 'none' },
+    ...(current
+      ? {
+          reasoning: { effort: challenge ? 'high' : effort, context: 'all_turns' },
+          prompt_cache_options: { mode: 'implicit', ttl: '30m' },
+        }
+      : { reasoning: { effort: 'none' } }),
     instructions: instructions(source.instructions),
     input,
     max_output_tokens: output,
@@ -189,16 +257,22 @@ export function referenceWire(
     2048 +
     Buffer.byteLength(wire.instructions + JSON.stringify(form) + JSON.stringify(item.identity)) +
     item.pages * (4096 + 3072) +
-    (challenge ? 2 * (long ? 18432 : 12288) + 2048 : 0);
+    (challenge
+      ? current
+        ? 2 * sizing(item.pages, false).limit +
+          2048 +
+          Buffer.byteLength(JSON.stringify(format(schema.challenge)))
+        : 2 * (long ? 18432 : 12288) + 2048
+      : 0);
   const plan: ProviderPlan = {
     provider: 'openai',
     model,
     destination: 'https://api.openai.com/v1/responses',
-    context: 400000,
+    context: caps?.context ?? 400000,
     input_bound: bound,
     output_limit: output,
-    input_rate: 200,
-    output_rate: 1250,
+    input_rate: caps?.long[2] ?? 200,
+    output_rate: caps?.long[4] ?? 1250,
     payload: JSON.stringify(wire),
   };
   if (Buffer.byteLength(plan.payload) > 32 * 1024 * 1024) throw Error('Document wire too large');
@@ -213,8 +287,23 @@ export function referenceSchedule(source: Materials, t: Terms) {
     new Date(terms.expires).toISOString() !== terms.expires
   )
     throw Error('Invalid study terms');
+  const current = terms.models.A !== researchModel || terms.models.B !== researchModel;
+  if (current) {
+    const { A, B, efforts } = terms.models;
+    if (
+      !efforts ||
+      efforts.A !== 'high' ||
+      efforts.B !== 'high' ||
+      efforts.C !== 'xhigh' ||
+      A === B ||
+      !capability(A) ||
+      !capability(B)
+    )
+      throw Error('Incomplete independent model scope');
+  } else if (terms.models.efforts) throw Error('Unexpected historical effort');
   const ids = Object.keys(source.items);
   if (
+    (current && ids.length !== 2) ||
     !ids.length ||
     ids.some((id) => !/^[1-9]\d*$/.test(id)) ||
     new Set(ids.map((k) => source.items[k].sha256)).size !== ids.length
@@ -229,8 +318,19 @@ export function referenceSchedule(source: Materials, t: Terms) {
         i.manufacturer.trim().toLowerCase(),
         (i.part || i.model).trim().toLowerCase(),
       ]);
-      const plan = referenceWire(source, key, side, terms.models[side === 'A' ? 'A' : 'B']);
+      const plan = referenceWire(
+        source,
+        key,
+        side,
+        terms.models[side === 'A' ? 'A' : 'B'],
+        undefined,
+        terms.models.efforts?.[side],
+      );
       const quote = exposure(plan);
+      const scenario = current
+        ? researchCost(plan.model, plan.input_bound, plan.output_limit, uncached)
+        : quote.estimate_micro_usd;
+      if (current) quote.estimate_micro_usd = scenario;
       products[product] = (products[product] ?? 0) + quote.amount;
       return {
         key,
@@ -239,6 +339,14 @@ export function referenceSchedule(source: Materials, t: Terms) {
         identity: i,
         original: item.sha256,
         pages: item.pages,
+        effort: terms.models.efforts?.[side] ?? 'none',
+        allowance: current ? sizing(item.pages, side === 'C') : null,
+        allWrites: current
+          ? researchCost(plan.model, plan.input_bound, plan.output_limit, {
+              ...uncached,
+              shortWrites: plan.input_bound,
+            })
+          : null,
         screen: hash(item.render),
         model: plan.model,
         estimate_input: plan.input_bound,
@@ -249,47 +357,121 @@ export function referenceSchedule(source: Materials, t: Terms) {
   );
   const total = tasks.reduce((n, x) => n + x.quote.amount, 0);
   if (
-    total > discoveryLimits.batch ||
-    Object.values(products).some((x) => x > discoveryLimits.product) ||
-    tasks.some((x) => x.quote.amount > discoveryLimits.request)
+    !current &&
+    (total > legacyLimits.batch ||
+      Object.values(products).some((x) => x > legacyLimits.product) ||
+      tasks.some((x) => x.quote.amount > legacyLimits.request))
   )
     throw Error('Study exceeds shared ceiling');
   const scope = {
-    version: 'reference.responses.v3',
+    version: current ? 'reference.responses.v4' : 'reference.simulation.v3',
+    tariff: current
+      ? { version: referencePolicy, capabilities, threshold: longThreshold, cache: 'implicit 30m' }
+      : null,
+    cap: current ? researchMaximum : total,
+    completionCovered: !current || total <= researchMaximum,
+    activeAuthorization: 0,
     terms,
     tasks,
-    limits: discoveryLimits,
+    limits: current
+      ? {
+          batch: researchMaximum,
+          lifetime: researchMaximum,
+          product: researchMaximum,
+          request: researchMaximum,
+        }
+      : legacyLimits,
     products,
     total,
     estimate: tasks.reduce((n, x) => n + x.quote.estimate_micro_usd, 0),
     retries: 0,
     disclosure:
       'All originals and page inspections complete before either challenge. No tools or external retrieval.',
-    settings:
-      'High PDF detail, strict structured output, no reasoning effort, truncation disabled, default service tier, no provider conversation',
+    settings: current
+      ? 'High-detail original PDF, strict outputs, standard processing. Preserve every B item, apply challenge effort and schema at the turn boundary. No retries.'
+      : 'High PDF detail, strict structured output, no reasoning effort, truncation disabled, default service tier, no provider conversation',
     included_only: true,
     destination: 'https://api.openai.com/v1/responses',
     handling:
       'Standard global · store false · allow up to 30 days for abuse monitoring and separate safety or legal exceptions · local private study retention',
-    continuation:
-      'Original B input, exact assistant answer, same-product sealed A and challenge instructions only',
+    continuation: current
+      ? 'Original B input, ordered complete output, configuration update and same-product validated A inventory only'
+      : 'Original B input, exact assistant answer, same-product sealed A and challenge instructions only',
   };
   return { scope, digest: hash(scope) };
 }
 export type Schedule = ReturnType<typeof referenceSchedule>;
 
-export function readStudyOutput(raw: string, pages: number, side: Side) {
+export function readStudyOutput(raw: string, pages: number, side: Side, wire?: ProviderPlan) {
   const body = uniqueResponse(raw);
+  const modern = wire && wire.model !== researchModel;
   if (
     body.status !== 'completed' ||
     body.incomplete_details ||
     body.store !== false ||
     body.previous_response_id ||
     body.conversation ||
-    body.output?.length !== 1
+    !Array.isArray(body.output) ||
+    !body.output.length ||
+    (!modern && body.output.length !== 1)
   )
     throw Error('Incomplete or contaminated response');
-  const [message] = body.output;
+  let replay;
+  if (modern) {
+    if (
+      body.model !== wire.model ||
+      body.output.length < 2 ||
+      (body.input_transformations != null &&
+        (!Array.isArray(body.input_transformations) || body.input_transformations.length)) ||
+      body.usage?.output_tokens > wire.output_limit ||
+      body.usage?.total_tokens > wire.context ||
+      !body.usage?.output_tokens_details?.reasoning_tokens
+    )
+      throw Error('Incompatible model, limits or prefix');
+    const ids = new Set<string>();
+    let reasoning = false;
+    for (const [i, x] of body.output.entries()) {
+      if (
+        typeof x.id !== 'string' ||
+        !x.id.trim() ||
+        ids.has(x.id) ||
+        (x.status != null && x.status !== 'completed')
+      )
+        throw Error('Duplicate or incomplete history');
+      ids.add(x.id);
+      const last = i === body.output.length - 1;
+      if (x.type === 'reasoning' && !last) {
+        if (
+          typeof x.encrypted_content !== 'string' ||
+          !x.encrypted_content.trim() ||
+          !Array.isArray(x.summary)
+        )
+          throw Error('Missing opaque state');
+        reasoning = true;
+      } else if (
+        x.type !== 'message' ||
+        x.role !== 'assistant' ||
+        x.status !== 'completed' ||
+        x.phase !== (last ? 'final_answer' : 'commentary') ||
+        !Array.isArray(x.content) ||
+        !x.content.length ||
+        x.content.some(
+          (p: { type: string; text: string }) =>
+            p.type !== 'output_text' || typeof p.text !== 'string',
+        )
+      )
+        throw Error('Unusable ordered history');
+    }
+    if (!reasoning) throw Error('Missing reasoning item');
+    const id = sha(wire.payload);
+    replay = {
+      items: body.output as unknown[],
+      model: wire.model,
+      wire: id,
+      digest: hash([wire.model, id, sha(raw), body.output]),
+    };
+  }
+  const message = body.output.at(-1);
   const part = message.content?.[0];
   if (
     message.type !== 'message' ||
@@ -315,5 +497,5 @@ export function readStudyOutput(raw: string, pages: number, side: Side) {
     )
   )
     throw Error('Page or visual coverage unresolved');
-  return { output: part.text as string, answer: value.answer };
+  return { output: part.text as string, answer: value.answer, replay };
 }

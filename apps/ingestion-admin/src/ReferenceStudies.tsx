@@ -24,6 +24,97 @@ async function contact(data?: object): Promise<Snapshot> {
   return res.json();
 }
 
+function Coverage({
+  gate,
+  save,
+  pending,
+}: {
+  gate: NonNullable<Snapshot['coverage']>;
+  save: (work: unknown) => void;
+  pending: boolean;
+}) {
+  const [loaded, mark] = useState<Record<string, boolean>>({});
+  const [actions, set] = useState<
+    Record<string, { page_hash: string; reason: string; disposition: string }>
+  >({});
+  const entries = Object.entries(gate.pages);
+  const hold = Object.values(actions).some((a) =>
+    ['missing', 'unreadable', 'incomplete', 'contamination', 'unresolved'].includes(a.disposition),
+  );
+  return (
+    <section>
+      <h2>Inspect coverage before disclosure</h2>
+      <p>
+        Both original inventories remain sealed. A page finding grants no technical credit. Leave
+        uncertain pages on hold.
+      </p>
+      {entries.map(([name, page]) => {
+        const value = actions[name] ?? { page_hash: page.sha256, reason: '', disposition: '' };
+        return (
+          <fieldset key={name}>
+            <legend>
+              {page.model} · page {page.page}
+            </legend>
+            <a href={endpoint + '/' + name} target="_blank" rel="noreferrer">
+              <img
+                style={{ maxHeight: 380, maxWidth: '100%' }}
+                src={endpoint + '/' + name}
+                alt={page.model + ' inspection page ' + page.page}
+                onLoad={() => mark((old) => ({ ...old, [name]: true }))}
+              />
+            </a>
+            <p>
+              Original page rendering · <code>{page.sha256}</code>
+            </p>
+            <label>
+              Finding{' '}
+              <select
+                aria-label="Coverage finding"
+                value={value.disposition}
+                onChange={(e) =>
+                  set({ ...actions, [name]: { ...value, disposition: e.target.value } })
+                }
+              >
+                <option value="">Choose after inspection</option>
+                {page.white ? (
+                  <option value="blank">Inspected blank page</option>
+                ) : (
+                  <>
+                    <option value="irrelevant">Irrelevant content</option>
+                    <option value="no_applicable_evidence">No applicable evidence</option>
+                  </>
+                )}
+                <option value="missing">Missing applicable evidence</option>
+                <option value="unreadable">Unreadable</option>
+                <option value="incomplete">Incomplete rendering</option>
+                <option value="contamination">Contamination</option>
+                <option value="unresolved">Unresolved concern</option>
+              </select>
+            </label>
+            <label>
+              Evidence and reason{' '}
+              <textarea
+                value={value.reason}
+                onChange={(e) => set({ ...actions, [name]: { ...value, reason: e.target.value } })}
+              />
+            </label>
+          </fieldset>
+        );
+      })}
+      <button
+        disabled={
+          pending ||
+          !entries.every(
+            ([name]) => loaded[name] && actions[name]?.reason.trim() && actions[name]?.disposition,
+          )
+        }
+        onClick={() => save({ scope: gate.scope, actions })}
+      >
+        {hold ? 'Record hold and stop' : 'Confirm coverage and continue'}
+      </button>
+    </section>
+  );
+}
 export function ReferenceStudies() {
   const [s, set] = useState<Snapshot>();
   const [error, message] = useState('');
@@ -129,10 +220,10 @@ export function ReferenceStudies() {
           </strong>
         </div>
         <div>
-          Estimated / maximum
+          Estimated / study ceiling
           <br />
           <strong>
-            {dollars(scope.estimate)} / {dollars(scope.total)}
+            {dollars(scope.estimate)} / {dollars(scope.cap)}
           </strong>
         </div>
         <div>
@@ -178,7 +269,9 @@ export function ReferenceStudies() {
                   {x.identity.manufacturer} {x.identity.model} · {x.pages} pp.
                 </td>
                 <td>{x.side === 'C' ? 'Challenge B' : 'Reader ' + x.side}</td>
-                <td>{x.model}</td>
+                <td>
+                  {x.model} · {x.effort}
+                </td>
                 <td>
                   {x.quote.input_limit} / {x.quote.output_limit}
                 </td>
@@ -197,6 +290,20 @@ export function ReferenceStudies() {
           <pre>{JSON.stringify(scope, null, 2)}</pre>
         </details>
       </details>
+      {!scope.completionCovered && (
+        <p>
+          Full reservations total {dollars(scope.total)}. Completion is uncertain. Stop before a
+          reservation would exceed the remaining ceiling.
+        </p>
+      )}
+      {s.phase === 'coverage' && s.coverage && (
+        <Coverage
+          key={s.coverage.scope}
+          gate={s.coverage}
+          pending={pending}
+          save={(work) => void act('coverage', work)}
+        />
+      )}
       {s.phase === 'proposed' && (
         <div>
           <label>

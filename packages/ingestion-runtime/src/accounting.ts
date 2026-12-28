@@ -1,3 +1,10 @@
+import {
+  referencePolicy,
+  researchMaximum,
+  capability,
+  researchCost,
+  type CacheCounts,
+} from './reference-policy.js';
 import { createHash } from 'node:crypto';
 import type { PilotGrant, ProviderPlan } from './interpretation-provider.js';
 
@@ -82,6 +89,7 @@ type Limits = {
   credits: number;
 };
 export type Reservation = Quote & {
+  research?: { version: typeof referencePolicy; model: string };
   key: string;
   plan: string;
   permission: string;
@@ -159,7 +167,7 @@ export const binding = (r: Reservation) => ({
 type Match = ReturnType<typeof binding>;
 export type UsageProof = { response_sha256: string; provider_id_sha256: string };
 export type Settlement = Match &
-  UsageProof & { kind: 'usage'; input_tokens: number; output_tokens: number };
+  UsageProof & { kind: 'usage'; cache?: CacheCounts; input_tokens: number; output_tokens: number };
 export type Billing = Match & {
   kind: 'bill';
   invoice_sha256: string;
@@ -193,6 +201,7 @@ type Account = {
   conflict?: boolean;
 };
 const same = (a: Settlement, b: Settlement) =>
+  JSON.stringify(a.cache) === JSON.stringify(b.cache) &&
   a.input_tokens === b.input_tokens &&
   a.output_tokens === b.output_tokens &&
   a.provider_id_sha256 === b.provider_id_sha256 &&
@@ -223,9 +232,18 @@ const check = (r: Reservation) => {
   )
     throw Error('Invalid reservation');
 };
+export function settledCharge(r: Reservation, u: Settlement) {
+  if (r.research) {
+    if (!u.cache || u.cache.extendedWrites !== 0)
+      throw Error('Missing or unauthorized cache classes');
+    return researchCost(r.research.model, u.input_tokens, u.output_tokens, u.cache);
+  }
+  if (u.cache) throw Error('Unexpected pilot usage classes');
+  return charge(r, u.input_tokens, u.output_tokens);
+}
 function measure(a: Account) {
   const r = a.entry;
-  const recognized = a.usage ? charge(r, a.usage.input_tokens, a.usage.output_tokens) : null;
+  const recognized = a.usage ? settledCharge(r, a.usage) : null;
   const billed = a.bill?.amount ?? null;
   const paid = billed ?? recognized;
   const hold = a.cancelled
@@ -298,7 +316,10 @@ export type Statement = ReturnType<typeof totals>;
 export class AccountingBook {
   private readonly accounts = new Map<string, Account>();
   private readonly receipts = new Map<string, string>();
-  private lifetime = pilotMaximum;
+  private lifetime: number;
+  constructor(private readonly study?: typeof referencePolicy) {
+    this.lifetime = study === referencePolicy ? researchMaximum : pilotMaximum;
+  }
   private lastTime = 0;
   report() {
     return totals([...this.accounts.values()], this.lifetime);
@@ -307,6 +328,20 @@ export class AccountingBook {
     if (event.kind === 'reserve') {
       const r = event.entry;
       check(r);
+      if (this.study === referencePolicy) {
+        if (!r.research || r.research.version !== referencePolicy) return 'budget';
+        const c = capability(r.research.model);
+        if (
+          r.input_limit !== c.context ||
+          r.input_rate !== c.long[2] ||
+          r.output_rate !== c.long[4] ||
+          r.output_limit > c.maxOutput ||
+          r.limits.lifetime !== researchMaximum ||
+          r.limits.batch > researchMaximum ||
+          r.limits.product > researchMaximum
+        )
+          return 'budget';
+      } else if (r.research) return 'budget';
       if (this.accounts.has(r.key)) return 'duplicate';
       if (
         !positive(event.time) ||
@@ -336,9 +371,12 @@ export class AccountingBook {
         if (prev.product === r.product) product += net;
         if (prev.run === r.run) batch += net;
         if (prev.period === r.period) period += net;
-        if (a.dispute || a.uncertain) pending = true;
+        if (a.dispute || a.uncertain || (this.study && measure(a).hold > 0)) pending = true;
       }
-      const ceiling = Math.min(pilotMaximum, limits.lifetime);
+      const ceiling = Math.min(
+        this.study === referencePolicy ? researchMaximum : pilotMaximum,
+        limits.lifetime,
+      );
       if (
         r.amount > limits.request ||
         total + r.amount > Math.min(ceiling, limits.credits) ||
@@ -418,7 +456,7 @@ export class AccountingBook {
         return 'invalid_receipt';
       if (a.usage) {
         if (same(a.usage, event) || a.bill) return 'duplicate';
-        const adverse = charge(r, event.input_tokens, event.output_tokens);
+        const adverse = settledCharge(r, event);
         // The first contradiction quarantines settlement. Subsequent
         // evidence can increase exposure, never silently reduce it.
         if (a.conflict && adverse <= (a.overrun ?? 0)) return 'duplicate';
@@ -428,7 +466,7 @@ export class AccountingBook {
         a.overrun = Math.max(a.overrun ?? 0, adverse);
         return 'conflict';
       }
-      const cost = charge(r, event.input_tokens, event.output_tokens);
+      const cost = settledCharge(r, event);
       if (
         event.input_tokens > Math.min(r.input_budget, r.input_limit) ||
         event.output_tokens > r.output_limit ||

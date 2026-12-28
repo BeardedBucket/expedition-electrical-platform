@@ -215,6 +215,42 @@ class ReferenceInventoryTest(unittest.TestCase):
         self.assertEqual(r['independently_corroborated']['paired_denominator'],0)
         self.assertEqual(r['independently_corroborated']['both_missed'],[])
 
+    def test_same_printed_region_different_applicability(self):
+        for x,y,kind in [('continuous','peak','basis'),('nominal','maximum','basis'),
+                         ('charge','discharge','scope'),('10 s','30 s','condition'),
+                         ('Mode A','Mode B','condition'),('12 V','24 V','condition'),
+                         ('0 °C','25 °C','condition'),('dry','wet','condition'),
+                         ('continuous','continuous','basis')]:
+            with self.subTest(x=x,y=y), TemporaryDirectory() as directory:
+                self.root=Path(directory).resolve()
+                self.pin,self.study,*_=sample_study(self.root)
+                self.binding=self.study['items']['1']
+                line=f'Output 01 {x} current 5 A, {y} current 10 A.'
+                for side,literal,basis in [('A','5 A',x),('B','10 A',y)]:
+                    c=claim('Output 01 current',literal,
+                        scope=basis if kind=='scope' else 'Output',
+                        conditions=[basis] if kind=='condition' else [],restrictions=[],
+                        meaning=basis+' '+literal if kind=='basis' else literal,
+                        evidence=[dict(page=1,locator='Output 01',passage=line,box=[.05,.1,.85,.04])])
+                    self.add(side,original(c))
+                pair=first_pair(self.root,self.study,'1')
+                self.add('C',challenge(pair),pair)
+                q=compile_queue(self.root,self.study)
+                actions={}
+                for k,row in q['rows'].items():
+                    if row['reasons']:
+                        action=dict(action='confirm',reason='p1 inspected',correction=None)
+                        if 'alternatives' in row:
+                            self.assertEqual(x,y)
+                            action['selection']=next(iter(row['alternatives']))
+                        actions[k]=action
+                final=adjudicated(q,dict(queue=hash_of(q),reviewer='fixture',actions=actions,
+                                  effort=meta(b'',self.binding,'a')['effort']))
+                self.assertEqual(len(final['assertions']),1 if x==y else 2)
+                # The two additional empty-region samples are independent of the dispute.
+                self.assertEqual(len(actions),3 if x==y else 4)
+                self.assertEqual(sum('alternatives' in row for row in q['rows'].values()),int(x==y))
+
     def test_conflicting_readings_need_real_resolution(self):
         self.add('A',original(claim()))
         self.add('B',original(claim(literal='74 A')))

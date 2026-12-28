@@ -1,0 +1,96 @@
+// Source and planning assumptions: docs/REFERENCE_PREPARATION.md.
+// Rates in nano-USD per token. Neither registration nor a planning ceiling
+// authorizes any spend. The pilot and historical discovery keep their own book.
+export const referencePolicy = 'research.standard.2026-12-28.v1';
+export const researchMaximum = 25_000_000;
+export const selected = {
+  A: 'gpt-6.2-sol',
+  B: 'gpt-6.3-astra',
+  efforts: { A: 'high', B: 'high', C: 'xhigh' },
+} as const;
+export const longThreshold = 272_000;
+export const capabilities = {
+  'gpt-6.2-sol': {
+    context: 1050000,
+    maxOutput: 128000,
+    efforts: ['high'],
+    standard: [2000, 100, 2500, 5000, 10000],
+    long: [4000, 200, 5000, 10000, 15000],
+  },
+  'gpt-6.3-astra': {
+    context: 1050000,
+    maxOutput: 128000,
+    efforts: ['high', 'xhigh'],
+    standard: [8000, 400, 10000, 20000, 40000],
+    long: [16000, 800, 20000, 40000, 60000],
+  },
+} as const;
+export function capability(model: string) {
+  if (!Object.hasOwn(capabilities, model)) throw Error('Unsupported research model');
+  return capabilities[model as keyof typeof capabilities];
+}
+export type CacheCounts = { reads: number; shortWrites: number; extendedWrites: number };
+export const uncached = { reads: 0, shortWrites: 0, extendedWrites: 0 };
+export function researchCost(model: string, input: number, output: number, cache: CacheCounts) {
+  const caps = capability(model);
+  const { reads, shortWrites, extendedWrites } = cache;
+  const tokens = [
+    input - reads - shortWrites - extendedWrites,
+    reads,
+    shortWrites,
+    extendedWrites,
+    output,
+  ];
+  if (![input, ...tokens].every((x) => Number.isSafeInteger(x) && x >= 0))
+    throw Error('Inconsistent cache usage');
+  // All inputs count toward the break, including billed cache reads. Every
+  // token belongs to exactly one class. Reasoning is already part of output.
+  const rates = input > longThreshold ? caps.long : caps.standard;
+  const nano = tokens.reduce((sum, value, i) => sum + BigInt(value) * BigInt(rates[i]!), 0n);
+  const result = Number((nano + 999n) / 1000n);
+  if (!Number.isSafeInteger(result)) throw Error('Unrepresentable exposure');
+  return result;
+}
+export function usageClasses(usage: {
+  input_tokens: number;
+  output_tokens: number;
+  input_tokens_details?: {
+    cached_tokens?: number;
+    cache_write_tokens?: number;
+    cache_write_tokens_details?: { ttl_30m_tokens?: number; ttl_12h_tokens?: number };
+  };
+  output_tokens_details?: { reasoning_tokens?: number };
+}) {
+  const i = usage.input_tokens_details,
+    w = i?.cache_write_tokens_details;
+  const [reads, writes, shortWrites, extendedWrites, reasoning] = [
+    i?.cached_tokens,
+    i?.cache_write_tokens,
+    w?.ttl_30m_tokens,
+    w?.ttl_12h_tokens,
+    usage.output_tokens_details?.reasoning_tokens,
+  ];
+  if (
+    reads == null ||
+    shortWrites == null ||
+    extendedWrites == null ||
+    reasoning == null ||
+    ![reads, writes, shortWrites, extendedWrites, reasoning].every(
+      (x) => Number.isSafeInteger(x) && Number(x) >= 0,
+    ) ||
+    writes !== shortWrites + extendedWrites ||
+    reads + writes > usage.input_tokens ||
+    extendedWrites !== 0 ||
+    reasoning > usage.output_tokens
+  )
+    throw Error('Missing or unexpected research meter');
+  return { reads, shortWrites, extendedWrites };
+}
+export function sizing(pages: number, challenge: boolean) {
+  // Preserve the original structured inventory space. Add planning space
+  // for hidden output. These are sensitivity cases, not guaranteed splits.
+  const manual = pages > 8;
+  const visible = challenge ? (manual ? 12288 : 8192) : manual ? 18432 : 12288;
+  const reasoning = challenge ? (manual ? 24576 : 16384) : visible;
+  return { visible, reasoning, limit: visible + reasoning };
+}

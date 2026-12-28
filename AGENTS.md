@@ -171,3 +171,5 @@ Use one versioned research assertion identity throughout reconciliation and scor
 ## Automated independent reference studies
 
 Automated Independent Reference Study Orchestration is permanent. Preserve the optional Ingestion Admin workflow of one bounded authorization, consolidated review and explicit research acceptance. Require all original first seals and a clean visual coverage screen before any disclosure. Carry content-bound B history, financial reconciliation, ownership and denominator proofs into checkpoints. Uncertainty stops disclosure or expenditure. Preserve historical grants without reusing them.
+
+For v4 reference research require the [separate offline research contract](docs/REFERENCE_PREPARATION.md). Never inherit a pilot or discovery grant, model or balance. Prove ordered reasoning replay, matched publication, complete coverage, scoped page exceptions, unique applicability, charge rounding and safe refusal before any successor request. Keep the single milestone gate open.

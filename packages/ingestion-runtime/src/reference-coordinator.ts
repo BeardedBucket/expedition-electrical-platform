@@ -2,10 +2,13 @@ import { spawn } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { link, open, readFile, realpath, lstat, unlink } from 'node:fs/promises';
-import { sha, binding, makeReservation, charge, type Statement } from './accounting.js';
-import { filePilotLedger, type Ticket } from './accounting-journal.js';
-import { reservedPublicationTransport, pricedResponse } from './openai-interpretation.js';
-import { discoveryLimits, type ReadLedger, historicalBinding } from './publication-dispatch.js';
+import { sha, binding, makeReservation, settledCharge, type Statement } from './accounting.js';
+import { fileResearchLedger, type Ticket } from './accounting-journal.js';
+import { pricedResponse } from './openai-interpretation.js';
+import type { ReadLedger } from './publication-dispatch.js';
+import { referencePolicy, usageClasses } from './reference-policy.js';
+import { researchModel } from './reference-plan.js';
+const historicalBinding = (statement: Statement) => sha(JSON.stringify(statement));
 import {
   referenceSchedule,
   referenceWire,
@@ -46,7 +49,12 @@ type Summary = {
   assertions: number;
 };
 type Draft = { queue: string; actions: Record<string, unknown>; effort: unknown };
-type Connection = { ledger: ReadLedger; send: Provider; funding: () => Promise<number> };
+type Connection = {
+  principal?: string;
+  ledger: ReadLedger;
+  send: Provider;
+  funding: () => Promise<number>;
+};
 export type StudyOptions = { repository: string; root: string; terms: Terms };
 type Step = {
   slot: string;
@@ -57,8 +65,14 @@ type Step = {
   seal?: string;
   context?: string;
 };
+type Gate = {
+  scope: string;
+  screen: string;
+  pages: Record<string, { page: number; model: string; white: boolean; sha256: string }>;
+};
 type State = {
-  phase: 'proposed' | 'reading' | 'blocked' | 'review' | 'resolved' | 'accepted';
+  coverage?: Gate;
+  phase: 'coverage' | 'proposed' | 'reading' | 'blocked' | 'review' | 'resolved' | 'accepted';
   steps: Step[];
   issue?: string;
   queue?: Queue;
@@ -154,6 +168,9 @@ export async function createStudy(options: StudyOptions, connection: Connection)
     terms = config.terms;
   const plan = referenceSchedule(source, terms);
   const { ledger, send, funding } = connection;
+
+  const { limits, cap } = plan.scope;
+  check(terms.mode === 'simulation', 'Reference processing is not activated');
   const file = (name: string) => join(config.root, 'study-' + name + '.json');
   const auth = file('grant');
   let state: State = { phase: 'proposed', steps: [] };
@@ -174,9 +191,10 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         r.digest === plan.digest &&
         r.confirmed === true &&
         r.owner.trim() &&
+        (!connection.principal || connection.principal === r.owner) &&
         historicalBinding(r.initial) === terms.accounting &&
         r.time < expires &&
-        r.credits >= plan.scope.total,
+        r.credits >= cap,
       'Stale study permission',
     );
   }
@@ -202,6 +220,15 @@ export async function createStudy(options: StudyOptions, connection: Connection)
       if (side === 'C') {
         await custody(r);
         check(complete.length >= Object.keys(source.items).length * 2, 'First seals missing');
+        const coverage = await bridge<Gate | null>(config, 'coverage');
+        if (coverage) {
+          state = { phase: 'coverage', steps: complete, coverage };
+          return;
+        }
+        const approved = await existing<{ owner: string }>(
+          join(config.root, 'coverage-resolution.json'),
+        );
+        if (approved) check(approved.owner === r.owner, 'Wrong coverage owner');
         briefs = await bridge<Record<string, Brief>>(config, 'screen');
       }
       const prior =
@@ -221,12 +248,12 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         );
         step.context = hash(prior);
       }
-      const wire = referenceWire(source, key, side, task.model, prior);
+      const wire = referenceWire(source, key, side, task.model, prior, task.effort);
       const body = sha(wire.payload);
       if (!prior) check(body === task.quote.payload_sha256, 'Changed initial request');
       const taskId = hash([plan.digest, slot, body, step.context ?? null]);
-      const operation = sha(JSON.stringify(['reference.v3', task.original, terms.pin, side]));
-      const entry = makeReservation(
+      const operation = sha(JSON.stringify([plan.scope.version, task.original, terms.pin, side]));
+      const base = makeReservation(
         wire,
         operation,
         task.product,
@@ -236,17 +263,24 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           plan_sha256: taskId,
           permission_receipt_sha256: hash([hash(r), taskId]),
           expires_utc: terms.expires,
-          product_micro_usd: discoveryLimits.product,
-          run_micro_usd: plan.scope.total,
+          product_micro_usd: limits.product,
+          lifetime_micro_usd: limits.lifetime,
+          period_micro_usd: limits.lifetime,
+          run_micro_usd: cap,
           request_micro_usd: task.quote.amount,
-          credits_micro_usd: Math.min(
-            discoveryLimits.lifetime,
-            r.initial.committed_micro_usd + r.credits,
-          ),
+          credits_micro_usd: Math.min(limits.lifetime, r.initial.committed_micro_usd + r.credits),
           input_token_budget: wire.context - wire.output_limit,
         },
         r.time,
       );
+      const entry =
+        task.model !== researchModel
+          ? {
+              ...base,
+              research: { version: referencePolicy as typeof referencePolicy, model: task.model },
+              estimate_micro_usd: task.quote.estimate_micro_usd,
+            }
+          : base;
       const match = binding(entry);
       const request = {
         scope: plan.digest,
@@ -288,6 +322,14 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           Number.isSafeInteger(available) && available >= task.quote.amount,
           'Included funding unavailable',
         );
+        const consumed =
+          current.committed_micro_usd -
+          r.initial.committed_micro_usd -
+          (found ? found.reservation : 0);
+        check(
+          consumed + entry.amount <= cap && entry.amount <= available,
+          'Remaining cap cannot reserve the next whole request',
+        );
         if (!found) {
           check(
             current.status === 'available' && (await ledger.reserve(entry)) === 'ok',
@@ -321,6 +363,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
       const { input_tokens, output_tokens } = envelope.usage;
       const usage = {
         kind: 'usage' as const,
+        ...(task.model !== researchModel ? { cache: usageClasses(envelope.usage) } : {}),
         ...match,
         input_tokens,
         output_tokens,
@@ -339,7 +382,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         const result = await ledger.append(usage);
         check(result === 'ok' || result === 'duplicate', 'Usage reconciliation required');
       }
-      const amount = charge(wire, input_tokens, output_tokens);
+      const amount = settledCharge(entry, usage);
       const settled = await statement();
       const tx = settled.transactions[r.initial.transactions.length + complete.length];
       check(
@@ -356,7 +399,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
       step.response = reply.sha256;
       const output = (() => {
         try {
-          return readStudyOutput(reply.raw, task.pages, side);
+          return readStudyOutput(reply.raw, task.pages, side, wire);
         } catch {
           // Do not surface arbitrary response content or parser stack traces.
           throw new StudyFailure(
@@ -391,6 +434,10 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           },
         },
       });
+      if (output.replay && side === 'B') {
+        const path = file(slot + '-continuation');
+        records.set(path, hash(await preserve(path, output.replay)));
+      }
       slots[slot] = { request: taskId, response: reply.sha256, seal, ...output };
       step.seal = seal;
       step.state = operation;
@@ -448,7 +495,13 @@ export async function createStudy(options: StudyOptions, connection: Connection)
   const initial = await existing<Receipt>(auth);
   if (initial) launch(initial);
   async function act(owner: string, input: Record<string, unknown>) {
-    check(!busy && owner.trim() && input.digest === plan.digest, 'Stale or busy study');
+    check(
+      !busy &&
+        owner.trim() &&
+        (!connection.principal || connection.principal === owner) &&
+        input.digest === plan.digest,
+      'Stale or busy study',
+    );
     busy = true;
     try {
       if (input.intent === 'authorize') {
@@ -466,9 +519,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         );
         const credits = await funding();
         check(
-          Number.isSafeInteger(credits) &&
-            credits >= plan.scope.total &&
-            statement0.available_micro_usd >= plan.scope.total,
+          Number.isSafeInteger(credits) && credits >= cap && statement0.available_micro_usd >= cap,
           'Insufficient included capacity',
         );
         const r = await preserve<Receipt>(auth, {
@@ -483,6 +534,32 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         return;
       }
       const r = await existing<Receipt>(auth);
+      if (input.intent === 'coverage') {
+        check(
+          state.phase === 'coverage' &&
+            state.coverage &&
+            r &&
+            r.owner === owner &&
+            r.digest === plan.digest,
+          'Wrong coverage scope',
+        );
+        await custody(r);
+        const decision = input.work as { scope: string; actions: unknown };
+        check(decision.scope === state.coverage.scope, 'Stale screen');
+        const resolution = { owner, scope: decision.scope, actions: decision.actions };
+        try {
+          await bridge(config, 'coverage', { resolution });
+        } catch (e) {
+          if (await existing(join(config.root, 'coverage-resolution.json'))) {
+            state.phase = 'blocked';
+            state.issue = 'Coverage held. No disclosure.';
+            return;
+          }
+          throw e;
+        }
+        launch(r);
+        return;
+      }
       check(
         r && r.owner === owner && r.digest === plan.digest && state.queue,
         'Wrong owner or scope',
@@ -545,6 +622,15 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         revision: saved,
       }),
     async view(name: string) {
+      if (
+        state.phase === 'coverage' &&
+        state.coverage &&
+        Object.hasOwn(state.coverage.pages, name)
+      ) {
+        const data = await readFile(await pathSafe(join(config.root, name)));
+        check(bytes(data) === state.coverage.pages[name]!.sha256, 'Changed coverage page');
+        return data;
+      }
       const q = state.queue;
       check(q && ['review', 'resolved', 'accepted'].includes(state.phase), 'Evidence unavailable');
       const html = name === 'review.html';
@@ -557,23 +643,86 @@ export async function createStudy(options: StudyOptions, connection: Connection)
 }
 export type ReferenceStudy = Awaited<ReturnType<typeof createStudy>>;
 
-// Only the trusted deployment can bind an owner session, a current attested
-// included balance, and a previously reconciled installation. No environment
-// default, browser-supplied ledger, credential or endpoint is accepted.
-export function windowsReferenceStudy(options: StudyOptions, funding: Connection['funding']) {
-  const home = process.env.LOCALAPPDATA;
+// The application binds a private installation, authenticated owner and
+// freshly vouched included-only funds. No supplied field grants live access.
+export type ResearchInstallation = {
+  owner: string;
+  project: string;
+  installation: string;
+  funding: () => Promise<{
+    project: string;
+    installation: string;
+    asOf: number;
+    expires: number;
+    available: number;
+    includedOnly: boolean;
+    paidOverflowBlocked: boolean;
+  }>;
+  simulate: (payload: string) => Promise<string>;
+};
+export function windowsReferenceStudy(options: StudyOptions, session: ResearchInstallation) {
+  const { terms, root } = options;
   check(
-    home && process.platform === 'win32' && options.terms.mode === 'included',
-    'Windows study is disabled',
+    process.platform === 'win32' &&
+      terms.mode === 'simulation' &&
+      terms.models.A !== researchModel &&
+      session.owner.trim() &&
+      session.project === terms.project &&
+      session.installation === terms.transition,
+    'Unbound Windows study',
   );
-  const seal = options.terms.transition;
+  const ledgerRoot = join(root, 'research-v1');
   return createStudy(options, {
-    funding,
-    ledger: filePilotLedger(
-      join(home, 'ExpeditionElectricalPlatform', 'review-archive', 'runs', 'ingestion-usage-v1'),
-      seal,
-    ),
-    send: (payload, ticket, expires, id) =>
-      reservedPublicationTransport(seal, new Map([[sha(payload), id]]))(payload, ticket, expires),
+    ledger: fileResearchLedger(ledgerRoot),
+    principal: session.owner,
+    funding: async () => {
+      // Require a new attestation at each decision, including on resume.
+      const since = Date.now();
+      const f = await session.funding();
+      check(
+        f.includedOnly === true &&
+          f.paidOverflowBlocked === true &&
+          f.project === terms.project &&
+          f.installation === terms.transition &&
+          Number.isSafeInteger(f.expires) &&
+          Number.isSafeInteger(f.asOf) &&
+          since <= f.asOf &&
+          f.asOf <= Date.now() &&
+          Date.now() < f.expires &&
+          f.expires <= Date.parse(terms.expires),
+        'Missing fresh funding evidence',
+      );
+      return f.available;
+    },
+    send: async (payload, ticket, expires, plan) => {
+      // Drive the native one-shot worker guard before the fake transport. This
+      // action cannot execute the credential or network branch, even on error.
+      const input = { intent: 'simulation.research.v1', payload, ticket, expires, plan, root };
+      const approved = await new Promise<boolean>((done) => {
+        const child = spawn(
+          'pwsh',
+          [
+            '-NoLogo',
+            '-NoProfile',
+            '-NonInteractive',
+            '-File',
+            'packages/ingestion-runtime/windows/Invoke-IngestionResponses.ps1',
+            '-Action',
+            'RehearseResearch',
+          ],
+          { cwd: options.repository, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] },
+        );
+        let result = '';
+        child.stdout.on('data', (x) => {
+          result += x;
+        });
+        child.stdin.on('error', () => done(false));
+        child.on('error', () => done(false));
+        child.on('close', (code) => done(code === 0 && result === sha(payload)));
+        child.stdin.end(JSON.stringify(input));
+      });
+      check(approved && Date.now() < expires, 'Worker rejected research envelope');
+      return session.simulate(payload);
+    },
   });
 }

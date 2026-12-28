@@ -12,7 +12,7 @@ KINDS = ('rating', 'restriction', 'relationship', 'instruction', 'warning', 'opt
 ACTIONS = ('confirm', 'correct', 'insufficient', 'clarification')
 # Three routine checks and two unoccupied bands bound the extra inspection
 # effort per publication. Mandatory disputes and exceptions have no quota.
-SAMPLING = {'version': 'risk.bands.v3', 'bands': 3, 'agreements': 3, 'empty': 2}
+SAMPLING = {'version': 'risk.bands.v4', 'bands': 3, 'agreements': 3, 'empty': 2}
 
 
 def compact(value):
@@ -285,6 +285,44 @@ def sample(rows, source, group):
     return sorted(rows, key=lambda k: hash_of([source, group, k]))[:SAMPLING[group]]
 
 
+def applicable_points(claims):
+    """Separate printed operating points from incompatible readings of one point.
+
+    The primary region may cover a whole sentence or table row. Require a
+    literal scalar and its distinct applicability witness in the same clause.
+    Ambiguity stays mandatory. Co-location never establishes a second basis.
+    """
+    witnesses = []
+    for c in claims:
+        q = scalar(c)
+        if not q or not printed_member(c):
+            return False
+        line = c['evidence'][0]['passage']
+        value = re.escape(q['value']) + r'\s*' + re.escape(q['unit'])
+        clauses = [part for part in re.split(r'[,;\n|]',line)
+                   if re.search(r'(?<![\w.+-])'+value+r'(?!\w)',part)]
+        # Do not borrow a qualifier from another value in the same cell.
+        if len(clauses)!=1 or len(re.findall(r'(?<![\w.])'+NUMBER+r'\s*'+
+                re.escape(q['unit'])+r'(?!\w)',clauses[0]))!=1:
+            return False
+        def visible(term):
+            return term.strip() and any(re.search(r'(?<!\w)'+re.escape(term.strip())+r'(?!\w)',v)
+                                        for v in clauses)
+        # Only the closed basis vocabulary folds case. Preserve opaque
+        # mode and model codes, units, qualifiers and conditions exactly.
+        basis = q['basis']
+        printed = basis and any(re.search(r'\b'+basis+r'\b',v,re.I) for v in clauses)
+        witnesses.append(dict(basis=basis if printed else None,
+            scope=technical(c)['scope'] if visible(c['scope']) else None,
+            conditions=tuple(sorted(set(c['conditions']))) if c['conditions'] and
+                all(visible(x) for x in c['conditions']) else None,
+            concept=descriptor(c['concept']) if visible(c['concept']) else None))
+    # Require a positive distinction on both sides for every pair. A lost
+    # qualifier is a dispute, not a second confirmed rating.
+    return all(any(a[k] and b[k] and a[k]!=b[k] for k in a)
+               for i,a in enumerate(witnesses) for b in witnesses[i+1:])
+
+
 def alternatives(rows):
     """One explicit choice for incompatible readings of one printed assertion.
 
@@ -307,11 +345,7 @@ def alternatives(rows):
         claims = [rows[k]['claim'] for k in keys]
         if (len({c['kind'] for c in claims}) != 1 or
             len({prop for c in claims if (prop := printed_member(c))}) > 1 or
-            # Different explicitly printed conditions can coexist on a line.
-            # A bare disagreement about a single value remains a dispute.
-            (all(printed_member(c) and c['conditions'] and
-                 all(x in c['evidence'][0]['passage'] for x in c['conditions']) for c in claims)
-             and len({tuple(sorted(c['conditions'])) for c in claims}) > 1) or
+            applicable_points(claims) or
             (len({hash_of(descriptor(c['concept'])) for c in claims})>1 and
              any(not scalar(c) for c in claims))):
             continue

@@ -130,3 +130,5 @@ For research changes exercise the full reconciliation, rendered choices, export 
 ## Automated independent reference studies
 
 Exercise the registered study proof with `npm.cmd test -- --run packages/ingestion-runtime/tests/reference-study.test.ts` and the Python archive suite. For orchestration changes also run a built operator simulation with short and long fictional publications, isolated journal, restored owner actions, incomplete coverage and interrupted settlement. Keep all external readers disabled during ordinary validation. Retain a replayable fictional demonstration in the private handoff.
+
+For v4 also run `python -B -m unittest discover -s scripts -p test_reference_inventory.py` and the registered research proof in that same Vitest file. Use Windows with a separate synthetic `research-v1` journal. Exercise default refusal, trusted installation, funding refusal, the native simulation guard, four sealed reads, coverage pause, two continuations and durable review. Never supply a credential or real ledger for these tests.
