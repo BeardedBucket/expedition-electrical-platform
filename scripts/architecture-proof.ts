@@ -329,7 +329,19 @@ const assetgap: Expectations = {
     similar: 'incomplete',
   },
 };
+const study: Expectations = {
+  contexts: {
+    isolated: 4,
+    continuations: 2,
+    mixed: false,
+    missing: false,
+    truncated: false,
+    external: false,
+    reserved: 582400,
+  },
+};
 export const obligations = {
+  study,
   assetgap,
   publication,
   automatic,

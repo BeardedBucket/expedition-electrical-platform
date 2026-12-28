@@ -11,7 +11,7 @@ from zipfile import ZipFile, ZipInfo
 from owner_review import digest, json_bytes, ordinary_file, parse_json, require
 from reference_inventory import (ISSUES, SAMPLING, assessment, compact, decisions, fields,
                                  hash_of, measure, reconcile, text, validate_challenge,
-                                 meaning, technical, slot,
+                                 meaning, technical, slot, descriptor,
                                  validate_original)
 
 HERE = Path(__file__).resolve().parent
@@ -77,7 +77,10 @@ def protocol():
     # Bind the behavior as well as its prose. No v1 result or draft can
     # silently resume against a new normalization, sampling or UI contract.
     return {p.name: digest(read(p)) for p in
-            (RUBRIC, READER, VIEW, HERE/'reference_inventory.py', HERE/'reference_study.py')}
+            (RUBRIC, READER, VIEW, HERE/'reference_inventory.py', HERE/'reference_study.py', HERE/'reference_service.py',
+             HERE.parent/'packages/ingestion-runtime/src/reference-plan.ts',
+             HERE.parent/'packages/ingestion-runtime/src/reference-coordinator.ts',
+             HERE.parent/'apps/ingestion-admin/src/ReferenceStudies.tsx')}
 
 
 def initialize(root, parent, schedule, selected):
@@ -103,7 +106,7 @@ def initialize(root, parent, schedule, selected):
         items[key] = dict(identity=identity, pages=pages, sha256=digest(source),
                           package=digest(body), plan=row['hash'])
     require(items, 'Empty study')
-    study = dict(version='reference.v2', implementation=protocol(), prior=schedule, sampling=SAMPLING,
+    study = dict(version='reference.v3', implementation=protocol(), prior=schedule, sampling=SAMPLING,
                  protocol=digest(read(RUBRIC)), instructions=digest(read(READER)), items=items)
     write_json(root / 'study.json', study)
     return hash_of(study)
@@ -111,7 +114,7 @@ def initialize(root, parent, schedule, selected):
 
 def reopen(root, expected):
     study = get(root / 'study.json')
-    require(study.get('version') == 'reference.v2' and study.get('implementation') == protocol()
+    require(study.get('version') == 'reference.v3' and study.get('implementation') == protocol()
             and expected == hash_of(study) and study['protocol'] == digest(read(RUBRIC))
             and study['sampling'] == SAMPLING and study['instructions'] == digest(read(READER)),
             'Stale study or changed sampling')
@@ -127,7 +130,7 @@ def reopen(root, expected):
     return study, sources
 
 
-def receipt(root, study, key, side, prior=None, supplied=None):
+def receipt(root, study, key, side, prior=None, supplied=None, persist=put):
     binding = study['items'][key]
     require(side in ('A', 'B', 'C'), 'Unknown reader stage')
     slot = key + '-' + side
@@ -152,9 +155,9 @@ def receipt(root, study, key, side, prior=None, supplied=None):
     if supplied:
         # Preserve the original answer, including whitespace. A partial write
         # without its matching final marker never counts as a sealed result.
-        put(root / (slot + '.raw'), raw)
-        write_json(root / (slot + '.json'), meta)
-        write_json(root / (slot + '.seal'), seal)
+        persist(root / (slot + '.raw'), raw)
+        persist(root / (slot + '.json'), json_bytes(meta))
+        persist(root / (slot + '.seal'), json_bytes(seal))
     require(get(root / (slot + '.seal')) == seal, 'Stale reader receipt')
     return dict(meta=meta, seal=seal, inventory=doc)
 
@@ -258,7 +261,18 @@ def adjudicated(queue, review):
     strata = Counter(x['status'] for x in retained.values())
     outcomes = Counter()
     losses = {}
+    # Never award the first readers points for an owner's correction or a
+    # challenge. Score each sealed meaning once against each final stratum.
+    by_source = {}
+    for original in queue['rows'].values():
+        bucket = by_source.setdefault(original['binding']['sha256'], {})
+        for name, value in original.get('readings', {}).items():
+            bucket.setdefault(meaning(value), set()).add(name[0])
+    baseline = {}
     for uid, entry in retained.items():
+        supported = by_source[entry['source']].get(meaning(entry['value']), set())
+        baseline[uid] = dict(stratum=entry['status'], first=[s for s in 'AB' if s in supported],
+                             on_challenge='C' in supported)
         if entry['status'] != 'human_confirmed':
             continue
         row = entry['value']
@@ -271,7 +285,7 @@ def adjudicated(queue, review):
         for side in ('A', 'B'):
             seen = [c for candidate in peers for name,c in candidate['readings'].items()
                     if name.startswith(side) and c['subject'] == row['subject']
-                    and c['concept'].casefold() == row['concept'].casefold()
+                    and descriptor(c['concept']) == descriptor(row['concept'])
                     and technical(c)['scope'] == technical(row)['scope']
                     and sorted(c['conditions']) == sorted(row['conditions'])]
             losses[uid][side] = sorted(set(row['restrictions']) -
@@ -283,12 +297,12 @@ def adjudicated(queue, review):
         if any(losses[uid].values()):
             outcomes['restriction_followups'] += 1
     return dict(study=queue['study'], queue=hash_of(queue), owner=hash_of(review),
-                challenge_outcomes=dict(outcomes), restriction_comparison=losses,
+                challenge_outcomes=dict(outcomes), restriction_comparison=losses, first_read_matches=baseline,
                 research_only=True, decisions=result, assertions=retained, denominators=dict(strata),
                 unresolved=[k for k,v in result.items() if v['status'] == 'unresolved'])
 
 
-def present(root, queue, sources):
+def present(root, queue, sources, persist=put):
     # Show whole rendered pages with switchable regions. Render original bytes
     # again. 144 dpi gives 2 pixels per PDF point for inspection, not metrology.
     pages = {}
@@ -301,12 +315,12 @@ def present(root, queue, sources):
                                  check=True).stdout
             require(png.startswith(b'\x89PNG\r\n\x1a\n'), 'Missing page')
             file = f'{key}-{page}.png'
-            put(root / file, png)
+            persist(root / file, png)
             pages[file] = digest(png)
-    write_json(root / 'pages.json', pages)
+    persist(root / 'pages.json', json_bytes(pages))
     queue['rendered'] = hash_of(pages)
-    write_json(root / 'queue.json', queue)
-    put(root / 'review.html', review_view(queue))
+    persist(root / 'queue.json', json_bytes(queue))
+    persist(root / 'review.html', review_view(queue))
 
 
 def review_view(queue):
@@ -404,12 +418,12 @@ def main():
             print(hash_of(screening), 'Coordinator concerns', len(screening['concerns']))
             return
         if screening['concerns']:
-            require(len(args) == 2 and get(root/'coverage.json') == screening and
-                    args[1] == hash_of(screening), 'Inspect coverage concerns before disclosure')
+            raise ValueError('Coverage concerns prevent disclosure. Preserve this attempt.')
     if cmd in ('seal','challenge'):
         key = args[0]
         require(key in study['items'], 'Unknown product')
         if cmd == 'challenge':
+            require(len(args)==1,'Only the publication number is permitted')
             # Finish every independent read before crossing the isolation boundary.
             write_json(root / (key + '-challenge.json'), challenge_brief(pairs[key]))
             return

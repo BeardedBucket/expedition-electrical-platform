@@ -412,3 +412,74 @@ class ReferenceInventoryTest(unittest.TestCase):
                      'Output 1 Rated current <5 A','Output 1 Rated current 5 A dry only',
                      'Output 1 Rated current 5 A 20 V','Output 1 Rated current 5 mA']:
             self.assertFalse(routine(dict(a,evidence=[dict(a['evidence'][0],passage=text)])))
+
+    def test_descriptor_case_and_printed_channel_are_independent(self):
+        a=self.worksheet()
+        b=[dict(c,concept=c['concept'].lower(),
+                evidence=[dict(c['evidence'][0],locator=c['evidence'][0]['locator'].lower())]) for c in a]
+        report=reconcile(self.binding,original(*a),original(*b),challenge({}))
+        self.assertEqual(len(report['rows']),24)
+        self.assertEqual(report['metrics']['workload']['required'],3)
+        for c in a:
+            self.assertEqual(len(report['rows'][meaning(c)]['readings']),2)
+        self.assertNotEqual(meaning(dict(a[0],concept='Output A current')),
+                            meaning(dict(a[0],concept='Output a current')))
+        # Counted agreement cannot override the primary evidence.
+        a[0]['concept'],a[1]['concept']=a[1]['concept'],a[0]['concept']
+        both=original(*a)
+        report=reconcile(self.binding,both,both,challenge({}))
+        rows={k:dict(row,binding=self.binding) for k,row in report['rows'].items()}
+        q=dict(study=self.pin,rows=rows)
+        actions={k:dict(action='confirm',reason='p1',correction=None)
+                 for k,row in rows.items() if row['reasons']}
+        self.assertEqual(len(actions),5)
+        review=dict(queue=hash_of(q),reviewer='test',actions=actions,
+                    effort=meta(b'',self.binding,'A')['effort'])
+        with self.assertRaisesRegex(ValueError,'printed endpoint'):
+            adjudicated(q,review)
+        for i in range(2):
+            actions[meaning(a[i])].update(action='correct',correction=self.worksheet()[i])
+        self.assertEqual(len(adjudicated(q,review)['assertions']),24)
+
+    def test_same_printed_line_can_support_two_independent_measurements(self):
+        a=self.worksheet()[0]
+        a['evidence'][0]['passage']+=' Rated voltage 12 V'
+        b=dict(a,concept='Output 1 voltage',unit='V',literal='12 V',meaning='12 V rated')
+        self.add('A',original(a))
+        self.add('B',original(b))
+        pair=first_pair(self.root,self.study,'1')
+        self.add('C',challenge(pair,[dict(category='omission',targets=['A0'],
+                 reason='Same printed cell also carries voltage',proposal=b)]),pair)
+        q=compile_queue(self.root,self.study)
+        self.assertFalse(any('alternatives' in row for row in q['rows'].values()))
+        actions={k:dict(action='confirm',reason='verified on p1',correction=None) for k in q['rows']}
+        review=dict(queue=hash_of(q),reviewer='test',actions=actions,
+                    effort=meta(b'',self.binding,'A')['effort'])
+        result=adjudicated(q,review)
+        self.assertEqual(result['denominators'],dict(human_confirmed=2))
+        self.assertFalse(result['challenge_outcomes'])
+        self.assertEqual(len(q['diagnostics']['1']['first_only']),1)
+        self.assertEqual(len(q['diagnostics']['1']['second_only']),1)
+
+    def test_opaque_parameters_and_ambiguous_roles_stay_targeted(self):
+        rows=[dict(c,concept='Parameter '+chr(65+i)) for i,c in enumerate(self.worksheet())]
+        report=reconcile(self.binding,original(*rows),original(*rows),challenge({}))
+        self.assertEqual(report['metrics']['workload']['required'],24)
+
+    def test_shared_region_with_opaque_heading_preserves_both_dimensions(self):
+        a=self.worksheet()[0]
+        a['evidence'][0]['passage']='Output 1 5 A / 12 V'
+        b=dict(a,concept='Rail potential',unit='V',literal='12 V',meaning='12 V rated')
+        self.assertFalse(any('alternatives' in r for r in
+            reconcile(self.binding,original(a),original(b),challenge({}))['rows'].values()))
+
+    def test_screen_hash_never_waives_an_absence(self):
+        from reference_service import screen
+        self.add('A',original(claim()))
+        self.add('B',dict(rendered_pages=[1],claims=[],
+                         absences=[dict(page=1,locator='table',reason='No matching variant')]))
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError,'prevent disclosure'):
+                screen(self.root,self.study)
+        self.assertTrue((self.root/'coverage.json').is_file())
+        self.assertFalse((self.root/'1-challenge.json').exists())

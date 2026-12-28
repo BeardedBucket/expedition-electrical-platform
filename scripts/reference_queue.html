@@ -425,6 +425,8 @@
         const warn = (x) => {
           el('msg').textContent = x;
         };
+        if (action === 'confirm' && r.contradiction && !r.alternatives)
+          return warn('Printed endpoint conflicts with the proposed owner. Correct it or hold.');
         if (!action) return warn('Choose an action.');
         if (
           (action !== 'confirm' || r.alternatives || r.related?.length || r.challenge?.length) &&
@@ -453,7 +455,14 @@
           ...(r.alternatives ? { selection: selection() } : {}),
         };
         progress();
-        warn('Recorded for export.');
+        if (window.parent !== window) {
+          el('save').disabled = true;
+          window.parent.postMessage(
+            { type: 'research-draft', queue: data.digest, actions },
+            location.origin,
+          );
+          warn('Saving this decision…');
+        } else warn('Recorded for export.');
       };
       el('resume').onchange = async () => {
         try {
@@ -522,6 +531,31 @@
         }
       }
       openRow(0);
+      if (window.parent !== window) {
+        for (const x of document.querySelectorAll('footer label,footer p,#export')) x.hidden = true;
+        el('save').textContent = 'Save decision';
+        window.addEventListener('message', (e) => {
+          if (
+            e.origin !== location.origin ||
+            e.source !== window.parent ||
+            e.data?.queue !== data.digest
+          )
+            return;
+          if (e.data.type === 'restore' && !Object.keys(actions).length) {
+            Object.assign(actions, e.data.actions);
+            openRow(
+              Math.max(
+                0,
+                keys.findIndex((k) => !actions[k]),
+              ),
+            );
+          }
+          if (e.data.type === 'saved') {
+            el('save').disabled = false;
+            el('msg').textContent = 'Saved in this study.';
+          }
+        });
+      }
     </script>
   </body>
 </html>

@@ -12,7 +12,7 @@ KINDS = ('rating', 'restriction', 'relationship', 'instruction', 'warning', 'opt
 ACTIONS = ('confirm', 'correct', 'insufficient', 'clarification')
 # Three routine checks and two unoccupied bands bound the extra inspection
 # effort per publication. Mandatory disputes and exceptions have no quota.
-SAMPLING = {'version': 'risk.bands.v2', 'bands': 3, 'agreements': 3, 'empty': 2}
+SAMPLING = {'version': 'risk.bands.v3', 'bands': 3, 'agreements': 3, 'empty': 2}
 
 
 def compact(value):
@@ -130,6 +130,68 @@ def scalar(row):
                 basis=(match['before'] or match['after'] or '').lower(), unit=unit)
 
 
+# Fold only the role and quantity vocabulary of a complete descriptor.
+# Preserve opaque channel codes, punctuation, SI unit case and model tokens.
+PROPERTY = {'A':'current', 'V':'voltage', 'W':'power', 'Ah':'capacity',
+            'Wh':'capacity', 'Hz':'frequency'}
+ROLE = r'(?i:input|output|channel|port|terminal)'
+DESCRIPTOR = re.compile(rf'(?:(AC|DC) )?({ROLE})(?: ([A-Za-z]|\d+))?'
+                        r'(?: ((?i:current|voltage|power|capacity|frequency)))?')
+
+
+def descriptor(text):
+    m = DESCRIPTOR.fullmatch(text.strip())
+    if not m:
+        return text
+    return dict(domain=m[1], role=m[2].lower(), channel=m[3],
+                property=m[4].lower() if m[4] else None)
+
+
+def ownership(row):
+    """Identify an independently checkable printed owner, or abstain.
+
+    A numeric/letter channel is significant even when the two readers
+    independently make the same transposition. Never parse the next
+    measured quantity as an endpoint label.
+    """
+    concept = descriptor(row['concept'])
+    if not isinstance(concept,dict) or not concept['property']:
+        return 'unknown'
+    e = row['evidence'][0]
+    place = descriptor(e['locator'])
+    printed = re.match(rf'^(?:(AC|DC)\s+)?({ROLE})\b(?:\s+([A-Za-z]|\d+)\b'
+                       r'(?!\s*(?:V|A|W|Ah|Wh|Hz)\b))?',e['passage'].strip())
+    if not printed:
+        return 'unknown'
+    observed = dict(domain=printed[1],role=printed[2].lower(),channel=printed[3])
+    if any(concept[k] and v and concept[k]!=v for k,v in observed.items()):
+        return 'contradiction'
+    if not isinstance(place,dict):
+        return 'unknown'
+    if any(place[k] and concept[k] and place[k]!=concept[k] for k in concept):
+        return 'contradiction'
+    if (observed['channel']!=concept['channel'] or place['channel']!=concept['channel']
+            or observed['domain']!=concept['domain'] or place['role']!=concept['role']
+            or PROPERTY.get(row['unit']) != concept['property']):
+        return 'unknown'
+    return 'bound'
+
+
+def printed_member(row):
+    """An affirmative independent measurement can share a table row."""
+    q = scalar(row)
+    if not q:
+        return None
+    # Independent printed dimensions defeat a forced choice even when a
+    # heading is opaque. They do not establish ownership or corroboration.
+    prop = PROPERTY.get(q['unit'])
+    passage = row['evidence'][0]['passage']
+    atom = re.escape(q['value'])+r'\s*'+re.escape(q['unit'])
+    if not re.search(r'(?<![\w.+-])'+atom+r'(?!\w)',passage):
+        return None
+    return prop
+
+
 def technical(row):
     # One definition for grouping, decisions, corrected identities and scoring.
     # Natural-language residuals require adjudication. A scope noun is
@@ -137,12 +199,13 @@ def technical(row):
     result = {k: v for k,v in row.items() if k != 'evidence'}
     for key in ('conditions', 'restrictions'):
         result[key] = sorted(set(row[key]))
+    result['concept'] = descriptor(row['concept'])
     quantity = scalar(row)
     if quantity:
         result['meaning'] = quantity
-        descriptor = re.fullmatch(r'(input|output)( rating)?', row['scope'].strip(), re.I)
-        if descriptor and (not descriptor[2] or quantity['basis'] == 'rated'):
-            result['scope'] = {'endpoint': descriptor[1].lower()}
+        endpoint = re.fullmatch(r'(input|output)( rating)?', row['scope'].strip(), re.I)
+        if endpoint and (not endpoint[2] or quantity['basis'] == 'rated'):
+            result['scope'] = {'endpoint': endpoint[1].lower()}
     return result
 
 
@@ -169,8 +232,9 @@ def routine(row):
                 re.fullmatch(r'[A-Za-z]+', row['meaning']) is not None and
                 row['literal'] == row['evidence'][0]['passage'].strip())
     q = scalar(row)
-    properties = {'A':'current', 'V':'voltage', 'W':'power', 'Ah':'capacity',
-                  'Wh':'capacity', 'Hz':'frequency'}
+    if ownership(row) != 'bound':
+        return False
+    properties = PROPERTY
     if not (q and not q['operator'] and q['basis'] in ('rated','nominal')
             and q['unit'] in properties and
             isinstance(technical(row)['scope'], dict)):
@@ -207,7 +271,7 @@ def aligned(a, b):
     # Match primary and secondary printed locations, including geometry.
     # Even identical words in disjoint variant columns are not corroboration.
     def matches(x, y):
-        return (x['locator'] == y['locator'] and x['passage'] == y['passage']
+        return (descriptor(x['locator']) == descriptor(y['locator']) and x['passage'] == y['passage']
                 and overlaps(x,y))
     aa, bb = a['evidence'], b['evidence']
     return (matches(aa[0],bb[0]) and
@@ -232,10 +296,24 @@ def alternatives(rows):
     candidates = defaultdict(list)
     for key, row in rows.items():
         e = row['claim']['evidence'][0]
-        candidates[(e['page'], e['locator'], e['passage'])].append(key)
+        candidates[(e['page'],hash_of(descriptor(e['locator'])),e['passage'])].append(key)
     result = dict(rows)
     for keys in candidates.values():
         if len(keys) < 2:
+            continue
+        # Same pixels do not prove exclusion. Keep different quantities
+        # (and distinct kinds) available for joint confirmation. Unknown
+        # semantics are reviewed separately unless the same slot is disputed.
+        claims = [rows[k]['claim'] for k in keys]
+        if (len({c['kind'] for c in claims}) != 1 or
+            len({prop for c in claims if (prop := printed_member(c))}) > 1 or
+            # Different explicitly printed conditions can coexist on a line.
+            # A bare disagreement about a single value remains a dispute.
+            (all(printed_member(c) and c['conditions'] and
+                 all(x in c['evidence'][0]['passage'] for x in c['conditions']) for c in claims)
+             and len({tuple(sorted(c['conditions'])) for c in claims}) > 1) or
+            (len({hash_of(descriptor(c['concept'])) for c in claims})>1 and
+             any(not scalar(c) for c in claims))):
             continue
         counts = Counter(side for key in keys for side in
                          {name[0] for name in rows[key]['readings']})
@@ -312,6 +390,8 @@ def reconcile(binding, left, right, challenge):
         if not agreed:
             reasons.append('Different evidence' if key in a & b else
                            'First reported on challenge' if key not in a | b else 'One reader only')
+        if any(ownership(x)=='contradiction' for x in sources.values()):
+            reasons.append('Assigned endpoint conflicts with printed owner. Correct or hold.')
         if row['subject'] != binding['identity']['model']:
             reasons.append('Check model ownership')
         if text(row['uncertainty']) or row['kind'] == 'unavailable':
@@ -331,7 +411,8 @@ def reconcile(binding, left, right, challenge):
             reasons.append('Engineering exception or interpretation outside routine scope')
         if not reasons:
             eligible.append(key)
-        rows[key] = dict(id=key, claim=row, readings=sources, related=sorted(related), agreement=agreed,
+        rows[key] = dict(id=key, claim=row, contradiction=ownership(row)=='contradiction',
+                         readings=sources, related=sorted(related), agreement=agreed,
                          challenge=[issue for n in names for issue in issues[n]], reasons=reasons)
 
     matched = sorted(k for k in a & b if rows[k]['agreement'])
@@ -404,6 +485,7 @@ def decisions(queue, review):
             if value is None:
                 status = 'sample_inspected' if verb == 'confirm' else 'unresolved'
             elif status == 'human_confirmed':
+                require(ownership(value)!='contradiction','Correct the printed endpoint or hold')
                 require(value['subject'] == row['binding']['identity']['model'] and
                         value['kind'] != 'unavailable' and not text(value['uncertainty']),
                         'Hold ambiguous, absent or wrong-subject evidence')

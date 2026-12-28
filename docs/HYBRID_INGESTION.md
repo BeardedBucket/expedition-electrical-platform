@@ -164,3 +164,7 @@ Freeze complete project and operating objects with `freezeOperatingRequest` befo
 ## Successor research commitment
 
 Follow [independent research](REFERENCE_PREPARATION.md) before renewing an independent comparison. Preserve earlier samples, scoring bytes, exposure, transition and proposals unchanged. Reconcile known missing images by exact catalogued URI or exact inventory label only. A generic incomplete report, new omission, mixed list, changed URI or transport truncation must still stop the sequence. Existing unavailability remains a local evidence hold. Never count it as a model error. Keep prior targeted mini comparisons distinct from whole-publication nano. Both reader and context changed.
+
+## Automated independent reference studies
+
+The [optional reference coordinator](REFERENCE_PREPARATION.md) uses the publication worker under a separate purpose, grant, request order and settlement chain on the shared accounting book. Initial model settings are independent of discovery. Only the already supported model snapshot and tariff qualify, with no automatic model switch. Common model limitations, unverified rendering and external retention must remain visible. The coordinator records usage-based exposure separately from invoices and never upgrades a research proposal into a product fact.

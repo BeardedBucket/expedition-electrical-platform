@@ -1,0 +1,275 @@
+import { useState, useRef, useEffect } from 'react';
+import type { ReferenceStudy } from '@expedition/ingestion-runtime';
+
+type Snapshot = ReturnType<ReferenceStudy['snapshot']>;
+const endpoint = '/api/ingestion/research';
+const dollars = (n: number) => '$' + (n / 1e6).toFixed(6);
+async function contact(data?: object): Promise<Snapshot> {
+  const res = await fetch(endpoint, {
+    cache: 'no-store',
+    ...(data
+      ? {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data),
+        }
+      : {}),
+  });
+  if (!res.ok)
+    throw Error(
+      res.status === 404
+        ? 'No study configured. Deterministic ingestion remains available.'
+        : 'Study unavailable or action refused. Reopen to check scope and saved decisions.',
+    );
+  return res.json();
+}
+
+export function ReferenceStudies() {
+  const [s, set] = useState<Snapshot>();
+  const [error, message] = useState('');
+  const [pending, busy] = useState(false);
+  const [confirmed, confirm] = useState(false);
+  const frame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    let active = true,
+      timer: number;
+    function refresh() {
+      void contact()
+        .then((snapshot) => {
+          if (!active) return;
+          set(snapshot);
+          // Presentation refresh only. The backend runs and persists independently.
+          if (snapshot.phase === 'reading') timer = window.setTimeout(refresh, 1000);
+        })
+        .catch((e) => {
+          if (active) message(e.message);
+        });
+    }
+    if (!s || s.phase === 'reading') refresh();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [s?.phase]);
+  async function act(intent: string, work?: unknown) {
+    if (!s || pending) return;
+    busy(true);
+    message('');
+    try {
+      const value = await contact({
+        intent,
+        digest: s.plan.digest,
+        revision: s.revision,
+        confirmed,
+        work,
+        reference: s.summary?.reference,
+      });
+      set(value);
+      if (intent === 'save')
+        frame.current?.contentWindow?.postMessage(
+          { type: 'saved', queue: value.queue?.queue },
+          location.origin,
+        );
+    } catch (e) {
+      message((e as Error).message);
+    } finally {
+      busy(false);
+    }
+  }
+  useEffect(() => {
+    const listen = (e: MessageEvent) => {
+      if (
+        e.origin === location.origin &&
+        e.source === frame.current?.contentWindow &&
+        e.data?.type === 'research-draft' &&
+        s?.queue?.queue === e.data.queue
+      ) {
+        void act('save', {
+          queue: e.data.queue,
+          actions: e.data.actions,
+          effort: { seconds: null, micro_usd: null, basis: 'unmeasured' },
+        });
+      }
+    };
+    window.addEventListener('message', listen);
+    return () => window.removeEventListener('message', listen);
+  });
+  if (!s)
+    return (
+      <section>
+        <h1>Independent reference studies</h1>
+        <p role="status">{error || 'Opening study…'}</p>
+      </section>
+    );
+  const { scope, digest } = s.plan;
+  const saved = Object.keys(s.draft?.actions ?? {}).length;
+  return (
+    <section className="reference-work">
+      <h1>Independent reference studies</h1>
+      <p>
+        <strong>
+          {scope.terms.mode === 'simulation'
+            ? 'Offline simulation · fictional evidence'
+            : 'Included-only research · OpenAI Responses'}
+        </strong>{' '}
+        · Research decisions grant no product authority.
+      </p>
+      {error && <p role="alert">{error}</p>}
+      <div className="accounting-grid">
+        <div>
+          Stage
+          <br />
+          <strong>{s.phase}</strong>
+        </div>
+        <div>
+          Sealed responses
+          <br />
+          <strong>
+            {s.steps.filter((x) => x.seal).length} / {scope.tasks.length}
+          </strong>
+        </div>
+        <div>
+          Estimated / maximum
+          <br />
+          <strong>
+            {dollars(scope.estimate)} / {dollars(scope.total)}
+          </strong>
+        </div>
+        <div>
+          Usage at plan rates
+          <br />
+          <strong>{dollars(s.steps.reduce((n, x) => n + (x.usage ?? 0), 0))}</strong>
+        </div>
+      </div>
+      <details open={s.phase === 'proposed'}>
+        <summary>Publications, permissions and spending limits</summary>
+        <p>
+          {scope.terms.project} · {scope.destination} · {scope.handling}. Independent first reads
+          use separate contexts. Only the corresponding B history and sealed A reading cross into
+          each challenge. {scope.disclosure} {scope.settings}.
+          {scope.terms.models.A === scope.terms.models.B &&
+            ' Same model on both sides. Shared errors remain possible.'}
+        </p>
+        <p>
+          Included funding only. No paid fallback or retries. Sequential settlement. Shared lifetime
+          ceiling {dollars(scope.limits.lifetime)}. Expires {scope.terms.expires} or earlier at the
+          reservation month boundary.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              {[
+                'Publication',
+                'Pass',
+                'Model',
+                'Input / output limits',
+                'Estimate',
+                'Maximum',
+                'State',
+              ].map((x) => (
+                <th key={x}>{x}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {scope.tasks.map((x, i) => (
+              <tr key={x.key + x.side}>
+                <td>
+                  {x.identity.manufacturer} {x.identity.model} · {x.pages} pp.
+                </td>
+                <td>{x.side === 'C' ? 'Challenge B' : 'Reader ' + x.side}</td>
+                <td>{x.model}</td>
+                <td>
+                  {x.quote.input_limit} / {x.quote.output_limit}
+                </td>
+                <td>{dollars(x.quote.estimate_micro_usd)}</td>
+                <td>{dollars(x.quote.amount)}</td>
+                <td>{s.steps[i]?.state ?? 'Waiting'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p>
+          Authorization digest <code>{digest}</code>
+        </p>
+        <details>
+          <summary>Bound study, original and request hashes</summary>
+          <pre>{JSON.stringify(scope, null, 2)}</pre>
+        </details>
+      </details>
+      {s.phase === 'proposed' && (
+        <div>
+          <label>
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(e) => confirm(e.target.checked)}
+            />{' '}
+            I authorize this exact{' '}
+            {scope.terms.mode === 'simulation' ? 'simulation' : 'research study'} and confirm
+            handling rights, isolated processing, retention, rates and sufficient included funding.
+          </label>
+          <button disabled={!confirmed || pending} onClick={() => void act('authorize')}>
+            Authorize bounded study
+          </button>
+        </div>
+      )}
+      {s.phase === 'reading' && (
+        <p role="status">
+          Reading and settling each response. Closing this view will not cancel work.
+        </p>
+      )}
+      {s.phase === 'blocked' && (
+        <p role="alert">{s.issue} No automatic retry. Preserve all receipts.</p>
+      )}
+      {s.phase === 'review' && s.queue && (
+        <>
+          <p>
+            {saved} / {s.queue.pending} decisions saved. Inspect the original before confirming each
+            interpretation.
+          </p>
+          <iframe
+            title="Consolidated research review"
+            ref={frame}
+            src={endpoint + '/review.html'}
+            onLoad={() =>
+              frame.current?.contentWindow?.postMessage(
+                { type: 'restore', queue: s.queue?.queue, actions: s.draft?.actions ?? {} },
+                location.origin,
+              )
+            }
+            style={{ width: '100%', height: '76vh', border: '1px solid #cedbe0' }}
+          />
+          <button
+            disabled={pending || saved !== s.queue.pending}
+            onClick={() => void act('review', s.draft)}
+          >
+            Finish evidence review
+          </button>
+        </>
+      )}
+      {s.summary && (
+        <>
+          <h2>
+            {s.phase === 'accepted'
+              ? 'Research inventory accepted'
+              : 'Review the research inventory'}
+          </h2>
+          <p>
+            {s.summary.assertions} distinct assertions · {s.summary.groups.human_confirmed ?? 0}{' '}
+            human-confirmed · {s.summary.groups.independently_corroborated ?? 0} independently
+            corroborated · {s.summary.held} unresolved
+          </p>
+          <code>{s.summary.reference}</code>
+          {s.phase === 'resolved' && (
+            <p>
+              <button disabled={pending} onClick={() => void act('accept')}>
+                Accept research inventory
+              </button>
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

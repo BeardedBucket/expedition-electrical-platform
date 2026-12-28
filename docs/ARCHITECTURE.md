@@ -1721,3 +1721,7 @@ A hold is an explicit decision to leave evidence missing. The operator may reuse
 An HTML reader can identify an asset already catalogued as unavailable. Preserve one canonical exclusion per known URI. An exact repeat can explain incomplete coverage for transport sequencing. Preserve every unrecognized report and all page, parsing, status and truncation failures independently. No transport disposition grants coverage or product authority.
 
 The versioned offline inventory contract owns the research assertion key. Evidence alignment, risk escalation and source identity remain independent. Grouping a dispute changes the review workload only. A positive selection still needs one exact interpretation. The same key is used after corrections and for both scoring strata. Pin the implementation, queue template, instructions and scoring before disclosure. See [research scoring](REFERENCE_SCORING.md).
+
+## Automated independent reference studies
+
+Ingestion Admin can host an optional [Independent Reference Study](REFERENCE_PREPARATION.md). The local coordinator owns isolation, transaction order, private artifacts and continuation. The research reconciler owns technical identity, source alignment, sample and scoring. The authenticated owner alone authorizes scope, adjudicates exceptions and accepts the inventory. Provider responses remain untrusted. Only the shared installation journal grants a dispatch claim. Replay cannot initiate a second paid attempt. An unavailable study, interpreter, renderer or provider leaves deterministic design independent.

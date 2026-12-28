@@ -167,3 +167,7 @@ When preparing comparison inventories follow [independent reference preparation]
 Preserve human-confirmed, independently corroborated, unavailable and unresolved strata, original disagreements, per-reader cost and actual inspection effort. Retain prior grants as history. Changed reference or scoring content requires a fresh commitment and explicit authorization. Research packets stay private, and their existence grants no transmission or execution rights.
 
 Use one versioned research assertion identity throughout reconciliation and scoring. Preserve raw evidence, technical distinctions and competing readings. Sample only routine corroborated evidence under the pinned risk rules. Resolve exceptions explicitly. Screen complete page coverage and explained absences before disclosure. Re-pin any changed preparation in a fresh private run and reject prior authority.
+
+## Automated independent reference studies
+
+Automated Independent Reference Study Orchestration is permanent. Preserve the optional Ingestion Admin workflow of one bounded authorization, consolidated review and explicit research acceptance. Require all original first seals and a clean visual coverage screen before any disclosure. Carry content-bound B history, financial reconciliation, ownership and denominator proofs into checkpoints. Uncertainty stops disclosure or expenditure. Preserve historical grants without reusing them.

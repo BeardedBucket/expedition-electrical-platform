@@ -98,7 +98,7 @@ const fields = [
 ] as const;
 const validId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-async function jsonValue(req: IncomingMessage) {
+async function jsonValue(req: IncomingMessage, study = false) {
   if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json')
     throw new RequestError(415, 'Send application/json.');
   let bytes = 0;
@@ -108,10 +108,14 @@ async function jsonValue(req: IncomingMessage) {
     // Retain the existing local JSON transport bound for review intents too.
     // It limits allocation, not retained source size: reviewers cite the exact
     // relevant passage rather than posting an entire document. No truncation occurs.
-    if (bytes > 16_384)
+    // A research export can contain many corrected rows. Allow up to the
+    // existing document response envelope, only on the isolated study route.
+    if (bytes > (study ? 4 * 1024 * 1024 : 16_384))
       throw new RequestError(
         413,
-        'Review or intake request exceeds 16 KiB. Cite the relevant source passage instead of the entire document.',
+        study
+          ? 'Research review exceeds 4 MiB.'
+          : 'Review or intake request exceeds 16 KiB. Cite the relevant source passage instead of the entire document.',
       );
     chunks.push(Buffer.from(chunk));
   }
@@ -336,6 +340,10 @@ export function createOperatorApi(
     ) => string | undefined | Promise<string | undefined>;
   },
   accounting?: () => Promise<import('@expedition/ingestion-runtime').AccountingReport>,
+  research?: {
+    study: import('@expedition/ingestion-runtime').ReferenceStudy;
+    resolveOwner: (req: IncomingMessage) => string | undefined | Promise<string | undefined>;
+  },
 ) {
   return createServer((req, res) => {
     const requestId = randomUUID();
@@ -372,6 +380,43 @@ export function createOperatorApi(
         throw new RequestError(403, 'Origin must match the local admin server.');
       const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
       context = requestContext(requestId, req.method ?? 'UNKNOWN', pathname);
+      const reference = /^\/api\/ingestion\/research(?:\/(review\.html|\d+-\d+\.png))?$/.exec(
+        pathname,
+      );
+      if (reference) {
+        if (!research) return send(res, 404, { error: 'Study disabled.' });
+        const owner = await research.resolveOwner(req);
+        if (!owner?.trim()) return send(res, 403, { error: 'Study owner required.' });
+        try {
+          if (req.method === 'GET' && reference[1]) {
+            const raw = await research.study.view(reference[1]);
+            res.writeHead(200, {
+              'Content-Type': reference[1].endsWith('.png')
+                ? 'image/png'
+                : 'text/html; charset=utf-8',
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'no-store',
+              'Content-Security-Policy':
+                "frame-ancestors 'self'; form-action 'none'; connect-src 'none'",
+            });
+            res.end(raw);
+            return;
+          }
+          if (req.method === 'POST' && !reference[1]) {
+            if (!req.headers.origin) throw new Error('No trusted origin');
+            const body = await jsonValue(req, true);
+            if (!body || typeof body !== 'object' || Array.isArray(body))
+              throw new Error('Missing intent');
+            await research.study.act(owner, body as Record<string, unknown>);
+          } else if (req.method !== 'GET') return send(res, 405, { error: 'Invalid operation.' });
+          return send(res, 200, research.study.snapshot());
+        } catch {
+          return send(res, 409, {
+            error:
+              'Study action refused. Check authorization, coverage, queue version and decisions.',
+          });
+        }
+      }
       const legacyMatch = /^\/api\/ingestion\/legacy\/([a-z0-9][a-z0-9._-]+)$/.exec(pathname);
       if (legacyMatch) {
         if (!legacyReview)

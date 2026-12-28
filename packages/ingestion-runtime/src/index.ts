@@ -31,3 +31,9 @@ export type {
 } from './interpretation-provider.js';
 
 export type { AccountingReport } from './accounting-journal.js';
+export {
+  planReferenceStudy,
+  windowsReferenceStudy,
+  type ReferenceStudy,
+  type StudyOptions,
+} from './reference-coordinator.js';
