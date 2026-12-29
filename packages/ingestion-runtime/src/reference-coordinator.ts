@@ -1,3 +1,4 @@
+import { assertActiveStorage } from '@expedition/ingestion';
 import { workloadControl, type PauseReason } from './workload-control.js';
 import type { Funds, FundingCheck, BudgetPosition } from './incremental-budget.js';
 import { spawn } from 'node:child_process';
@@ -105,7 +106,9 @@ type State = {
     | 'complete'
     | 'reconciliation';
   budget?: BudgetPosition;
-  liability?: Pick<BudgetPosition, 'recognized' | 'runHeld' | 'charged' | 'held' | 'committed'>;
+  liability?: Pick<BudgetPosition, 'recognized' | 'runHeld' | 'charged' | 'held' | 'committed'> & {
+    open: { slot: string; state: string }[];
+  };
   advisory?: boolean;
   control?: string;
   authorization?: number;
@@ -125,11 +128,27 @@ export async function blockedStudy(
   current: State,
   failure: unknown,
   statement: () => Promise<Statement>,
-  ids: Set<string>,
+  slots: ReadonlyMap<string, string>,
 ): Promise<State> {
   const account = await statement().catch(() => null);
+  const journalState = (slot: string) => {
+    const row = account?.transactions.find((t) => t.id === slots.get(slot));
+    return !row
+      ? 'blocked'
+      : row.state === 'in_flight'
+        ? 'uncertain dispatch'
+        : row.state === 'reserved'
+          ? 'reserved hold'
+          : row.state;
+  };
   const next: State = {
     ...current,
+    steps: current.steps.map((step) => {
+      // A transport label describes work in progress. Once blocked, reflect
+      // the durable operation for this exact task, even on an early reopen.
+      if (step.seal) return step;
+      return { ...step, state: journalState(step.slot) };
+    }),
     phase: 'blocked',
     reason:
       failure instanceof StudyFailure && /uncertain|unconfirmed provider/i.test(failure.message)
@@ -143,8 +162,14 @@ export async function blockedStudy(
   if (!account?.held_micro_usd) return next;
   // Pending operations in the common pool prevent another dispatch. Report
   // only this schedule's charges as run usage, including disputed overruns.
+  const ids = new Set(slots.values());
   const rows = account.transactions.filter((t) => ids.has(t.id));
   const liability = {
+    // A permission or custody failure can stop the replay before a task gets
+    // a step. Its existing liability still belongs in the journal summary.
+    open: [...slots]
+      .filter(([, id]) => rows.some((t) => t.id === id && t.hold > 0))
+      .map(([slot]) => ({ slot, state: journalState(slot) })),
     recognized: rows.reduce((n, t) => n + (t.recognized ?? 0), 0),
     runHeld: rows.reduce((n, t) => n + t.hold, 0),
     charged: rows.reduce((n, t) => n + t.net, 0),
@@ -252,6 +277,8 @@ export async function planReferenceStudy(config: StudyOptions) {
 // Only an explicitly configured backend may supply the installation-wide
 // ledger. Simulation has a disjoint grant namespace and an isolated journal.
 export async function createStudy(options: StudyOptions, connection: Connection) {
+  assertActiveStorage(options.root);
+  assertActiveStorage(options.repository);
   const config = structuredClone(options);
   const source = await material(config),
     terms = config.terms;
@@ -901,8 +928,11 @@ export async function createStudy(options: StudyOptions, connection: Connection)
             if (err instanceof Stopped) return;
           }
         }
-        const ids = new Set(
-          plan.scope.tasks.map((t) => hash([plan.scope.version, t.original, terms.pin, t.side])),
+        const ids = new Map(
+          plan.scope.tasks.map((t) => [
+            t.key + '-' + t.side,
+            hash([plan.scope.version, t.original, terms.pin, t.side]),
+          ]),
         );
         state = await blockedStudy(state, e, statement, ids);
       })
@@ -913,6 +943,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
   const initial = await existing<Receipt>(auth);
   if (initial) launch(initial);
   async function act(owner: string, input: Record<string, unknown>) {
+    assertActiveStorage(config.root);
     if (input.intent === 'defer') {
       const r = await existing<Receipt>(auth);
       check(

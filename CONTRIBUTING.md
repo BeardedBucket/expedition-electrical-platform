@@ -140,3 +140,7 @@ Run the incremental budget, accounting, reference study, publication discovery a
 Test conventional and compact standalone handoffs using the owner review suite. Exercise shared bytes, direct links, alias corruption, missing predecessors, independent successor verification, interruption and refusal of unsafe cleanup. Inspect the previous delivery dependencies before starting work. Report physical and logical counts, savings, retirement receipts and exceptions.
 
 Exercise strict and counted schedules independently. Prove tier crossing after padding, exact quote versus active liability, nonblocking warnings, contention, disputed full usage, restart and no implicit conversion of strict permission. Use only fictional offline funding and dispatch.
+
+## Recovery regressions
+
+Run the owner-review unittest discovery including recovery, the journal and recovery-boundary tests, the blocked-study architecture proof and built operator inspection. Exercise a same-byte copy and real link, reopened dispute, uncertain dispatch, stale snapshot and failed migration without real funding or restored approval. Follow the [private procedure](docs/PRIVATE_RECOVERY.md) and retain scoped inspection receipts.

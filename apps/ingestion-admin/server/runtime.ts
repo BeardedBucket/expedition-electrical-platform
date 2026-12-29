@@ -2,6 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { isAbsolute, resolve, join } from 'node:path';
 import type { ComponentLibraryRecord } from '@expedition/engineering-core';
 import {
+  assertActiveStorage,
   HttpSourceCaptureAdapter,
   LocalSnapshotStore,
   type SourceCaptureAdapter,
@@ -71,6 +72,15 @@ export async function createProductionOperatorService(
   config: ReturnType<typeof operatorConfiguration>,
   transport?: SourceCaptureAdapter,
 ) {
+  for (const path of [
+    config.jobRoot,
+    config.batchRoot,
+    config.canonicalRoot,
+    config.snapshotRoot,
+    config.legacyReviewRoot,
+    config.profileRoot,
+  ])
+    if (path) assertActiveStorage(path);
   // Preserve the startup validation gate, but never retain the result as
   // authority across jobs. A reviewed domain can change or be withdrawn
   // while the operator is open. Reload once per acquisition, failing that

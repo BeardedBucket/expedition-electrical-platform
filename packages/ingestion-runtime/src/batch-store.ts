@@ -1,3 +1,4 @@
+import { assertActiveStorage } from '@expedition/ingestion';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -103,6 +104,7 @@ export class FileIngestionBatchStore implements IngestionBatchStore {
   }
 
   async reserveCreation(creation: BatchCreation): Promise<void> {
+    assertActiveStorage(this.root);
     const { id } = creation.batch;
     if (!validCreation(creation, id)) throw new Error('Invalid batch creation plan.');
     await mkdir(this.root, { recursive: true });
@@ -148,6 +150,7 @@ export class FileIngestionBatchStore implements IngestionBatchStore {
   }
 
   async create(batch: IngestionBatch): Promise<void> {
+    assertActiveStorage(this.root);
     if (!validBatch(batch, batch.id)) throw new Error('Invalid batch schema or state.');
     await mkdir(this.root, { recursive: true });
     await publishNewRecord(this.path(batch.id), encodeRecord(batch));
@@ -172,6 +175,7 @@ export class FileIngestionBatchStore implements IngestionBatchStore {
   }
 
   async save(batch: IngestionBatch): Promise<void> {
+    assertActiveStorage(this.root);
     const previous = await this.load(batch.id);
     if (!validBatch(batch, batch.id)) throw new Error('Invalid batch schema or state.');
     if (previous.job_ids.length !== batch.job_ids.length)

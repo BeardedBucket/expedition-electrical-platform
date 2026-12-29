@@ -370,6 +370,15 @@ const incremental: Expectations = {
   },
 };
 export const obligations = {
+  recovery: {
+    journal: {
+      dispute: 'disputed',
+      net: 2118640,
+      unknown: 'uncertain dispatch',
+      reservation: 'reserved hold',
+      unrelated: 'blocked',
+    },
+  },
   incremental,
   counting,
   research,

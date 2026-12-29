@@ -1,3 +1,5 @@
+import { assertActiveStorage } from './recovery-boundary.js';
+import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { access, readdir, readFile, writeFile, link, lstat, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, win32 } from 'node:path';
@@ -99,7 +101,7 @@ function witness(path: string, ticket: string) {
   if (!/^[0-9a-f-]{36}$/.test(ticket)) throw Error('Invalid admission ticket');
   return path + '.' + ticket + '.admitting';
 }
-async function isOurAdmission(path: string, ticket: string, serialized: string) {
+export async function isOurAdmission(path: string, ticket: string, serialized: string) {
   try {
     const a = await lstat(path, { bigint: true }),
       b = await lstat(witness(path, ticket), { bigint: true });
@@ -117,6 +119,7 @@ async function isOurAdmission(path: string, ticket: string, serialized: string) 
   }
 }
 export async function releaseAdmissionWitness(path: string, ticket: string) {
+  assertActiveStorage(dirname(path));
   const mark = witness(path, ticket);
   try {
     const b = await lstat(mark, { bigint: true }),
@@ -153,6 +156,7 @@ export const writeCanonicalComponent = async (
   request: CanonicalWriteRequest,
   ticket?: string,
 ): Promise<CanonicalWriteResult> => {
+  if (request.write) assertActiveStorage(request.destinationRoot);
   const proposal = proposalFrom(request.promotion);
   if (!proposal)
     return {

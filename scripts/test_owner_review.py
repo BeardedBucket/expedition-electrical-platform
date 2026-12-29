@@ -324,6 +324,8 @@ class OwnerReviewTest(unittest.TestCase):
 # The contributor and hosted packaging gate also owns the offline research
 # lifecycle. A clean reader package must never become an authority channel.
 def load_tests(loader, tests, pattern):
+    from test_recovery import RecoveryTest
+    tests.addTests(loader.loadTestsFromTestCase(RecoveryTest))
     from test_reference_inventory import ReferenceInventoryTest
     tests.addTests(loader.loadTestsFromTestCase(ReferenceInventoryTest))
     return tests

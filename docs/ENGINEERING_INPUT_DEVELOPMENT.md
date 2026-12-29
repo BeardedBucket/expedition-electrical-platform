@@ -470,3 +470,7 @@ Apply [incremental admission](ARCHITECTURE.md#incremental-admission-and-resumabl
 ## Operational proofs
 
 Treat the three reservation bases, count disclosure, usage disagreement, nonblocking committed-exposure advisory and standalone handoff recovery as permanent architecture proofs. Keep the v1 discovery scorecard and controlled studies unchanged. A smaller counted reservation is an explicit risk decision and cannot change evidence authority.
+
+## Recovery and inspection continuity
+
+Keep the [offline recovery proofs](PRIVATE_RECOVERY.md) with each affected checkpoint. Reconcile restored verification, withdrawals, authority history and financial positions independently of storage hashes. Preserve decision IDs across relocated replay. No engineering family acquires an installation prerequisite. Apply [scoped inspection](OWNER_HANDOFF.md#scoped-inspection) to every handoff and retain protected originals. Report lost recovery points and outstanding destination approvals separately from development validation.

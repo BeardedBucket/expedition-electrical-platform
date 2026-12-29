@@ -185,3 +185,7 @@ Use the [shared spending contract](docs/ARCHITECTURE.md#incremental-admission-an
 At the start of every development prompt identify the latest independently verified handoff, its working inputs, protected records and active delivery dependencies. Follow the [delivery lifecycle](docs/OWNER_HANDOFF.md#delivery-lifecycle). Owner authorization to retire redundant delivery pairs applies only to the two named, verified files in an eligible local handoff. Keep run roots, original evidence and a recoverable anchor. Never depend on an older owner ZIP to inspect the current one.
 
 Distinguish provider enforcement, explicitly accepted provider-counted risk and strict fallback in all assisted ingestion and research. Preserve strict terms unless the owner expressly accepts the exact counted scope and count disclosures. Treat a count as an observation. Record full usage and suspend discrepancies. Measure the advisory on run commitments, including active holds once. Keep current authority at zero.
+
+## Private evidence recovery and scoped returns
+
+Follow [private evidence recovery](docs/PRIVATE_RECOVERY.md) before relying on a research, authority or spending history. Preserve consistent linked recovery points, independent history, disconnected protection and verified inactive restores. Report protection status separately from development. Never restore permission from an older copy. Follow [scoped inspection](docs/OWNER_HANDOFF.md#scoped-inspection) on every return. Keep backup storage and secrets outside owner deliveries.

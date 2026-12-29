@@ -1,3 +1,4 @@
+export * from './recovery-boundary.js';
 export * from './contracts.js';
 export * from './validation.js';
 export * from './capture-types.js';

@@ -1,3 +1,4 @@
+import { assertActiveStorage } from './recovery-boundary.js';
 import { createHash } from 'node:crypto';
 import { isReadOnlyEvidenceUri } from './evidence-uri.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -693,6 +694,7 @@ export class LocalSnapshotStore implements SnapshotStore {
   }
 
   public async writeSnapshot(bytes: Uint8Array, digest: string): Promise<SnapshotStoreRecord> {
+    assertActiveStorage(this.root_directory);
     const expectedDigest = digestComponents(digest);
     const actualDigest = digestOf(bytes);
     if (actualDigest !== digest) {

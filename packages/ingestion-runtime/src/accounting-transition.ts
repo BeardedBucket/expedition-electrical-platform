@@ -1,3 +1,4 @@
+import { assertActiveStorage } from '@expedition/ingestion';
 import { randomUUID } from 'node:crypto';
 import { unlink } from 'node:fs/promises';
 import { mkdir, lstat, open, readFile, link, realpath, readdir } from 'node:fs/promises';
@@ -89,6 +90,7 @@ export async function rehearseTransition(
   const original = book.report();
   // A single stable path, not a caller-supplied migration target. Check
   // every legacy byte on restart before making a pending snapshot visible.
+  assertActiveStorage(path);
   const copy = join(path, 'legacy');
   try {
     await mkdir(copy);

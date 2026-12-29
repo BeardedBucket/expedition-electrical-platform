@@ -11,7 +11,16 @@ $InformationPreference='SilentlyContinue'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 # Only consumes a previously claimed one-shot ticket. The backend supplies
 # the ledger location, never the packet. This guard has no credential access.
+function Test-InactiveRecovery([string]$location){
+ $directory=[IO.DirectoryInfo]::new($location)
+ while ($null -ne $directory){
+  if (Test-Path -LiteralPath (Join-Path $directory.FullName '.expedition-recovery-inactive') -ErrorAction Stop){return $true}
+  $directory=$directory.Parent
+ }
+ return $false
+}
 function Confirm-AccountingTicket($ledger,$packet){
+ if (Test-InactiveRecovery $ledger){return $false}
  $wire=ConvertFrom-Json -InputObject $packet.payload
  $key=[string]$packet.ticket.key
  $attempt=[int]$packet.ticket.attempt
@@ -158,6 +167,7 @@ function Invoke-IngestionWorker {
  $local=[Environment]::GetFolderPath('LocalApplicationData')
  if (-not $local) {return 'unavailable'}
  $folder=Join-Path $local 'ExpeditionElectricalPlatform'
+ if ((Test-InactiveRecovery $PSScriptRoot) -or (Test-InactiveRecovery $folder)){return 'unavailable'}
  $secrets=Join-Path $folder 'secrets'
  $source=Join-Path $secrets 'openai-ingestion.xml'
  foreach($path in @($local,$folder,$secrets,$source)){

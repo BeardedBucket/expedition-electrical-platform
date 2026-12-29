@@ -189,3 +189,7 @@ This permanent architecture requirement is the next development round immediatel
 ### Provider-counted risk and delivery custody
 
 Version 7 keeps strict maximum reservations by default and adds separately consented simulated counted risk. Recheck shared financial limits, actual usage, active-reservation advisories and independently recoverable handoffs. Live authority remains zero. Publication-First Product Family Ingestion and Consolidated Review remains immediately after sealed and scored independent discovery.
+
+### Private recovery before independent research
+
+Maintain the [recovery procedure](PRIVATE_RECOVERY.md) permanently. Exercise offline encryption, migration, financial rollback, withdrawal and application readback before real research. Production protection and deployment require separate approval. Retain scoped delivery receipts, full regression coverage and an independently recoverable anchor. Preserve the one integrated gate, scorecard v1, eight frozen payloads and the publication-first round immediately after sealed and scored discovery.

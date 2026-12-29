@@ -1,3 +1,4 @@
+import { assertActiveStorage } from '@expedition/ingestion';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   extendsDiscovery,
@@ -517,6 +518,7 @@ export class FileIngestionJobStore implements IngestionJobStore {
   }
 
   async create(job: IngestionJob): Promise<void> {
+    assertActiveStorage(this.root);
     if (
       !validJob(job, job.id) ||
       (job.preparation?.status === 'review_ready' &&
@@ -565,6 +567,7 @@ export class FileIngestionJobStore implements IngestionJobStore {
   }
 
   async save(job: IngestionJob, expectedVersion: string): Promise<string> {
+    assertActiveStorage(this.root);
     if (!validJob(job, job.id) || isHistoricalIngestionReview(job))
       throw new Error('Invalid job schema or state.');
     await mkdir(this.root, { recursive: true });

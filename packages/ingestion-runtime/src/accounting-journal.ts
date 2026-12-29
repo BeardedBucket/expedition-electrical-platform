@@ -1,3 +1,4 @@
+import { assertActiveStorage } from '@expedition/ingestion';
 import type { FundingCheck, BudgetPosition } from './incremental-budget.js';
 import { referencePolicy } from './reference-policy.js';
 import { randomBytes } from 'node:crypto';
@@ -78,6 +79,7 @@ export function fileResearchLedger(path: string) {
 function journal(path: string, rehearsalSeal?: string, study?: typeof referencePolicy) {
   const root = resolve(path);
   async function directory(create = true) {
+    if (create) assertActiveStorage(root);
     let d = root;
     const chain = [];
     while (true) {
@@ -356,6 +358,11 @@ function journal(path: string, rehearsalSeal?: string, study?: typeof referenceP
     ...ledger,
     accounting,
     async status() {
+      try {
+        assertActiveStorage(root);
+      } catch {
+        return { status: 'ledger_unavailable' as const };
+      }
       const info = await accounting();
       if (info.status === 'ledger_unavailable') return info;
       return {

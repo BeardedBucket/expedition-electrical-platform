@@ -447,7 +447,9 @@ it('counts complete inputs separately from exposure and execution [counting]', (
   );
 });
 
-it('replays counted decisions with exact price, count and funding proof and freezes discrepancies', async () => {
+it('replays counted decisions with exact price, count and funding proof and freezes discrepancies [recovery]', async ({
+  task,
+}) => {
   const wire = referenceWire(source, '1', 'A', selected.A, undefined, 'high');
   const scope = { grant: sha('count-grant'), task: sha('task'), start: 100, expires: 500 };
   const receipt = simulatedCount(
@@ -495,7 +497,7 @@ it('replays counted decisions with exact price, count and funding proof and free
       risk,
     },
   };
-  const trial = (candidate: Reservation, actual = 24366) => {
+  const trial = (candidate: Reservation, actual = 24366, stop?: 'reserve' | 'dispatch') => {
     const book = new AccountingBook(referencePolicy);
     const funding = () => ({
       authorization: 25000000,
@@ -518,7 +520,7 @@ it('replays counted decisions with exact price, count and funding proof and free
       time: 125,
       funding: funding(),
     });
-    if (decision !== 'ok') return { decision, report: book.report() };
+    if (decision !== 'ok' || stop === 'reserve') return { decision, report: book.report() };
     const match = binding(candidate);
     expect(
       book.apply({
@@ -529,6 +531,7 @@ it('replays counted decisions with exact price, count and funding proof and free
         funding: funding(),
       }),
     ).toBe('ok');
+    if (stop === 'dispatch') return { decision, report: book.report() };
     const outcome = book.apply({
       kind: 'usage',
       ...match,
@@ -550,8 +553,11 @@ it('replays counted decisions with exact price, count and funding proof and free
   expect(above.report.recognized_micro_usd).toBe(2118640);
   expect(above.report.held_micro_usd).toBe(2118640);
   // Hold the journal read across a poll. A terminal snapshot ends polling.
-  const pending = { phase: 'reading' as const, steps: [] };
-  const ids = new Set([entry.key]);
+  const pending = {
+    phase: 'reading' as const,
+    steps: [{ slot: '1-A', state: 'checking', reserved: entry.amount }],
+  };
+  const ids = new Map([['1-A', entry.key]]);
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -566,7 +572,7 @@ it('replays counted decisions with exact price, count and funding proof and free
     ids,
   );
   await Promise.resolve();
-  expect(pending).toEqual({ phase: 'reading', steps: [] });
+  expect(pending.steps[0]!.state).toBe('checking');
   release();
   const terminal = await blocked;
   expect(terminal).toMatchObject({
@@ -576,7 +582,33 @@ it('replays counted decisions with exact price, count and funding proof and free
   });
   expect(terminal.issue).toBeTruthy();
   expect(terminal.budget).toBeUndefined();
-  const other = await blockedStudy(pending, Error(), async () => above.report, new Set());
+  const other = await blockedStudy(pending, Error(), async () => above.report, new Map());
+  const early = await blockedStudy(
+    { ...pending, steps: [] },
+    Error(),
+    async () => above.report,
+    ids,
+  );
+  expect(early.liability?.open).toEqual([{ slot: '1-A', state: 'disputed' }]);
+  const interrupted = async (stop: 'reserve' | 'dispatch') =>
+    blockedStudy(pending, Error(), async () => trial(entry, 24366, stop).report, ids);
+  const observed = {
+    dispute: terminal.steps[0]!.state,
+    net: terminal.liability!.charged,
+    unknown: (await interrupted('dispatch')).steps[0]!.state,
+    reservation: (await interrupted('reserve')).steps[0]!.state,
+    unrelated: other.steps[0]!.state,
+  };
+  recordProof(
+    task,
+    'recovery',
+    Object.entries(observed).map(([id, result]) => ({
+      scenario: 'journal',
+      id,
+      result,
+      evidence: [entry.key, hash(above.report), id],
+    })),
+  );
   expect(other.liability).toMatchObject({ runHeld: 0, recognized: 0, held: 2118640 });
   expect(other.reason).toBe('integrity_failure');
   for (const replacement of [

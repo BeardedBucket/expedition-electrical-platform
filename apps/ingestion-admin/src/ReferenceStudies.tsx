@@ -254,7 +254,9 @@ export function ReferenceStudies() {
         <div>
           Usage at plan rates
           <br />
-          <strong>{dollars(s.steps.reduce((n, x) => n + (x.usage ?? 0), 0))}</strong>
+          <strong>
+            {dollars(s.liability?.recognized ?? s.steps.reduce((n, x) => n + (x.usage ?? 0), 0))}
+          </strong>
         </div>
       </div>
       <section aria-label="Incremental spending">
@@ -264,11 +266,17 @@ export function ReferenceStudies() {
           {s.reason ?? s.phase} · hard lifetime ceiling {dollars(scope.limits.lifetime)} · threshold{' '}
           {scope.advisoryPercent}%
         </p>
-        {!s.budget && s.liability && (
+        {s.liability && (
           <p>
-            Reopened journal · run usage {dollars(s.liability.recognized)} · run holds{' '}
-            {dollars(s.liability.runHeld)} · pool holds {dollars(s.liability.held)}. No current
-            funding assessment.
+            {s.budget ? 'Journal' : 'Reopened journal'} · run commitment{' '}
+            {dollars(s.liability.charged)} including run holds {dollars(s.liability.runHeld)}. Pool
+            holds {dollars(s.liability.held)} include this run. Disputed usage counts once.{' '}
+            {s.liability.open.map((x) => (
+              <strong key={x.slot}>
+                {x.slot} · {x.state}{' '}
+              </strong>
+            ))}
+            {!s.budget && 'No current funding assessment.'}
           </p>
         )}
         {s.budget ? (
@@ -277,11 +285,13 @@ export function ReferenceStudies() {
               Last funding check {new Date(s.budget.asOf).toISOString()} · period {s.budget.period}{' '}
               through {new Date(s.budget.ends).toISOString()}
             </p>
-            <p>
-              Run usage {dollars(s.budget.recognized)} · run holds {dollars(s.budget.runHeld)} ·
-              pool holds {dollars(s.budget.held)} · observed eligible credits{' '}
-              {dollars(s.budget.credits)}
-            </p>
+            {!s.liability && (
+              <p>
+                Run usage {dollars(s.budget.recognized)} · run holds {dollars(s.budget.runHeld)} ·
+                pool holds {dollars(s.budget.held)} · observed eligible credits{' '}
+                {dollars(s.budget.credits)}
+              </p>
+            )}
             <p>
               Authorized {dollars(s.budget.authorization)} · remaining authorization{' '}
               {dollars(s.budget.remainingAuthorization)} · shortfall {dollars(s.budget.shortfall)}
@@ -296,10 +306,17 @@ export function ReferenceStudies() {
             </details>
           </>
         ) : (
-          <p>No current financial observation. A proposal creates no active hold.</p>
+          !s.liability && (
+            <p>
+              No current financial observation.{' '}
+              {s.phase === 'proposed' && 'An uncommitted proposal reserves no funds.'}
+            </p>
+          )
         )}
         {s.advisory && (
-          <p role="status">Advisory threshold reached. Affordable work can continue.</p>
+          <p role="status">
+            Advisory threshold reached. {s.phase !== 'blocked' && 'Affordable work can continue.'}
+          </p>
         )}
         {s.phase === 'reading' && s.control && (
           <button disabled={pending} onClick={() => void act('defer')}>
@@ -426,7 +443,11 @@ export function ReferenceStudies() {
                     : s.steps[i]?.meteredInput + ' / ' + s.steps[i]?.meteredOutput}
                 </td>
                 <td>{s.steps[i]?.usage === undefined ? '—' : dollars(s.steps[i]!.usage!)}</td>
-                <td>{s.steps[i]?.state ?? 'Waiting'}</td>
+                <td>
+                  {s.liability?.open.find((row) => row.slot === x.key + '-' + x.side)?.state ??
+                    s.steps[i]?.state ??
+                    'Waiting'}
+                </td>
               </tr>
             ))}
           </tbody>

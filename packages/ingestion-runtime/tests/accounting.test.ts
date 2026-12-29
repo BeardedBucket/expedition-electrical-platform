@@ -313,7 +313,7 @@ it('exercises the one-use Windows ticket guard in isolation without loading the 
   const file = fileURLToPath(new URL('../windows/Invoke-IngestionResponses.ps1', import.meta.url));
   const source = await readFile(file, 'utf8');
   const guard = source.slice(
-    source.indexOf('function Confirm-AccountingTicket'),
+    source.indexOf('function Test-InactiveRecovery'),
     source.indexOf('function Invoke-IngestionWorker'),
   );
   expect(guard).toContain('[IO.FileMode]::CreateNew');
@@ -358,6 +358,10 @@ it('exercises the one-use Windows ticket guard in isolation without loading the 
   expect(invoke({ ...packet, payload: payload + ' ' })).toBe('False');
   expect(invoke({ ...packet, ticket: { ...ticket, nonce: sha('wrong') } })).toBe('False');
   expect(invoke({ ...packet, expires: 1 })).toBe('False');
+  const marker = join(root, '.expedition-recovery-inactive');
+  await writeFile(marker, 'fictional', { flag: 'wx' });
+  expect(invoke(packet)).toBe('False');
+  await rm(marker);
   expect(invoke(packet)).toBe('True');
   expect(invoke(packet)).toBe('False');
   expect(await ledger.accounting()).toMatchObject({ held_micro_usd: 10200, unresolved: 1 });
