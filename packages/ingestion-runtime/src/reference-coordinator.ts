@@ -112,6 +112,7 @@ type State = {
   };
   advisory?: boolean;
   control?: string;
+  pendingStop?: 'pause' | 'cancel';
   authorization?: number;
   until?: number;
   coverage?: Gate;
@@ -144,6 +145,7 @@ export async function blockedStudy(
   };
   const next: State = {
     ...current,
+    pendingStop: undefined,
     steps: current.steps.map((step) => {
       // A transport label describes work in progress. Once blocked, reflect
       // the durable operation for this exact task, even on an early reopen.
@@ -286,6 +288,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
 // generic Connection, including its caller-provided funding, is simulation-only.
 type Admission = { operation: string; slot: string; grant: string; until: number; plan: string };
 type NativeStudy = {
+  decisionPath: string;
   admission: (owner: string) => Promise<void>;
   count: (payload: string, admission: Admission & { claim: string }) => Promise<string>;
   generate: (payload: string, admission: Admission & { ticket: Ticket }) => Promise<string>;
@@ -334,8 +337,25 @@ async function coordinate(
     check('transactions' in s, 'Shared accounting unavailable');
     return s;
   }
+  // Order stop receipts against the last reversible point. Release the
+  // boundary once a single worker promise exists, never wait for its reply
+  // while holding it. Each following disclosure crosses the boundary anew.
+  let tail = Promise.resolve();
+  function serialized<T>(work: () => Promise<T>) {
+    const next = tail.then(work);
+    tail = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
+  async function verifyDecision(r: Receipt) {
+    if (native)
+      check(hash(await existing(native.decisionPath)) === hash(r), 'Unmatched owner decision');
+  }
   async function checkScope(r: Receipt) {
     await native?.admission(r.owner);
+    await verifyDecision(r);
     check(
       Number.isSafeInteger(r.time) &&
         r.time <= Date.now() &&
@@ -387,7 +407,7 @@ async function coordinate(
       state = view;
       showControl(stop);
     } else {
-      state = c.pause.view;
+      state = { ...c.pause.view, steps: state.steps, budget: state.budget ?? c.pause.view.budget };
       showControl(c);
     }
     throw new Stopped();
@@ -395,7 +415,7 @@ async function coordinate(
   async function permission(r: Receipt) {
     const c = await controls(r).inspect();
     if (c.pause) {
-      state = c.pause.view;
+      state = { ...c.pause.view, steps: state.steps, budget: state.budget ?? c.pause.view.budget };
       showControl(c);
       throw new Stopped();
     }
@@ -432,6 +452,7 @@ async function coordinate(
   // again before cross-disclosure and owner resolution, even without restart.
   const records = new Map<string, string>();
   async function custody(r: Receipt) {
+    await verifyDecision(r);
     check(hash(await existing(auth)) === hash(r), 'Authorization record changed');
     for (const [member, digest] of records)
       check(hash(await existing(member)) === digest, 'Research record changed');
@@ -442,11 +463,8 @@ async function coordinate(
     const initialControl = await controls(r).inspect();
     if (r.initial.transactions.length > 0)
       check(await ledger.prefix?.(terms.accounting), 'Stale historical accounting');
-    if (initialControl.pause) {
-      state = initialControl.pause.view;
-      showControl(initialControl);
-      return;
-    }
+    // Reopen saved responses even under a stop. A lost settlement,
+    // incomplete reply or uncertain attempt takes priority over a pause.
     showControl(initialControl);
 
     const slots: Record<string, Prior> = {};
@@ -455,6 +473,20 @@ async function coordinate(
     for (const task of plan.scope.tasks) {
       const { side, key } = task;
       const slot = key + '-' + side;
+      const stopped = await controls(r).inspect();
+      if (
+        stopped.pause &&
+        !(await existing(file(slot + '-count-claim'))) &&
+        !(await existing(file(slot + '-request')))
+      ) {
+        state = {
+          ...stopped.pause.view,
+          steps: complete.length ? complete : stopped.pause.view.steps,
+          budget: state.budget ?? stopped.pause.view.budget,
+        };
+        showControl(stopped);
+        return;
+      }
       const step: Step = { slot, state: 'checking', reserved: task.quote.amount };
       state.steps = [...complete, step];
       if (side === 'C') {
@@ -462,13 +494,21 @@ async function coordinate(
         check(complete.length >= Object.keys(source.items).length * 2, 'First seals missing');
         const coverage = await bridge<Gate | null>(config, 'coverage');
         if (coverage) {
-          state = {
-            ...state,
-            phase: 'coverage',
-            reason: 'coverage_review',
-            steps: complete,
-            coverage,
-          };
+          await serialized(async () => {
+            const c = await controls(r).inspect();
+            if (c.pause) {
+              state = { ...c.pause.view, steps: complete };
+              showControl(c);
+              return;
+            }
+            state = {
+              ...state,
+              phase: 'coverage',
+              reason: 'coverage_review',
+              steps: complete,
+              coverage,
+            };
+          });
           return;
         }
         const approved = await existing<{ owner: string }>(
@@ -494,7 +534,15 @@ async function coordinate(
         );
         step.context = hash(prior);
       }
-      const wire = referenceWire(source, key, side, task.model, prior, task.effort);
+      const wire = referenceWire(
+        source,
+        key,
+        side,
+        task.model,
+        prior,
+        task.effort,
+        terms.inventory,
+      );
       const body = sha(wire.payload);
       if (!prior) check(body === task.quote.payload_sha256, 'Changed initial request');
       const taskId = hash([plan.digest, slot, body, step.context ?? null]);
@@ -601,31 +649,35 @@ async function coordinate(
               !(await statement()).transactions.some((t) => t.id === operation),
             'Foreign, missing or expired count',
           );
-          await custody(r);
-          await permission(r);
-          check(
-            await ledger.countClaim?.(operation, hash(claim), true),
-            'Count already claimed in pool',
-          );
-          // Exclusive create is intentional. A partial claim also fails closed.
-          const handle = await open(claimPath, 'wx', 0o600);
-          try {
-            await handle.writeFile(JSON.stringify(claim));
-            await handle.sync();
-          } finally {
-            await handle.close();
-          }
-          check(
-            Date.now() < Math.min(state.until ?? 0, countScope.expires),
-            'Expired before count',
-          );
-          await custody(r);
-          await affordable(r, preflight);
-          const raw = await (
-            native
-              ? native.count(payload, { ...admission(), claim: hash(claim) })
-              : connection.simulateCount!(payload)
-          ).catch(() => {
+          const countDispatch = await serialized(async () => {
+            await custody(r);
+            await permission(r);
+            check(
+              await ledger.countClaim?.(operation, hash(claim), true),
+              'Count already claimed in pool',
+            );
+            // Exclusive create is intentional. A partial claim also fails closed.
+            const handle = await open(claimPath, 'wx', 0o600);
+            try {
+              await handle.writeFile(JSON.stringify(claim));
+              await handle.sync();
+            } finally {
+              await handle.close();
+            }
+            check(
+              Date.now() < Math.min(state.until ?? 0, countScope.expires),
+              'Expired before count',
+            );
+            await custody(r);
+            await affordable(r, preflight);
+            step.state = 'counting';
+            return {
+              waiting: native
+                ? native.count(payload, { ...admission(), claim: hash(claim) })
+                : connection.simulateCount!(payload),
+            };
+          });
+          const raw = await countDispatch.waiting.catch(() => {
             throw new StudyFailure('Count dispatch uncertain. No retry.');
           });
           const at = Date.now();
@@ -660,6 +712,7 @@ async function coordinate(
         records.set(claimPath, hash(claim));
         records.set(resultPath, hash(counted));
         records.set(file(slot + '-count-raw'), hash(savedRaw));
+        step.state = 'counted';
         step.count = { input: counted.input, allWrites: counted.allWrites };
       }
       check(!riskPolicy || counted, 'Missing authorized count');
@@ -713,45 +766,55 @@ async function coordinate(
           !found || found.state === 'reserved',
           'Dispatch uncertain. Reconcile before any further use.',
         );
-        await affordable(r, entry);
-        if (counted) verifyCount(wire, countScope, counted, Date.now(), terms.mode);
-        await custody(r);
-        await preserve(file(slot + '-request'), request);
-        if (!found) {
-          const reserved = await ledger.reserve(entry, guard(r));
-          if (reserved !== 'ok') {
-            await affordable(r, entry);
-            throw new StudyFailure('Reservation refused');
+        const dispatch = await serialized(async () => {
+          await affordable(r, entry);
+          if (counted) verifyCount(wire, countScope, counted, Date.now(), terms.mode);
+          await custody(r);
+          await preserve(file(slot + '-request'), request);
+          if (!found) {
+            const reserved = await ledger.reserve(entry, guard(r));
+            if (reserved !== 'ok') {
+              await affordable(r, entry);
+              throw new StudyFailure('Reservation refused');
+            }
           }
-        }
-        step.state = 'reserved';
-        await affordable(r, entry);
-        const ticket = await ledger.begin(entry, async (checkpoint) => {
-          const current = await guard(r)(checkpoint);
-          if (counted) {
-            await custody(r);
-            verifyCount(wire, countScope, counted, Date.now(), terms.mode);
+          step.state = 'reserved';
+          await affordable(r, entry);
+          const ticket = await ledger.begin(entry, async (checkpoint) => {
+            const current = await guard(r)(checkpoint);
+            if (counted) {
+              await custody(r);
+              verifyCount(wire, countScope, counted, Date.now(), terms.mode);
+            }
+            return current;
+          });
+          if (typeof ticket === 'string') await affordable(r, entry);
+          check(
+            typeof ticket !== 'string' &&
+              ticket.attempt === 0 &&
+              ticket.transaction === match.transaction &&
+              ticket.key === operation,
+            'Dispatch claim refused',
+          );
+          try {
+            step.state = 'dispatch';
+            check(Date.now() < Math.min(state.until ?? 0, entry.expires), 'Expired');
+            if (counted) {
+              await custody(r);
+              verifyCount(wire, countScope, counted, Date.now(), terms.mode);
+            }
+            return {
+              waiting: native
+                ? native.generate(wire.payload, { ...admission(), ticket })
+                : send!(wire.payload, ticket, entry.expires, taskId),
+            };
+          } catch {
+            await ledger.append({ ...match, kind: 'uncertain' });
+            throw new StudyFailure('Dispatch or reply uncertain. Reservation held. No retries.');
           }
-          return current;
         });
-        if (typeof ticket === 'string') await affordable(r, entry);
-        check(
-          typeof ticket !== 'string' &&
-            ticket.attempt === 0 &&
-            ticket.transaction === match.transaction &&
-            ticket.key === operation,
-          'Dispatch claim refused',
-        );
         try {
-          step.state = 'dispatch';
-          check(Date.now() < Math.min(state.until ?? 0, entry.expires), 'Expired');
-          if (counted) {
-            await custody(r);
-            verifyCount(wire, countScope, counted, Date.now(), terms.mode);
-          }
-          const raw = await (native
-            ? native.generate(wire.payload, { ...admission(), ticket })
-            : send!(wire.payload, ticket, entry.expires, taskId));
+          const raw = await dispatch.waiting;
           reply = await preserve(rawPath, { raw, task: taskId, sha256: sha(raw) });
         } catch {
           await ledger.append({ ...match, kind: 'uncertain' });
@@ -891,25 +954,17 @@ async function coordinate(
       complete.push(step);
       const c = await controls(r).inspect();
       if (c.pause) {
-        if (c.pause.reason === 'deferred') {
-          const view: State = {
-            ...state,
-            steps: complete,
-            phase: 'paused',
-            reason: 'deferred',
-            issue: c.pause.view.issue,
-          };
-          const held = await controls(r).append(c.revision, {
-            kind: 'pause',
-            reason: 'deferred',
-            view,
-          });
-          state = view;
-          showControl(held);
-        } else {
-          state = c.pause.view;
-          showControl(c);
-        }
+        // A restart can have multiple sealed replies before the actual
+        // interrupted slot. Walk through all of them without redispatch.
+        const next = plan.scope.tasks[complete.length];
+        if (
+          next &&
+          ((await existing(file(next.key + '-' + next.side + '-request'))) ||
+            (await existing(file(next.key + '-' + next.side + '-count-claim'))))
+        )
+          continue;
+        state = { ...c.pause.view, steps: complete, budget: state.budget };
+        showControl(c);
         return;
       }
       if (
@@ -982,36 +1037,78 @@ async function coordinate(
         );
         state = await blockedStudy(state, e, statement, ids);
       })
-      .finally(() => {
+      .finally(async () => {
+        await serialized(async () => {
+          if (state.pendingStop && state.phase !== 'blocked') {
+            const c = await controls(r).inspect();
+            if (c.pause) {
+              state = { ...c.pause.view, steps: state.steps, budget: state.budget };
+              showControl(c);
+            }
+          }
+        }).catch(() => {
+          state = {
+            phase: 'blocked',
+            steps: state.steps,
+            issue: 'Review stop receipt before reopening.',
+          };
+        });
         busy = false;
       });
   }
-  const initial = await existing<Receipt>(auth);
-  if (initial) launch(initial);
+  // The backend-owned receipt is authoritative across browsers and restarts.
+  // Recreate only a missing local copy after interruption, never accept a
+  // supplied browser receipt, changed copy, or generic chat confirmation.
+  const initial = await existing<Receipt>(native?.decisionPath ?? auth);
+  if (initial) {
+    if (native) await preserve(auth, initial);
+    launch(initial);
+  } else if (native) check(!(await existing(auth)), 'Missing authenticated decision');
   async function act(owner: string, input: Record<string, unknown>) {
     assertActiveStorage(config.root);
-    if (input.intent === 'defer') {
-      const r = await existing<Receipt>(auth);
-      check(
-        r &&
-          r.owner === owner &&
-          r.digest === input.digest &&
-          r.digest === plan.digest &&
-          state.phase === 'reading' &&
-          (!connection.principal || connection.principal === owner),
-        'Cannot defer',
-      );
-      const chain = controls(r);
-      const c = await chain.inspect();
-      check(!c.pause && input.control === c.revision, 'Stale control');
-      const view: State = {
-        ...state,
-        phase: 'paused',
-        reason: 'deferred',
-        issue: 'Owner deferred further work. Saved replies will reconcile before any new dispatch.',
-      };
-      await chain.append(c.revision, { kind: 'pause', reason: 'deferred', view });
-      return;
+    if (input.intent === 'pause' || input.intent === 'cancel') {
+      const intent = input.intent;
+      return serialized(async () => {
+        const r = await existing<Receipt>(auth);
+        const running = state.phase === 'reading';
+        check(
+          input.confirmed === true &&
+            r &&
+            r.owner === owner &&
+            r.digest === input.digest &&
+            r.digest === plan.digest &&
+            (running ||
+              (intent === 'cancel' &&
+                !busy &&
+                (state.phase === 'paused' || state.phase === 'coverage'))) &&
+            (!connection.principal || connection.principal === owner),
+          'Cannot stop this study',
+        );
+        await verifyDecision(r);
+        const chain = controls(r);
+        const c = await chain.inspect();
+        check(
+          (!c.pause || (!running && intent === 'cancel')) && input.control === c.revision,
+          'Stale control',
+        );
+        const reason = intent === 'cancel' ? 'cancelled' : 'owner_pause';
+        const view: State = {
+          ...state,
+          phase: 'paused',
+          reason,
+          pendingStop: undefined,
+          coverage: undefined,
+          issue:
+            reason === 'cancelled'
+              ? 'Cancelled permanently. Receipts and liabilities remain.'
+              : 'Paused by owner. No further dispatch until resumed.',
+        };
+        const savedControl = await chain.append(c.revision, { kind: 'pause', reason, view });
+        if (state.phase === 'reading') state.pendingStop = intent;
+        else if (state.phase !== 'blocked')
+          state = { ...view, steps: state.steps, budget: state.budget };
+        showControl(savedControl);
+      });
     }
     check(
       !busy &&
@@ -1062,7 +1159,7 @@ async function coordinate(
         const credits = observed.available;
         check(Number.isSafeInteger(credits) && credits >= 0, 'Invalid funding');
         check(Date.now() < until && Date.now() < observed.expires, 'Expired consent or allocation');
-        const r = await preserve<Receipt>(auth, {
+        const r = await preserve<Receipt>(native?.decisionPath ?? auth, {
           owner,
           digest: plan.digest,
           confirmed: true,
@@ -1074,6 +1171,7 @@ async function coordinate(
           ...(riskConsent ? { riskConsent } : {}),
           initial: statement0,
         });
+        if (native) await preserve(auth, r);
         launch(r);
         return;
       }
@@ -1085,7 +1183,10 @@ async function coordinate(
         );
         await checkScope(r);
         const c = await controls(r).inspect();
-        check(c.pause && c.revision === input.control, 'Stale control');
+        check(
+          c.pause && c.pause.reason !== 'cancelled' && c.revision === input.control,
+          'Stale control',
+        );
         check(hash(await existing(auth)) === hash(r), 'Changed initial authorization');
         const change =
           input.intent === 'successor'
@@ -1116,6 +1217,7 @@ async function coordinate(
           'Wrong coverage scope',
         );
         await custody(r);
+        check(!(await controls(r).inspect()).pause, 'Study stopped');
         const decision = input.work as { scope: string; actions: unknown };
         check(decision.scope === state.coverage.scope, 'Stale screen');
         const resolution = { owner, scope: decision.scope, actions: decision.actions };

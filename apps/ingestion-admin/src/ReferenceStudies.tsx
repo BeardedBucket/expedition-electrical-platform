@@ -17,9 +17,11 @@ async function contact(data?: object): Promise<Snapshot> {
   });
   if (!res.ok)
     throw Error(
-      res.status === 404
-        ? 'No study configured. Deterministic ingestion remains available.'
-        : 'Study unavailable or action refused. Reopen to check scope and saved decisions.',
+      res.status === 403
+        ? 'Session expired or access refused. Reconnect from this study’s private console. Check the saved state before acting again.'
+        : res.status === 404
+          ? 'No study configured. Deterministic ingestion remains available.'
+          : 'Study unavailable or action refused. Reopen to check scope and saved decisions.',
     );
   return res.json();
 }
@@ -46,7 +48,8 @@ function Coverage({
       <h2>Inspect coverage before disclosure</h2>
       <p>
         Both original inventories remain sealed. A page finding grants no technical credit. Leave
-        uncertain pages on hold.
+        uncertain pages on hold. Confirming all pages releases the two challenges under the existing
+        limits. Any hold ends disclosure for this attempt. Unsaved choices are local to this view.
       </p>
       {entries.map(([name, page]) => {
         const value = actions[name] ?? { page_hash: page.sha256, reason: '', disposition: '' };
@@ -119,6 +122,7 @@ export function ReferenceStudies() {
   const [s, set] = useState<Snapshot>();
   const [error, message] = useState('');
   const [pending, busy] = useState(false);
+  const [stop, askStop] = useState<{ intent: 'pause' | 'cancel'; control: string }>();
   const [amount, changeAmount] = useState('');
   const [until, changeUntil] = useState('');
   const [successor, consent] = useState(false);
@@ -141,12 +145,12 @@ export function ReferenceStudies() {
           if (active) message(e.message);
         });
     }
-    if (!s || s.phase === 'reading') refresh();
+    if (!pending && (!s || s.phase === 'reading')) refresh();
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [s?.phase]);
+  }, [s?.phase, pending]);
   async function act(intent: string, work?: unknown) {
     if (!s || pending) return;
     busy(true);
@@ -156,7 +160,7 @@ export function ReferenceStudies() {
         intent,
         digest: s.plan.digest,
         revision: s.revision,
-        control: s.control,
+        control: stop?.intent === intent ? stop.control : s.control,
         ...(intent === 'authorize' || intent === 'successor'
           ? {
               authorization: amount
@@ -164,13 +168,17 @@ export function ReferenceStudies() {
                 : intent === 'successor'
                   ? s.authorization
                   : s.plan.scope.cap,
-              until: until ? Date.parse(until) : Date.parse(s.plan.scope.terms.expires),
+              until: until
+                ? /Z$/.test(until)
+                  ? Date.parse(until)
+                  : null
+                : (s.until ?? Date.parse(s.plan.scope.terms.expires)),
             }
           : {}),
         ...(intent === 'authorize' && s.plan.scope.terms.countedRisk
           ? { acceptCountRisk: risk, authorizeCounts: counts }
           : {}),
-        confirmed: intent === 'successor' ? successor : confirmed,
+        confirmed: stop?.intent === intent ? true : intent === 'successor' ? successor : confirmed,
         work,
         reference: s.summary?.reference,
       });
@@ -189,6 +197,7 @@ export function ReferenceStudies() {
     } catch (e) {
       message((e as Error).message);
     } finally {
+      askStop(undefined);
       busy(false);
     }
   }
@@ -215,6 +224,7 @@ export function ReferenceStudies() {
       <section>
         <h1>Independent reference studies</h1>
         <p role="status">{error || 'Opening study…'}</p>
+        {error && <a href="/pair">Reconnect to the local study</a>}
       </section>
     );
   const { scope, digest } = s.plan;
@@ -232,7 +242,34 @@ export function ReferenceStudies() {
         </strong>{' '}
         · Research decisions grant no product authority.
       </p>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert">
+          {error} <a href="/pair">Reconnect</a> or{' '}
+          <button onClick={() => location.reload()}>Reload saved state</button>
+        </p>
+      )}
+      <section aria-label="Study controls explained">
+        <h2>{s.phase === 'proposed' ? 'Before you authorize' : 'This study'}</h2>
+        <p>
+          Closing the monitor leaves authorized work running. Keep the private console open. Pair
+          again after eight hours or a lost session. Pairing never changes permission.
+        </p>
+        <p>
+          One approval starts four independent full-document reads and then two challenges. A count
+          shares the document before generation. Generation may use credits even if its reply is
+          incomplete. Only the next affordable operation starts.
+        </p>
+        <p>
+          Unclear page coverage stops disclosure before challenges. Inspect flagged pages to
+          continue or hold. Afterward review exceptions and samples, then decide whether to accept
+          the research inventory. No deadline for review. Expired permission stops new requests.
+        </p>
+        <p>
+          To defer a future study, leave its plan unauthorized. To change this allowance or expiry,
+          pause first. Changes to documents or models require a new plan.
+        </p>
+        {scope.terms.installation && <a href="/pair">Reconnect with a new code</a>}
+      </section>
       {scope.terms.installation && (
         <p>
           Windows operator {scope.terms.installation.operator} · project {scope.terms.project}.{' '}
@@ -246,7 +283,7 @@ export function ReferenceStudies() {
         <div>
           Stage
           <br />
-          <strong>{s.phase}</strong>
+          <strong>{s.reason === 'cancelled' ? 'cancelled' : s.phase}</strong>
         </div>
         <div>
           Sealed responses
@@ -256,7 +293,7 @@ export function ReferenceStudies() {
           </strong>
         </div>
         <div>
-          Estimated / study ceiling
+          Planning estimate / study ceiling
           <br />
           <strong>
             {dollars(scope.estimate)} / {dollars(scope.cap)}
@@ -272,6 +309,21 @@ export function ReferenceStudies() {
       </div>
       <section aria-label="Incremental spending">
         <h2>Work and financial status</h2>
+        <p>
+          The estimate assumes all tasks. It can exceed the ceiling. Each new dispatch must fit the
+          remaining limits. Usage at plan rates is not a provider invoice.
+        </p>
+        {s.until && (
+          <p>
+            Recorded permission expiry {new Date(s.until).toISOString()}. Funding can expire
+            earlier.
+          </p>
+        )}
+        {s.phase === 'reading' && (
+          <p role="status">
+            Current step {s.steps.at(-1)?.slot} · {s.steps.at(-1)?.state ?? 'reopening saved work'}
+          </p>
+        )}
         <p>
           {scope.tasks.length - s.steps.filter((x) => x.seal).length} remaining ·{' '}
           {s.reason ?? s.phase} · hard lifetime ceiling {dollars(scope.limits.lifetime)} · threshold{' '}
@@ -329,15 +381,73 @@ export function ReferenceStudies() {
             Advisory threshold reached. {s.phase !== 'blocked' && 'Affordable work can continue.'}
           </p>
         )}
-        {s.phase === 'reading' && s.control && (
-          <button disabled={pending} onClick={() => void act('defer')}>
-            Defer after current operation
-          </button>
+        {s.pendingStop ? (
+          <p role="status">
+            {s.pendingStop === 'cancel' ? 'Cancellation' : 'Pause'} pending for this study. Waiting
+            for the current operation to settle. No next dispatch.
+          </p>
+        ) : (
+          s.control &&
+          (s.phase === 'reading' ||
+            s.phase === 'coverage' ||
+            (s.phase === 'paused' && s.reason !== 'cancelled')) && (
+            <div>
+              {s.phase === 'reading' && (
+                <button
+                  disabled={pending}
+                  onClick={() => askStop({ intent: 'pause', control: s.control! })}
+                >
+                  Pause this study
+                </button>
+              )}
+              <button
+                disabled={pending}
+                style={{ marginLeft: 12 }}
+                onClick={() => askStop({ intent: 'cancel', control: s.control! })}
+              >
+                Cancel this study
+              </button>
+              {stop && (
+                <fieldset>
+                  <legend>
+                    {stop.intent === 'pause'
+                      ? 'Pause this study?'
+                      : 'Permanently cancel this study?'}
+                  </legend>
+                  <p>
+                    Work continues until confirmed. An operation already dispatched may finish and
+                    use credits. Receipts and charges remain. After the stop takes effect no next
+                    operation starts, including generation after a count.
+                  </p>
+                  <p>
+                    {stop.intent === 'pause'
+                      ? 'Resume later under unchanged valid permission. An expired count cannot be repeated.'
+                      : 'You cannot resume this study. Other studies are unaffected.'}
+                  </p>
+                  <button
+                    disabled={pending || stop.control !== s.control}
+                    onClick={() => void act(stop.intent)}
+                  >
+                    {stop.intent === 'pause' ? 'Confirm pause' : 'Confirm permanent cancellation'}
+                  </button>
+                  <button
+                    style={{ marginLeft: 12 }}
+                    disabled={pending}
+                    onClick={() => askStop(undefined)}
+                  >
+                    Keep current state
+                  </button>
+                  {stop.control !== s.control && <p>State changed. Check again.</p>}
+                </fieldset>
+              )}
+            </div>
+          )
         )}
-        {(s.phase === 'proposed' || s.phase === 'paused') && (
+        {s.reason === 'cancelled' && <p role="status">{s.issue} No resume is available.</p>}
+        {(s.phase === 'proposed' || (s.phase === 'paused' && s.reason !== 'cancelled')) && (
           <div>
             <label>
-              Run authorization in micro-USD{' '}
+              Run limit in micro-USD (1,000,000 per dollar){' '}
               <input
                 type="number"
                 min="1"
@@ -352,11 +462,11 @@ export function ReferenceStudies() {
               />
             </label>
             <label>
-              Exclusive expiry in UTC{' '}
+              Exclusive expiry in UTC (end with Z){' '}
               <input
                 type="text"
                 value={until}
-                placeholder={scope.terms.expires}
+                placeholder={s.until ? new Date(s.until).toISOString() : scope.terms.expires}
                 onChange={(e) => {
                   changeUntil(e.target.value);
                   confirm(false);
@@ -366,9 +476,12 @@ export function ReferenceStudies() {
             </label>
           </div>
         )}
-        {s.phase === 'paused' && (
+        {s.phase === 'paused' && s.reason !== 'cancelled' && (
           <div>
-            <p>{s.issue} Review the limits before continuing.</p>
+            <p>
+              {s.issue} Resume checks funding and permission before new work. Leave both fields
+              empty to keep the saved limits. A change can increase them only within this plan.
+            </p>
             <button
               disabled={pending || s.reason === 'expired_permission' || !!amount || !!until}
               onClick={() => void act('resume')}
@@ -385,7 +498,7 @@ export function ReferenceStudies() {
               attempts remain in force.
             </label>
             <button disabled={pending || !successor} onClick={() => void act('successor')}>
-              Approve successor and resume
+              Approve changed limits and resume
             </button>
           </div>
         )}
@@ -560,13 +673,16 @@ export function ReferenceStudies() {
         </p>
       )}
       {s.phase === 'blocked' && (
-        <p role="alert">{s.issue} No automatic retry. Preserve all receipts.</p>
+        <p role="alert">
+          {s.issue} No automatic retry. Preserve all receipts. Reconcile any open charge before new
+          work. A truncated attempt is exhausted.
+        </p>
       )}
       {s.phase === 'review' && s.queue && (
         <>
           <p>
             {saved} / {s.queue.pending} decisions saved. Inspect the original before confirming each
-            interpretation.
+            interpretation. Save before leaving. Finishing locks the saved decisions for scoring.
           </p>
           <iframe
             title="Consolidated research review"
@@ -603,6 +719,8 @@ export function ReferenceStudies() {
           <code>{s.summary.reference}</code>
           {s.phase === 'resolved' && (
             <p>
+              Acceptance records this research denominator. It cannot approve a product or start
+              another study.
               <button disabled={pending} onClick={() => void act('accept')}>
                 Accept research inventory
               </button>

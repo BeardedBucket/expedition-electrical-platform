@@ -175,6 +175,23 @@ it('admits one whole request and rechecks the current pool under contention [inc
       c.append(stopped.revision, { ...changed, authorization: hard + 1 }),
     ).rejects.toThrow();
     const successor = await c.append(stopped.revision, changed);
+    const held = await c.append(successor.revision, {
+      kind: 'pause',
+      reason: 'owner_pause',
+      view: {},
+    });
+    await expect(c.append(successor.revision, { kind: 'resume' })).rejects.toThrow();
+    const resumed = await c.append(held.revision, { kind: 'resume' });
+    expect(resumed.mandate.receipt).toBe(successor.mandate.receipt);
+    const cancelled = await c.append(resumed.revision, {
+      kind: 'pause',
+      reason: 'cancelled',
+      view: {},
+    });
+    await expect(journalControl().append(cancelled.revision, { kind: 'resume' })).rejects.toThrow();
+    await expect(
+      c.append(cancelled.revision, { kind: 'pause', reason: 'owner_pause', view: {} }),
+    ).rejects.toThrow();
     await expect(c.append(stopped.revision, changed)).rejects.toThrow();
     const observed = {
       maximum: amount,

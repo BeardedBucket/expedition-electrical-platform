@@ -139,7 +139,17 @@ export function usageClasses(usage: {
     throw Error('Missing or unexpected research meter');
   return { reads, shortWrites, extendedWrites };
 }
-export function sizing(pages: number, challenge: boolean) {
+export function sizing(pages: number, challenge: boolean, compact = false) {
+  // V8 sensitivity envelope, including reasoning. Allow 32k visible,
+  // above the observed 23,059 non-reasoning failure prefix on short
+  // sheets. Double for multi-page tables. Challenges retain at least their original
+  // reasoning space plus larger correction space. These are shared caps,
+  // never a completeness promise or permission to shorten the inventory.
+  if (compact) {
+    const visible = pages > 8 ? 65536 : 32768;
+    const reasoning = pages > 8 ? 32768 : 16384;
+    return { visible, reasoning, limit: visible + reasoning };
+  }
   // Preserve the original structured inventory space. Add planning space
   // for hidden output. These are sensitivity cases, not guaranteed splits.
   const manual = pages > 8;

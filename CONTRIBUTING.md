@@ -146,3 +146,7 @@ Exercise strict and counted schedules independently. Prove tier crossing after p
 Run the owner-review unittest discovery including recovery, the journal and recovery-boundary tests, the blocked-study architecture proof and built operator inspection. Exercise a same-byte copy and real link, reopened dispute, uncertain dispatch, stale snapshot and failed migration without real funding or restored approval. Follow the [private procedure](docs/PRIVATE_RECOVERY.md) and retain scoped inspection receipts.
 
 Run the transport and bus proofs with the complete reference-study, engineering-functions, installed-circuit and conditional-engineering tests. Verify the built research host in a separate Windows interception pool. Use only fictional data and intercepted HTTP results. Refuse mismatched grants, channels, sources and usage. Keep deployment of private backups independent of contributor validation.
+
+## Operator changes
+
+Apply [operator readiness](docs/OPERATOR_READINESS.md) to all interfaces. Record all consequential states before live use. Run the focused reference proof, operator register test and built fictional browser matrix after material changes. Validate an unchanged scope across reconnection, the four-seal coverage gate, stops during count and generation, terminal failures and exactly-once settlement. Collect independent human task evidence separately. Keep uncovered workflows offline.

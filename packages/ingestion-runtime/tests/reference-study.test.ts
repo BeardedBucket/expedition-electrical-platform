@@ -1,3 +1,4 @@
+import { packInventory } from '../src/reference-compact.js';
 import { allocationBalance } from '../src/reference-execution.js';
 import { countReceipt } from '../src/reference-count.js';
 import { blockedStudy } from '../src/reference-coordinator.js';
@@ -197,7 +198,75 @@ it('binds isolated originals, exact B continuation, exposure and complete inspec
     { accounting: sha('stale') },
   ])
     expect(referenceSchedule(source, { ...terms, ...change }).digest).not.toBe(plan.digest);
+  const compactWire = referenceWire(source, '1', 'A', selected.A, undefined, 'high', 'compact.v1');
+  const remote = {
+    page: 2,
+    locator: 'Note 2',
+    passage: 'Both outputs require cooling. No simultaneous operation.',
+    box: [0, 0, 1, 0.1],
+  };
+  const local = {
+    page: 1,
+    locator: 'Table 1',
+    passage: 'XA <5 A | XB 5 A',
+    box: [0, 0.5, 0.9, 0.1],
+  };
+  const claim = {
+    concept: 'output current',
+    subject: 'XA',
+    literal: '<5 A',
+    unit: 'A',
+    meaning: 'strict limit',
+    scope: 'output',
+    conditions: ['cooling'],
+    restrictions: ['No simultaneous operation'],
+    uncertainty: 'duty unspecified',
+    kind: 'rating',
+    evidence: [local, remote],
+  };
+  const answer = {
+    rendered_pages: [1, 2],
+    claims: [claim, { ...claim, subject: 'XB', literal: '5 A', meaning: 'rating' }],
+    absences: [],
+  };
+  const compact = packInventory([page, { ...page, page: 2 }], answer);
+  const unpack = (x: unknown) => {
+    const message = {
+      ...JSON.parse(result([page])).output[0],
+      id: 'm',
+      phase: 'final_answer',
+      content: [{ type: 'output_text', text: JSON.stringify(x) }],
+    };
+    return readStudyOutput(
+      result([], {
+        model: selected.A,
+        usage: {
+          input_tokens: 60,
+          output_tokens: 150,
+          output_tokens_details: { reasoning_tokens: 50 },
+          total_tokens: 210,
+        },
+        output: [{ id: 'r', type: 'reasoning', encrypted_content: 'opaque', summary: [] }, message],
+      }),
+      2,
+      'A',
+      compactWire,
+    );
+  };
+  const decoded = unpack(compact).answer;
+  expect(decoded).toStrictEqual(answer);
+  expect(() => unpack({ ...compact, e: compact.e.slice(0, 1) })).toThrow();
+  expect(() => unpack({ ...compact, d: [...compact.d, 'lost restriction'] })).toThrow();
+  expect(() => unpack({ ...compact, d: [] })).toThrow();
+  expect(() => unpack({ ...compact, inspection: [page] })).toThrow();
+  expect(() => unpack({ ...compact, unreviewed: true })).toThrow();
+  expect(compactWire.payload).not.toContain(remote.passage);
   const observed = {
+    restored: (decoded as typeof answer).claims.length,
+    remote: (decoded as typeof answer).claims[0]!.evidence[1]!.page,
+    shortCap: compactWire.output_limit,
+    manualCap: referenceWire(source, '2', 'A', selected.A, undefined, 'high', 'compact.v1')
+      .output_limit,
     isolated: plan.scope.tasks.filter((x) => !x.template).length,
     continuations: plan.scope.tasks.filter((x) => x.template).length,
     mixed: a.payload.includes(source.items[2].pdf) || a.payload.includes('sealed A'),

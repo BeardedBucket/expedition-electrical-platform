@@ -8,6 +8,8 @@ export type PauseReason =
   | 'authorization_exhausted'
   | 'hard_limit'
   | 'deferred'
+  | 'owner_pause'
+  | 'cancelled'
   | 'expired_permission'
   | 'funding_expired'
   | 'pool_busy';
@@ -38,6 +40,7 @@ export function workloadControl<T>(
     for (const row of rows) {
       const c = row.change;
       if (
+        pause?.reason === 'cancelled' ||
         row.previous !== previous ||
         row.owner !== owner ||
         !Number.isSafeInteger(row.at) ||

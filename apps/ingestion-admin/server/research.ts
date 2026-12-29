@@ -1,3 +1,4 @@
+import { createInterface } from 'node:readline';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -20,6 +21,7 @@ export async function researchOperator(
   scope: string,
   interception?: Interception,
 ) {
+  if (!interception) throw Error('Live study disabled pending offline usability verification');
   const options = await prepareWindowsExecution(repository, interception);
   const plan = await planReferenceStudy(options);
   if (plan.digest !== scope) throw Error('Study scope changed');
@@ -29,21 +31,29 @@ export async function researchOperator(
     INGESTION_BATCH_ROOT: join(options.root, 'isolated-batches'),
     INGESTION_CANONICAL_ROOT: join(options.root, 'isolated-canonical'),
   });
-  const secret = randomBytes(32).toString('hex');
-  const code = randomBytes(16).toString('hex');
+  let code: string | undefined;
+  let deadline = 0;
+  // Clock injection is restricted to a fictional intercepted session.
+  const now = interception.sessionTime ?? Date.now;
   const key = (s: string) => createHash('sha256').update(s).digest();
   // Bound local access to one work shift. Session expiry cannot extend a grant.
-  const server = await createAdminHost(config, {
+  const access = {
     options,
     session: { owner: options.terms.installation!.operator, execution: scope, interception },
-    sessionDigest: key(secret).toString('hex'),
-    sessionExpires: Date.now() + 8 * 3600_000,
-  });
+    sessionDigest: key(randomBytes(32).toString('hex')).toString('hex'),
+    sessionExpires: 0,
+  };
+  const server = await createAdminHost(config, access);
   const api = server.listeners('request')[0]!;
   const site = resolve(repository, 'apps/ingestion-admin/dist/browser');
-  let origin = '',
-    paired = false;
-  const deadline = Date.now() + 300_000; // Five minutes for local pairing only.
+  let origin = '';
+  // Limit exposure of a displayed code to five minutes. Issue on demand
+  // in the private console. Reissue invalidates only the previous code.
+  function issuePairing() {
+    deadline = now() + 300_000;
+    code = randomBytes(16).toString('hex');
+    return code;
+  }
   server.removeAllListeners('request');
   server.on('request', (req, res) => {
     void (async () => {
@@ -68,9 +78,17 @@ export async function researchOperator(
           body += String(chunk);
           if (body.length > 64) throw Error();
         }
-        if (paired || Date.now() >= deadline || !timingSafeEqual(key(body), key('code=' + code)))
-          throw Error();
-        paired = true;
+        if (!code || now() >= deadline || !timingSafeEqual(key(body), key('code=' + code))) {
+          res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(
+            '<p>Code expired, incorrect or already used. No study decision changed. Press Enter in the private console for another code. <a href="/pair">Return to pairing</a></p>',
+          );
+          return;
+        }
+        code = undefined;
+        const secret = randomBytes(32).toString('hex');
+        access.sessionDigest = key(secret).toString('hex');
+        access.sessionExpires = now() + 8 * 3600_000;
         res.writeHead(303, {
           Location: '/#/research',
           'Set-Cookie':
@@ -80,13 +98,13 @@ export async function researchOperator(
         return;
       }
       if (req.method !== 'GET') throw Error();
-      if (name === '/' && !paired) {
+      if (name === '/pair' || (name === '/' && now() >= access.sessionExpires)) {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Content-Security-Policy': "default-src 'none'; form-action 'self'",
         });
         res.end(
-          '<title>Research operator</title><form method="post" action="/pair"><label>Local pairing code <input name="code" autocomplete="off" required></label><button>Open study</button></form>',
+          '<title>Research operator</title><h1>Connect to your local study</h1><p>Paste the console address directly into a private window. Press Enter in that console when ready. Each code works once for five minutes. Request a new one anytime. Never share it.</p><p>Pairing opens an eight-hour monitor and replaces earlier browser access. It grants no study permission. Already authorized work continues if you leave. Return here to reconnect.</p><form method="post" action="/pair"><label>Local pairing code <input name="code" autocomplete="off" required></label><button>Open study</button></form>',
         );
         return;
       }
@@ -96,10 +114,18 @@ export async function researchOperator(
         'Content-Type':
           name === '/' ? 'text/html' : name.endsWith('.js') ? 'text/javascript' : 'text/css',
       });
-      res.end(body);
+      // The restricted operator must not advertise unrelated, inaccessible
+      // product actions. Server route and session checks remain authoritative.
+      res.end(
+        name === '/'
+          ? body.toString('utf8').replace('<head>', '<head><meta name="study-only" content="true">')
+          : body,
+      );
     })().catch(() => {
       res.statusCode = 403;
-      res.end();
+      res.end(
+        'Access refused. Paste the exact local address from the private console directly in the address bar.',
+      );
     });
   });
   server.listen(0, '127.0.0.1');
@@ -107,7 +133,7 @@ export async function researchOperator(
   const address = server.address();
   if (!address || typeof address === 'string') throw Error('Missing local address');
   origin = 'http://127.0.0.1:' + address.port;
-  return { server, origin, code };
+  return { server, origin, issuePairing };
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
@@ -119,8 +145,15 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const options = await prepareWindowsExecution(repo);
     console.log(JSON.stringify(await planReferenceStudy(options)));
   } else if (command === '--enable-included' && digest && process.stdout.isTTY) {
-    const { origin, code } = await researchOperator(repo, digest);
-    console.log('Local research operator', origin, 'One-use pairing code', code);
+    const { origin, issuePairing } = await researchOperator(repo, digest);
+    console.log(
+      'Paste directly into a private window',
+      origin + '/pair',
+      'Press Enter here when ready for a one-use code. Leave this console open. Closing the browser does not stop authorized work.',
+    );
+    createInterface({ input: process.stdin }).on('line', () =>
+      console.log('Pair within five minutes or press Enter again', issuePairing()),
+    );
   } else
     throw Error('Use --plan or explicitly enable a reviewed digest from a private Windows console');
 }

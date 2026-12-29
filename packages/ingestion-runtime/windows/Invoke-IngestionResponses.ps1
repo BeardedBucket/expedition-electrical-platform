@@ -130,7 +130,7 @@ function Confirm-AccountingTicket($ledger,$packet){
      $wire.service_tier -cne 'default' -or $wire.store -ne $false -or $wire.stream -ne $false -or
      $wire.input[0].content[1].detail -cne 'high' -or $wire.input[0].content[1].type -cne 'input_file' -or
      $wire.truncation -cne 'disabled' -or $wire.tools -or $wire.previous_response_id -or $wire.conversation -or
-     $wire.text.format.name -cne 'publication_inventory' -or $wire.text.format.strict -ne $true -or
+     $wire.text.format.name -cne 'publication_inventory_compact_v1' -or $wire.text.format.strict -ne $true -or
      $wire.max_output_tokens -isnot [long] -or $wire.max_output_tokens -lt 1 -or $wire.max_output_tokens -gt 128000 -or
      [Text.Encoding]::UTF8.GetByteCount($packet.payload) -gt 33554432){return $false}
    if ($wire.model -ceq 'gpt-6.2-sol'){
@@ -221,6 +221,8 @@ function Read-StudyFile([string]$path,[string]$digest){
  return $text
 }
 function Invoke-StudyWorker {
+ # Keep the same release gate as openWindowsExecution, before any secret or pool access.
+ if ($Action -cne 'InterceptStudy') {return 'unavailable'}
  # No caller-selected transport, key, URL or live journal. A dry run uses
  # the same durable admission checks but cannot name the included pool.
  $packet=ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd()) -Depth 100

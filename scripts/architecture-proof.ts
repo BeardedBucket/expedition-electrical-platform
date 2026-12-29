@@ -331,6 +331,10 @@ const assetgap: Expectations = {
 };
 const study: Expectations = {
   contexts: {
+    restored: 2,
+    remote: 2,
+    shortCap: 49152,
+    manualCap: 98304,
     isolated: 4,
     continuations: 2,
     mixed: false,

@@ -35,7 +35,12 @@ export async function createAdminHost(
       config.repositoryRoot !== research.options.repository ||
       !/^[a-f0-9]{64}$/.test(research.sessionDigest) ||
       !Number.isSafeInteger(research.sessionExpires) ||
-      research.sessionExpires <= Date.now())
+      (research.sessionExpires <= Date.now() &&
+        !(
+          'execution' in research.session &&
+          research.session.interception &&
+          research.sessionExpires === 0
+        )))
   )
     throw Error('Invalid research installation');
   const scope = research
@@ -53,7 +58,11 @@ export async function createAdminHost(
             .split(';')
             .map((x) => x.trim())
             .filter((x) => x.startsWith('research='));
-          if (found.length !== 1 || Date.now() >= research.sessionExpires) return;
+          const now =
+            'execution' in research.session && research.session.interception?.sessionTime
+              ? research.session.interception.sessionTime()
+              : Date.now();
+          if (found.length !== 1 || now >= research.sessionExpires) return;
           const key = found[0]!.slice('research='.length);
           if (
             !/^[a-f0-9]{64}$/.test(key) ||

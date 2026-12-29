@@ -26,6 +26,7 @@ async function content(file: string) {
 // The intercepted boundary is always a different Windows action, grant,
 // workspace, accounting channel and receipt. It can never select a provider.
 export type Interception = {
+  sessionTime?: () => number;
   pool: string;
   respond: (wire: string, stage: 'count' | 'generate') => Promise<{ status: number; body: string }>;
 };
@@ -62,6 +63,7 @@ async function installation(repository: string, interception?: Interception) {
     repository,
     root,
     terms: {
+      inventory: 'compact.v1',
       mode,
       project: spec.project,
       expires: spec.expires,
@@ -182,6 +184,9 @@ export async function openWindowsExecution(
   digest: string,
   interception?: Interception,
 ) {
+  // Release gate. Interception proves function only. Human task verification
+  // of this materially changed surface remains outstanding.
+  if (!interception) throw Error('Live study disabled pending offline usability verification');
   const { options, pool, mode } = await installation(repository, interception);
   const { terms } = options,
     principal = terms.installation!.operator;
@@ -294,6 +299,9 @@ export async function openWindowsExecution(
     ledger,
     funding,
     transport: {
+      // Only this private installation can supply a prior authenticated decision.
+      // Binding by run prevents a changed plan from looking like a fresh start.
+      decisionPath: join(pool, 'decision-' + sha(options.root) + '.json'),
       admission,
       attest,
       count: (body: string, a: Operation & { claim: string }) => post(body, 'count', a),
