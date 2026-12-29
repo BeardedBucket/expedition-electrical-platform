@@ -790,8 +790,12 @@ describe('E1 modeled installations with current canonical product authority', ()
             status: 'unresolved',
           }),
           expect.objectContaining({
+            id: 'circuit:input-protection:domain',
+            status: 'satisfied',
+          }),
+          expect.objectContaining({
             id: 'circuit:output-protection:domain',
-            status: output === dcBreaker ? 'unresolved' : 'blocked',
+            status: output === dcBreaker ? 'satisfied' : 'blocked',
           }),
         ]),
       );

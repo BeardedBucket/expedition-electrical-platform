@@ -1456,8 +1456,16 @@ it('checks independent DC ranges through the operator with no sibling voltage or
   const budget = connect(component(full.verified.record), { ...withoutVoltage, efficiency: 0.8 });
   const legacy = connect(component(full.verified.record), { ...withoutVoltage, legacyPower: true });
   assert.equal(legacy.installed.evaluator_revision, 'installed-system-proof/1.40.0');
+  assert.equal(
+    legacy.installed.input.requirements.functional_engineering?.battery_interface_basis,
+    undefined,
+  );
+  assert.equal(
+    budget.installed.input.requirements.functional_engineering?.battery_interface_basis,
+    'battery-interface-voltage.v1',
+  );
   assert(!legacy.installed.decisions.some((row) => row.id === 'functional:charger.efficiency'));
-  assert.equal(budget.installed.evaluator_revision, 'installed-system-proof/1.41.0');
+  assert.equal(budget.installed.evaluator_revision, 'installed-system-proof/1.43.0');
   check(budget, 'charger.input_voltage', 'unresolved');
   check(budget, 'charger.output_voltage', 'satisfied');
   const calculations = budget.installed.functional_engineering!.calculations;

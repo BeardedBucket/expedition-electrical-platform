@@ -82,6 +82,9 @@ export function currentFunctionalRatingContext(
   // whether a publication happens to provide a usable terminal envelope.
   if (
     currentRatingDuty === true &&
+    // An explicit legacy power request selected the original combined
+    // obligation contract. Do not upgrade its revision on reconstruction.
+    context.decision_basis !== functionalDecisionBasis &&
     !rated.battery_interface_basis &&
     rated.uses.some((use) => use.mode === 'charging')
   )

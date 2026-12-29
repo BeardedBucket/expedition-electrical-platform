@@ -93,6 +93,23 @@ export const evaluateInstalledSystem = (
     catalog,
     currentRatingDuty,
   );
+  return evaluateInstalledSnapshot(
+    currentDomainEvidenceInput(rated, catalog, currentTerminalRatings, currentRatingDuty),
+    catalog,
+    evaluationContext,
+    projectPolicyAuthority,
+  );
+};
+
+/** A selected option and its direct installation must admit the same
+ * evidence. Keep this at fresh evaluation boundaries. Archived snapshots
+ * already carry their selectors and must not acquire current semantics. */
+export function currentDomainEvidenceInput(
+  rated: WholeSystemEvaluationInput,
+  catalog: readonly ComponentLibraryRecord[],
+  currentTerminalRatings: boolean,
+  currentRatingDuty: FunctionalDutyAdmission,
+): WholeSystemEvaluationInput {
   const installed = currentTerminalRatings ? currentTerminalRatingInput(rated, catalog) : rated;
   const power = installed.architecture.power_topology;
   const separate =
@@ -110,21 +127,16 @@ export const evaluateInstalledSystem = (
         record.conditional_engineering?.kind === 'contact_carry' ||
         record.engineering_profile?.source_specification?.product.role_proposal?.protection,
     );
-  return evaluateInstalledSnapshot(
-    separate
-      ? {
-          ...installed,
-          architecture: {
-            ...installed.architecture,
-            power_topology: { ...power, published_domain_basis: 'logical-domain-evidence.v1' },
-          },
-        }
-      : installed,
-    catalog,
-    evaluationContext,
-    projectPolicyAuthority,
-  );
-};
+  return separate
+    ? {
+        ...installed,
+        architecture: {
+          ...installed.architecture,
+          power_topology: { ...power, published_domain_basis: 'logical-domain-evidence.v1' },
+        },
+      }
+    : installed;
+}
 
 /** Internal exact evaluation. The caller owns either current admission or
  * verified artifact reconstruction. Nested operational points use the same snapshot. */

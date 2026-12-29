@@ -4,11 +4,12 @@ import type { ProductSelectionResult } from './product-selection-contracts.js';
 import { bindProductSelection } from './product-selection-handoff.js';
 import type { SelectedRoleBinding } from './product-selection-handoff.js';
 import {
+  currentDomainEvidenceInput,
   currentPublishedRatingInput,
   evaluateInstalledSnapshot,
 } from './whole-system-evaluator.js';
 import { currentCoincidentDcInput } from './operating-point-contract.js';
-import { currentTerminalRatingInput } from './terminal-rating-applicability.js';
+
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import type {
   DeferredCandidate,
@@ -302,7 +303,7 @@ export const materializeSystemOption = (
     ? currentPublishedRatingInput(input, bound.catalog, currentRatingDuty)
     : input;
   const passport = evaluateInstalledSnapshot(
-    currentTerminalRatings ? currentTerminalRatingInput(rated, bound.catalog) : rated,
+    currentDomainEvidenceInput(rated, bound.catalog, currentTerminalRatings, currentRatingDuty),
     bound.catalog,
   );
   const identity = { choice, passport_digest: passport.passport_digest };
