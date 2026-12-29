@@ -174,3 +174,7 @@ Follow the [incremental budget contract](ARCHITECTURE.md#incremental-admission-a
 ## Counted exposure
 
 The shared reservation contract distinguishes an enforceable wire-bound meter, strict maximum and explicitly accepted counted risk. Only registered offline reference simulation supports the latter. Existing assistance and discovery grants retain their original limits. Count disclosure needs separate permission. An input discrepancy stops subsequent work even when padded funds cover the observed cost.
+
+## Deterministic construction
+
+Apply the [observation contract](OBSERVATION_CONSTRUCTION.md) to every new provider implementation. Preserve the frozen discovery comparison and historical targeted prompts without modification. Keep research outside product admission. Do not ask a reader to generate normalized facts, provenance IDs or projections that the application can construct from validated observations. Preserve unknown observations without inventing a consumer.

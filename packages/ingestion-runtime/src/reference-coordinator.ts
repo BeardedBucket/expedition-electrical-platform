@@ -95,6 +95,7 @@ type Step = {
   context?: string;
 };
 type Gate = {
+  held?: Record<string, { page_hash: string; reason: string; disposition: string }>;
   scope: string;
   screen: string;
   pages: Record<string, { page: number; model: string; white: boolean; sha256: string }>;
@@ -103,6 +104,7 @@ type State = {
   reason?:
     | PauseReason
     | 'coverage_review'
+    | 'coverage_hold'
     | 'uncertain_dispatch'
     | 'integrity_failure'
     | 'complete'
@@ -493,7 +495,32 @@ async function coordinate(
       if (side === 'C') {
         await custody(r);
         check(complete.length >= Object.keys(source.items).length * 2, 'First seals missing');
-        const coverage = await bridge<Gate | null>(config, 'coverage');
+        // The authenticated decision is durable before publishing its derived
+        // Python copy. A crash in between can only replay that same judgment.
+        const proof = file('coverage-decision');
+        const anchor = await existing<{
+          scope: string;
+          owner: string;
+          resolution: { owner: string };
+        }>(proof);
+        const published = join(config.root, 'coverage-resolution.json');
+        if (anchor)
+          check(
+            anchor.scope === plan.digest &&
+              anchor.owner === r.owner &&
+              anchor.resolution.owner === r.owner,
+            'Stale coverage decision',
+          );
+        else check(!(await existing(published)), 'Unbound coverage decision');
+        const coverage = await bridge<Gate | null>(
+          config,
+          'coverage',
+          anchor ? { resolution: anchor.resolution } : {},
+        );
+        if (anchor) {
+          records.set(proof, hash(anchor));
+          records.set(published, hash(await existing(published)));
+        }
         if (coverage) {
           await serialized(async () => {
             const c = await controls(r).inspect();
@@ -504,8 +531,11 @@ async function coordinate(
             }
             state = {
               ...state,
-              phase: 'coverage',
-              reason: 'coverage_review',
+              phase: coverage.held ? 'blocked' : 'coverage',
+              reason: coverage.held ? 'coverage_hold' : 'coverage_review',
+              issue: coverage.held
+                ? 'Coverage held by owner. Challenges remain sealed off. Preserve the first reads. Investigate the recorded concern before proposing a new scope.'
+                : undefined,
               steps: complete,
               coverage,
             };
@@ -1078,6 +1108,13 @@ async function coordinate(
   // The backend-owned receipt is authoritative across browsers and restarts.
   // Recreate only a missing local copy after interruption, never accept a
   // supplied browser receipt, changed copy, or generic chat confirmation.
+  const opening = await statement().catch(() => undefined);
+  // This read-only indication is never used for admission. Show the
+  // observation separately from the fresh guard at each dispatch.
+  const preview =
+    native && opening
+      ? await funding(historicalBinding(opening)).catch(() => undefined)
+      : undefined;
   const initial = await existing<Receipt>(native?.decisionPath ?? auth);
   if (initial) {
     if (native) await preserve(auth, initial);
@@ -1240,16 +1277,8 @@ async function coordinate(
         const decision = input.work as { scope: string; actions: unknown };
         check(decision.scope === state.coverage.scope, 'Stale screen');
         const resolution = { owner, scope: decision.scope, actions: decision.actions };
-        try {
-          await bridge(config, 'coverage', { resolution });
-        } catch (e) {
-          if (await existing(join(config.root, 'coverage-resolution.json'))) {
-            state.phase = 'blocked';
-            state.issue = 'Coverage held. No disclosure.';
-            return;
-          }
-          throw e;
-        }
+        await bridge(config, 'coverage', { resolution, preview: true });
+        await preserve(file('coverage-decision'), { scope: plan.digest, owner, resolution });
         launch(r);
         return;
       }
@@ -1309,6 +1338,10 @@ async function coordinate(
     snapshot: () =>
       structuredClone({
         plan,
+        openingFunds: preview,
+        openingHold: opening?.held_micro_usd,
+        historical: initial?.initial.committed_micro_usd ?? opening?.committed_micro_usd,
+        historicalHold: initial?.initial.held_micro_usd ?? opening?.held_micro_usd,
         ...state,
         steps: state.steps.map((step) => ({ ...step, state: step.seal ? 'sealed' : step.state })),
         draft,
@@ -1316,7 +1349,7 @@ async function coordinate(
       }),
     async view(name: string) {
       if (
-        state.phase === 'coverage' &&
+        (state.phase === 'coverage' || state.reason === 'coverage_hold') &&
         state.coverage &&
         Object.hasOwn(state.coverage.pages, name)
       ) {

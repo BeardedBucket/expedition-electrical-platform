@@ -1,3 +1,5 @@
+import { capacity, partitions, reconcilePasses } from '../src/reference-capacity.js';
+import { checkRelease, checks as releaseChecks } from '../src/reference-release.js';
 import { packInventory } from '../src/reference-compact.js';
 import { allocationBalance } from '../src/reference-execution.js';
 import { countReceipt } from '../src/reference-count.js';
@@ -230,7 +232,7 @@ it('binds isolated originals, exact B continuation, exposure and complete inspec
     absences: [],
   };
   const compact = packInventory([page, { ...page, page: 2 }], answer);
-  const unpack = (x: unknown) => {
+  const unpack = (x: unknown, wire = compactWire) => {
     const message = {
       ...JSON.parse(result([page])).output[0],
       id: 'm',
@@ -250,7 +252,7 @@ it('binds isolated originals, exact B continuation, exposure and complete inspec
       }),
       2,
       'A',
-      compactWire,
+      wire,
     );
   };
   const decoded = unpack(compact).answer;
@@ -261,7 +263,99 @@ it('binds isolated originals, exact B continuation, exposure and complete inspec
   expect(() => unpack({ ...compact, inspection: [page] })).toThrow();
   expect(() => unpack({ ...compact, unreviewed: true })).toThrow();
   expect(compactWire.payload).not.toContain(remote.passage);
+  const light = { ink: 10, runs: 2, lines: 3, height: 300, area: 120000 };
+  const intense = { ...light, ink: 30000, runs: 5100, lines: 209 };
+  const observedWire = referenceWire(
+    { ...source, items: { 1: { ...source.items[1], layout: [light, intense] } } },
+    '1',
+    'A',
+    selected.A,
+    undefined,
+    'high',
+    'observations.v1',
+  );
+  const g = {
+    s: 'XA',
+    c: ['cooling'],
+    r: ['No simultaneous operation'],
+    n: [[2, remote.locator, remote.passage, ...remote.box]],
+    rows: [
+      {
+        e: [[1, local.locator, local.passage, ...local.box]],
+        v: [
+          ['rating', 'output current', '<5 A', 'output', 'strict limit', 'A', 'duty unspecified'],
+        ],
+      },
+    ],
+  };
+  const apply = (groups: unknown[]) =>
+    unpack({ inspection: compact.inspection, groups, absences: [] }, observedWire)
+      .answer as typeof answer;
+  const observedReading = apply([g]);
+  expect(observedReading.claims).toEqual([claim]);
+  expect(apply([g])).toEqual(observedReading);
+  const variants = apply([
+    g,
+    {
+      ...g,
+      s: 'XB',
+      rows: [
+        {
+          ...g.rows[0],
+          v: [['rating', 'output current', '5 A', 'output', 'rating', 'A', 'duty unspecified']],
+        },
+      ],
+    },
+  ]);
+  expect(variants).toEqual(answer);
+  const forged = (passage: string) => ({
+    ...g,
+    rows: [{ ...g.rows[0], e: [[1, local.locator, passage, ...local.box]] }],
+  });
+  for (const change of [
+    forged('Model XB: <5 A'),
+    forged('XA 5 A'),
+    forged('XA <5 Ah'),
+    { ...g, n: [] },
+    { ...g, c: ['forced cooling'] },
+    { ...g, s: 0 },
+    { ...g, n: [1] },
+    { ...g, extra: [] },
+    { ...g, rows: [{ ...g.rows[0], v: [['rating', 'x', '<5 A', 'out', '', 'W']] }] },
+  ])
+    expect(() => apply([change])).toThrow();
+  const general = {
+    s: null,
+    c: [],
+    r: [],
+    n: [],
+    rows: [
+      {
+        e: [[1, 'panel', '12 zorb', 0, 0, 1, 1]],
+        v: [['rating', 'phase swing', '12 zorb', 'dry input']],
+      },
+    ],
+  };
+  const inferred = apply([general]).claims[0]!;
+  expect(inferred.subject).toBe(source.items[1].identity.model);
+  expect(inferred.meaning).toBe('12 zorb');
+  expect(apply([general, g]).claims[0]).toEqual(inferred);
+  expect(apply([general]).claims).toEqual([inferred]);
+  expect(() =>
+    apply([
+      { ...general, rows: [{ ...general.rows[0], e: [[1, 'panel', '<12 zorb', 0, 0, 1, 1]] }] },
+    ]),
+  ).toThrow();
+  expect(capacity(40, Array(40).fill(light), false).limit).toBeLessThan(
+    capacity(40, Array(40).fill(intense), false).limit,
+  );
+  expect(capacity(7, Array(7).fill(light), true).limit).toEqual(
+    capacity(9, Array(9).fill(light), true).limit,
+  );
   const observed = {
+    constructed: observedReading.claims.length,
+    novel: inferred.unit,
+    separateOwners: new Set(variants.claims.map((x) => x.subject)).size,
     restored: (decoded as typeof answer).claims.length,
     remote: (decoded as typeof answer).claims[0]!.evidence[1]!.page,
     shortCap: compactWire.output_limit,
@@ -749,4 +843,70 @@ it('replays counted decisions with exact price, count and funding proof and free
   const missing = structuredClone(entry);
   delete missing.research!.count;
   expect(trial(missing).decision).toBe('budget');
+});
+
+it('retains full page context across disjoint offline reservations and rejects missing work', () => {
+  const pages = 80,
+    all = Array.from({ length: pages }, (_, i) => i + 1);
+  const ranges = partitions(
+    all.map(() => ({ ink: 24000, runs: 3400, area: 90000, lines: 180, height: 300 })),
+    true,
+  );
+  expect(ranges.length).toBeGreaterThan(1);
+  const passes = ranges.map((range) => ({
+    range,
+    scope: 'scope',
+    full: 'source',
+    inspected: all,
+    claims: all
+      .slice(range.first - 1, range.last)
+      .map((page) => ({ evidence: [{ page }, { page: 80 }] })),
+    absent: [],
+    status: 'completed',
+  }));
+  const result = (v: typeof passes) => reconcilePasses('scope', 'source', pages, ranges, v);
+  expect(result(passes).map((x) => x.evidence[0].page)).toEqual(all);
+  for (const mutate of [
+    { status: 'incomplete' },
+    { claims: [] },
+    { scope: 'stale' },
+    { full: 'other' },
+    { inspected: [1] },
+    { absent: [1] },
+    { range: ranges[1] },
+  ])
+    expect(() => result([{ ...passes[0], ...mutate }, ...passes.slice(1)])).toThrow();
+  expect(() => result(passes.slice(1))).toThrow();
+});
+it('requires pinned independent installation checks on an intercepted release only', () => {
+  const release = {
+    mode: 'intercepted' as const,
+    scope: sha('a'),
+    configuration: sha('b'),
+    operator: 'Fictional operator',
+    accounting: sha('c'),
+    pin: sha('d'),
+    expires: 200,
+    build: sha('e'),
+  };
+  const packet = {
+    version: 'offline.release.v1',
+    release,
+    inspected: 40,
+    proofs: Object.fromEntries(
+      releaseChecks.map((c) => [c, sha(JSON.stringify([release, c, 'fictional pass']))]),
+    ),
+  };
+  const raw = JSON.stringify(packet),
+    grant = sha(raw);
+  checkRelease(release, raw, grant, 60);
+  for (const field of Object.keys(release))
+    expect(() => checkRelease({ ...release, [field]: 'changed' }, raw, grant, 60)).toThrow();
+  for (const proof of releaseChecks) {
+    const changed = JSON.stringify({ ...packet, proofs: { ...packet.proofs, [proof]: undefined } });
+    expect(() => checkRelease(release, changed, sha(changed), 60)).toThrow();
+  }
+  for (const t of [39, 200]) expect(() => checkRelease(release, raw, grant, t)).toThrow();
+  expect(() => checkRelease(release, raw, sha('other'), 60)).toThrow();
+  expect(() => checkRelease({ ...release, mode: 'included' }, raw, grant, 60)).toThrow();
 });

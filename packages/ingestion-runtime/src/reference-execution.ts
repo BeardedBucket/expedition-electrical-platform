@@ -1,3 +1,4 @@
+import { checkRelease, studyBuild } from './reference-release.js';
 import { assertActiveStorage } from '@expedition/ingestion';
 import { spawn } from 'node:child_process';
 import { userInfo } from 'node:os';
@@ -26,6 +27,8 @@ async function content(file: string) {
 // The intercepted boundary is always a different Windows action, grant,
 // workspace, accounting channel and receipt. It can never select a provider.
 export type Interception = {
+  afterReceipt?: () => Promise<void>;
+  release?: string;
   sessionTime?: () => number;
   pool: string;
   respond: (wire: string, stage: 'count' | 'generate') => Promise<{ status: number; body: string }>;
@@ -63,7 +66,7 @@ async function installation(repository: string, interception?: Interception) {
     repository,
     root,
     terms: {
-      inventory: 'compact.v1',
+      inventory: 'observations.v1',
       mode,
       project: spec.project,
       expires: spec.expires,
@@ -107,6 +110,7 @@ export function allocationBalance(
   snapshot: Statement,
   base: Statement,
   now: number,
+  reportExpiry = false,
 ) {
   const { available, observed, starts, ends, expires, period } = f;
   requireScope(
@@ -125,7 +129,8 @@ export function allocationBalance(
       ) &&
       starts <= observed &&
       observed <= now &&
-      now < expires &&
+      observed < expires &&
+      (reportExpiry || now < expires) &&
       expires <= ends &&
       base.status === 'available' &&
       f.prefix === hash(base) &&
@@ -193,7 +198,26 @@ export async function openWindowsExecution(
   const configuration = terms.installation!.configuration;
   const ledger = fileResearchLedger(join(pool, 'research-v3'), mode);
   requireScope(hex(digest));
+  const installedBuild = await studyBuild(repository);
+  const ready = async () =>
+    checkRelease(
+      {
+        mode,
+        scope: digest,
+        operator: principal,
+        configuration,
+        pin: terms.pin,
+        accounting: terms.accounting,
+        expires: Date.parse(terms.expires),
+        build: installedBuild,
+      },
+      await content(join(pool, 'readiness.json')),
+      interception.release ?? '',
+      Date.now(),
+    );
+  await ready();
   const admission = async (owner: string) => {
+    await ready();
     assertActiveStorage(pool);
     requireScope(
       owner === principal && sha(await content(join(pool, 'installation.json'))) === configuration,
@@ -218,7 +242,7 @@ export async function openWindowsExecution(
     requireScope('transactions' in current);
     const base = f.prefix === hash(current) ? current : await ledger.prefix?.(f.prefix);
     requireScope(base);
-    return { funds: allocationBalance(f, current, base, Date.now()), witness: sha(raw) };
+    return { funds: allocationBalance(f, current, base, Date.now(), true), witness: sha(raw) };
   }
   let lastAllocation: string | undefined;
   const funding = async (checkpoint: string) => {
@@ -245,12 +269,14 @@ export async function openWindowsExecution(
     requireScope(witness === lastAllocation);
     const grant = await content(join(options.root, 'study-grant.json'));
     requireScope(
-      sha(grant) === operation.grant &&
+      Date.now() < funds.expires &&
+        sha(grant) === operation.grant &&
         uniqueResponse(grant).digest === digest &&
         Date.now() < operation.until &&
         hex(operation.operation),
     );
     const authorization = {
+      release: interception?.release,
       mode,
       scope: digest,
       configuration,
@@ -274,6 +300,9 @@ export async function openWindowsExecution(
     } finally {
       await out.close();
     }
+    const fixture = await interception?.respond(payload, stage);
+    await ready();
+    requireScope((await studyBuild(repository)) === installedBuild);
     const raw = await worker(repository, mode, {
       ...operation,
       root: pool,
@@ -282,7 +311,7 @@ export async function openWindowsExecution(
       stage,
       authorization: hash(authorization),
       intent: mode + '.research.v1',
-      ...(interception ? { fixture: await interception.respond(payload, stage) } : {}),
+      ...(interception ? { fixture } : {}),
     });
     const receipt = await open(destination + '.received', 'wx', 0o600);
     try {
@@ -291,6 +320,7 @@ export async function openWindowsExecution(
     } finally {
       await receipt.close();
     }
+    await interception?.afterReceipt?.();
     return raw;
   }
   return {

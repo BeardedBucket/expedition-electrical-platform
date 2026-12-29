@@ -484,3 +484,7 @@ Resume PR 91 with application development and the separately authorized [referen
 ## Operator changes across milestones
 
 Before live use, inventory the complete [operator journey](OPERATOR_READINESS.md), including read-only states and exceptions, explain it and prove the built workflow offline. Record deadlines and effects on unattended work. Require independent task observation for changed behavior. Keep unverified paths offline. Reuse verified unchanged behavior. A session refresh never requires repeat consent for unchanged authorized work. Record which decisions can settle after a stop and which require genuine judgment. Carry the outstanding interventions into continuation.
+
+## Observation and intervention proofs
+
+Apply the [deterministic construction contract](OBSERVATION_CONSTRUCTION.md) before changing any reader. Record what is observed, what is constructed, what remains unknown, the ordinary consumer and what disappears on withdrawal. Preserve the complete original and literal spelling. Challenge mixed models, unique conditions, contradictory qualifications, malformed references and nonoptimal representations. Compare actual generated structure independently of reasoning, pricing and downstream authority. Refresh the operator inventory only after reviewing changed behavior and identifying required human retests.

@@ -1,3 +1,4 @@
+import { observer, guide } from './reference-practice.mjs';
 // Test-only dependency injection. No credentials, external service, old inventory or real journal.
 import { spawn } from 'node:child_process';
 import { renameSync } from 'node:fs';
@@ -62,15 +63,86 @@ const spec = {
 };
 const setting = JSON.stringify(spec);
 write(join(pool, 'installation.json'), setting, { flag: 'wx' });
-const { packInventory } = await load('packages/ingestion-runtime/dist/reference-compact.js');
+function observationFixture(inspection, answer, model) {
+  function row(c) {
+    const v = [
+      c.kind,
+      c.concept,
+      c.literal,
+      c.scope,
+      c.meaning === c.literal ? '' : c.meaning === c.literal + ' rated' ? '+rated' : c.meaning,
+      c.unit,
+      c.uncertainty,
+    ];
+    while (!v.at(-1)) v.pop();
+    return {
+      s: c.subject === model ? null : c.subject,
+      c: c.conditions,
+      r: c.restrictions,
+      n: [],
+      rows: [{ e: c.evidence.map((e) => [e.page, e.locator, e.passage, ...e.box]), v: [v] }],
+    };
+  }
+  return answer.claims
+    ? { inspection, absences: answer.absences, groups: answer.claims.map(row) }
+    : {
+        inspection,
+        checks: answer.checks,
+        findings: answer.findings.map((f) => ({ ...f, proposal: f.proposal && row(f.proposal) })),
+      };
+}
 let shift = 0;
 const gates = {},
   starts = [];
+const control = observer((state) => {
+  if (mode === 'practice') console.log('Held', state.waiting, '· next, play or help');
+});
+let during = false;
+const interrupt = () =>
+  renameSync(join(root, 'study-1-A-settled.json'), join(root, 'interrupted-copy.json'));
+async function invoiceMismatch() {
+  const { binding } = await load('packages/ingestion-runtime/dist/accounting.js');
+  const item = (await ledger.accounting()).transactions[0];
+  const { entry } = await ledger.record(item.id);
+  assert.equal(
+    await ledger.append({
+      ...binding(entry),
+      kind: 'bill',
+      invoice_sha256: hash('conflicting invoice'),
+      previous: null,
+      amount: item.recognized + 1,
+    }),
+    'ok',
+  );
+}
+async function adjust(fault) {
+  const entry = await ledger.accounting();
+  if (fault === 'fund') assert(!entry.held_micro_usd);
+  const expires = fault === 'lapse' ? Date.now() - 1 : allocated.expires;
+  const data = { ...allocated, expires, available: fault === 'short' ? 1 : allocated.available };
+  if (fault === 'fund')
+    Object.assign(data, {
+      prefix: historicalBinding(entry),
+      observed: Date.now(),
+      available: 25000000 - entry.committed_micro_usd,
+    });
+  write(join(pool, 'allocation.json'), JSON.stringify(data));
+}
+let selectedFault;
 const intercept = {
+  afterReceipt: async () => {
+    during = false;
+    if (['short', 'lapse'].includes(selectedFault)) await adjust(selectedFault);
+    selectedFault = undefined;
+  },
   sessionTime: () => Date.now() + shift,
   pool: basename(pool),
   respond: async (raw, stage) => {
     starts.push(stage);
+    during = true;
+    if (mode === 'practice' || mode === 'active' || mode === 'lapse' || mode === 'short') {
+      selectedFault = await control.gate(stage);
+    }
     if (
       !gates[stage] &&
       (mode === 'browser' ||
@@ -92,6 +164,33 @@ const intercept = {
 const opts = await prepareWindowsExecution(process.cwd(), intercept),
   plan = await planReferenceStudy(opts),
   digest = plan.digest;
+const { studyBuild, checks: releaseChecks } = await load(
+  'packages/ingestion-runtime/dist/reference-release.js',
+);
+const release = {
+  mode: spec.mode,
+  scope: digest,
+  operator: owner,
+  configuration: hash(setting),
+  pin: spec.pin,
+  accounting: spec.accounting,
+  expires: Date.parse(spec.expires),
+  build: await studyBuild(process.cwd()),
+};
+const readiness = JSON.stringify({
+  version: 'offline.release.v1',
+  release,
+  inspected: Date.now(),
+  proofs: Object.fromEntries(
+    releaseChecks.map((c) => [c, hash(JSON.stringify([release, c, 'fictional pass']))]),
+  ),
+});
+intercept.release = hash(readiness);
+await assert.rejects(windowsExecution(process.cwd(), digest, intercept));
+write(join(pool, 'readiness.json'), readiness, { flag: 'wx' });
+await assert.rejects(
+  windowsExecution(process.cwd(), digest, { ...intercept, release: hash('other') }),
+);
 const allocated = {
   mode: spec.mode,
   operator: owner,
@@ -213,11 +312,11 @@ async function send(payload) {
   if (mode === 'render') value.inspection[0].visible = false;
   if (mode === 'contamination') value.inspection[0].concern = 'Another inventory visible';
   if (mode === 'empty') value.answer.claims = [];
-  const text = JSON.stringify(packInventory(value.inspection, value.answer));
+  const text = JSON.stringify(observationFixture(value.inspection, value.answer, model));
   records[id] = { text, answer: value.answer, original: w.input[0] };
   sent.push(id);
 
-  if (mode === 'expired') {
+  if ((selectedFault ?? mode) === 'expired') {
     const t = Date.now() + 11 * 60000;
     Date.now = () => t;
   }
@@ -225,11 +324,14 @@ async function send(payload) {
     const key = (await ledger.accounting()).transactions[0].id;
     write(join(pool, key + '.generate.received'), 'interrupted sealed receipt', { flag: 'wx' });
   }
-  if (mode === 'uncertain') throw Error('test interruption');
+  if ((selectedFault ?? mode) === 'uncertain') {
+    during = false;
+    throw Error('test interruption');
+  }
   const input_tokens =
       mode === 'overrun'
         ? 922001
-        : mode === 'different'
+        : (selectedFault ?? mode) === 'different'
           ? counts.at(-1).input + 1
           : counts.at(-1).input,
     output_tokens = mode === 'modeled' ? w.max_output_tokens : Math.ceil(text.length / 3);
@@ -239,8 +341,10 @@ async function send(payload) {
     model: w.model,
     service_tier: 'default',
     store: false,
-    status: mode === 'truncated' ? 'incomplete' : 'completed',
-    ...(mode === 'truncated' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}),
+    status: (selectedFault ?? mode) === 'truncated' ? 'incomplete' : 'completed',
+    ...((selectedFault ?? mode) === 'truncated'
+      ? { incomplete_details: { reason: 'max_output_tokens' } }
+      : {}),
     error: null,
     max_output_tokens: w.max_output_tokens,
     tools: [],
@@ -312,6 +416,7 @@ async function summarize(t) {
   const snap = await idle(t);
   return {
     phase: snap.phase,
+    coverage: snap.coverage,
     liability: snap.liability,
     budget: snap.budget,
     reason: snap.reason,
@@ -323,18 +428,58 @@ async function summarize(t) {
   };
 }
 if (mode === 'practice') {
-  const { origin, issuePairing } = await researchOperator(process.cwd(), digest, intercept);
-  console.log(
-    'Offline fictional practice only. Open',
-    origin + '/pair',
-    'directly. Press Enter here for a single-use code. Leave the console open. No actual spend or decisions.',
-  );
+  let host = await researchOperator(process.cwd(), digest, intercept);
+  const show = () => console.log(guide, host.origin + '/pair');
+  show();
   const { createInterface } = await import('node:readline');
-  createInterface({ input: process.stdin }).on('line', () =>
-    console.log('Private pairing code', issuePairing()),
-  );
+  const terminal = createInterface({ input: process.stdin });
+  for await (const line of terminal) {
+    const command = line.trim().toLowerCase();
+    try {
+      if (command === '') console.log('Pair within five minutes', host.issuePairing());
+      else if (command === 'status') console.log(control.status(), starts, host.origin + '/pair');
+      else if (command === 'help') show();
+      else if (command === 'code' || command === 'session') {
+        shift += command === 'code' ? 301000 : 9 * 3600000;
+        console.log('Fictional access clock advanced. Press Enter to reconnect.');
+      } else if (command === 'quit' || command === 'reset') {
+        host.server.closeAllConnections();
+        host.server.close();
+        process.exit(command === 'quit' ? 0 : 22);
+      } else if (['restart', 'interrupt', 'invoice', 'fund'].includes(command)) {
+        assert(!control.status().waiting && !during, 'Finish the simulated operation first');
+        if (command === 'fund') {
+          await adjust('fund');
+          console.log('Fictional funding updated. Resume in operator.');
+          continue;
+        }
+        host.server.closeAllConnections();
+        host.server.close();
+        if (command === 'interrupt') interrupt();
+        if (command === 'invoice') await invoiceMismatch();
+        host = await researchOperator(process.cwd(), digest, intercept);
+        show();
+      } else {
+        control.command(command);
+        console.log(control.status());
+      }
+    } catch {
+      console.log('Action unavailable. Check status and help.');
+    }
+  }
 } else if (
-  !['browser', 'truncated', 'cancel', 'expired', 'changed', 'uncertain', 'pagehold'].includes(mode)
+  ![
+    'short',
+    'lapse',
+    'active',
+    'browser',
+    'truncated',
+    'cancel',
+    'expired',
+    'changed',
+    'uncertain',
+    'pagehold',
+  ].includes(mode)
 ) {
   const s = await reopen();
   const authorize = async (change = {}) =>
@@ -494,9 +639,16 @@ async function browser() {
     const shown = await js('return d.body.innerText');
     assert(shown.includes('Intercepted transport'));
     await capture('01-proposal');
+    const enterLimit = async (n) =>
+      js(
+        'const x=d.querySelector(".reference-work input[inputmode=decimal]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(x,"' +
+          n +
+          '");x.dispatchEvent(new Event("input",{bubbles:true}))',
+      );
+    if (mode === 'short') await enterLimit('20.000001');
     if (mode === 'expired')
       await js(
-        'const x=d.querySelector(".reference-work input[type=text]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(x,new Date(Date.now()+600000).toISOString());x.dispatchEvent(new Event("input",{bubbles:true}))',
+        'const x=d.querySelector(".reference-work input[type=datetime-local]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(x,new Date(Date.now()+600000-new Date().getTimezoneOffset()*60000).toISOString().slice(0,-1));x.dispatchEvent(new Event("input",{bubbles:true}))',
       );
     await js('d.querySelectorAll(".reference-work input[type=checkbox]").forEach(x=>x.click())');
     await wait('!b("Authorize bounded study").disabled');
@@ -534,6 +686,71 @@ async function browser() {
       await capture('08-' + stage);
       gates[stage]();
     }
+    async function closeMonitor() {
+      const previous = tab.id;
+      tab = await (
+        await fetch('http://127.0.0.1:' + port + '/json/new?about:blank', { method: 'PUT' })
+      ).json();
+      ws.close();
+      await fetch('http://127.0.0.1:' + port + '/json/close/' + previous);
+      await connect();
+      await pause(350);
+      assert(
+        !(await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()).some(
+          (item) => item.id === previous,
+        ),
+      );
+    }
+    async function barrier(stage) {
+      for (let i = 0; i < 1200 && control.status().waiting !== stage; i++) await pause(100);
+      assert.equal(control.status().waiting, stage);
+    }
+    if (['active', 'short', 'lapse'].includes(mode)) {
+      await barrier('count');
+      await capture('02-running');
+      await closeMonitor();
+      control.command('next');
+      await barrier('generate');
+      assert.deepEqual(starts, ['count', 'generate']);
+      await pair();
+      await wait(see('Reading and settling'));
+      if (mode === 'active') {
+        await closeMonitor();
+        control.command('next');
+        await barrier('count');
+        assert.equal((await ledger.accounting()).transactions[0].state, 'usage');
+        await pair();
+        await click('Pause this study');
+        await click('Confirm pause');
+        await wait(see('pending for this study'));
+        control.command('next');
+        await wait(see('Paused by owner'));
+      } else {
+        control.command(mode);
+        await wait(see('Resume existing authorization') + '||' + see('No automatic retry'));
+      }
+      const paused = await summarize(await reopen());
+      assert.equal(paused.phase, 'paused', JSON.stringify([paused.reason, paused.issue]));
+      if (mode !== 'active') {
+        assert.equal(paused.reason, mode === 'lapse' ? 'funding_expired' : 'insufficient_funding');
+        await capture('15-funding-stop');
+        await adjust('fund');
+        if (mode === 'short') {
+          assert.equal(get('study-grant.json').authorization, 20000001);
+          await enterLimit('23.25');
+          await js('d.querySelector(".reference-work input[type=checkbox]").click()');
+          await click('Approve changed limits and resume');
+        } else await click('Resume existing authorization');
+        await barrier('count');
+        await click('Cancel this study');
+        await click('Confirm permanent cancellation');
+        await wait(see('pending for this study'));
+        control.command('next');
+        await wait(see('Cancelled permanently'));
+      }
+      put('test.json', { mode, starts, paused, sent, activeClosure: true });
+      return;
+    }
     if (mode === 'browser' || mode === 'cancel' || mode === 'changed') {
       await held('count', mode === 'cancel' ? 'cancel' : 'pause');
       await wait(see(mode === 'cancel' ? 'Cancelled permanently' : 'Paused by owner'));
@@ -565,19 +782,7 @@ async function browser() {
         return;
       }
       // A closed monitor and lost browser session must not consume a grant.
-      const previous = tab.id;
-      tab = await (
-        await fetch('http://127.0.0.1:' + port + '/json/new?about:blank', { method: 'PUT' })
-      ).json();
-      ws.close();
-      await fetch('http://127.0.0.1:' + port + '/json/close/' + previous);
-      await connect();
-      await pause(350);
-      assert(
-        !(await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()).some(
-          (item) => item.id === previous,
-        ),
-      );
+      await closeMonitor();
       states.push({ closedAndReopened: true });
       // A fresh private window can discard the prior session cookie.
       // Exercise reconnect explicitly. No grant goes through the browser.
@@ -607,7 +812,7 @@ async function browser() {
       // both the original and the recovered bytes for direct comparison.
       const settledPath = join(root, 'study-1-A-settled.json');
       const original = hash(read(settledPath));
-      renameSync(settledPath, join(root, 'interrupted-copy.json'));
+      interrupt();
       ({
         server,
         origin: base,
@@ -703,10 +908,30 @@ async function browser() {
       );
       await click('Record hold and stop');
       await wait(see('No automatic retry'));
+      await wait(see('Recorded coverage hold'));
       await capture('12-held');
       const first = await ledger.accounting();
       const second = await summarize(await reopen());
       assert.equal(second.phase, 'blocked');
+      assert.equal(second.reason, 'coverage_hold');
+      assert.equal(
+        second.coverage.held['1-2.png'].reason,
+        'Cannot resolve whether the blank page is intentional.',
+      );
+      server.closeAllConnections();
+      server.close();
+      ({
+        server,
+        origin: base,
+        issuePairing,
+      } = await researchOperator(process.cwd(), digest, intercept));
+      await pair();
+      await wait(see('Cannot resolve whether the blank page is intentional.'));
+      await capture('13-reopened');
+      const altered = get('coverage-resolution.json');
+      altered.actions['1-2.png'].reason = 'replacement';
+      write(join(root, 'coverage-resolution.json'), JSON.stringify(altered));
+      assert.equal((await summarize(await reopen())).reason, 'integrity_failure');
       assert.equal(sent.length, 4);
       assert.equal(counts.length, 4);
       assert.deepEqual(first, second.accounting);
@@ -745,18 +970,28 @@ async function browser() {
       await wait('g("msg")?.textContent==="Saved in this study."');
       events.push({ title, edit, saved: i + 1 });
       if (i === 0) {
+        await js(
+          'g("reason").value="unsaved edit";g("reason").dispatchEvent(new Event("input",{bubbles:true}))',
+        );
+        await wait(see('Unsaved changes'));
+        await capture('14-unsaved');
         await rpc('Page.navigate', { url: 'about:blank' });
         await pause(300);
         await go();
         await wait('g("progress")?.textContent.startsWith("1 of ")');
+        assert.equal(await js('return g("reason").value==="unsaved edit"'), false);
       }
     }
     await wait('!b("Finish evidence review").disabled');
     await js('b("Finish evidence review").click()');
     await wait('b("Accept research inventory")');
+    await js('b("Accept research inventory").scrollIntoView({block:"center"})');
     await capture('04-resolved');
     await js('b("Accept research inventory").click()');
     await wait('d.body.innerText.includes("Research inventory accepted")');
+    await js(
+      'd.querySelector(".reference-work h2:last-of-type")?.scrollIntoView({block:"center"});window.scrollTo(0,d.body.scrollHeight)',
+    );
     await capture('05-accepted');
     assert.deepEqual(
       priorSeals,

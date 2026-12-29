@@ -150,3 +150,7 @@ Run the transport and bus proofs with the complete reference-study, engineering-
 ## Operator changes
 
 Apply [operator readiness](docs/OPERATOR_READINESS.md) to all interfaces. Record all consequential states before live use. Run the focused reference proof, operator register test and built fictional browser matrix after material changes. Validate an unchanged scope across reconnection, the four-seal coverage gate, stops during count and generation, terminal failures and exactly-once settlement. Collect independent human task evidence separately. Keep uncovered workflows offline.
+
+## Assisted readers and operator interventions
+
+Follow [observation construction](docs/OBSERVATION_CONSTRUCTION.md) and [operator readiness](docs/OPERATOR_READINESS.md). Exercise the built operator on fresh fictional fixtures. Review behavior changes before updating the LF-normalized surface manifest. Never treat a matching file hash as a human acceptance result. Preserve strict offline gates, historical cases, original receipts and independent authority.

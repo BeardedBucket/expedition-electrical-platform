@@ -3,7 +3,7 @@ import type { ReferenceStudy } from '@expedition/ingestion-runtime';
 
 type Snapshot = ReturnType<ReferenceStudy['snapshot']>;
 const endpoint = '/api/ingestion/research';
-const dollars = (n: number) => '$' + (n / 1e6).toFixed(6);
+import { dollars, allowance, deadline, wallTime, zone } from './study-terms';
 async function contact(data?: object): Promise<Snapshot> {
   const res = await fetch(endpoint, {
     cache: 'no-store',
@@ -129,6 +129,13 @@ export function ReferenceStudies() {
   const [confirmed, confirm] = useState(false);
   const [risk, acceptRisk] = useState(false);
   const [counts, allowCounts] = useState(false);
+  const [badDate, invalidDate] = useState(false);
+  const [dirty, markDirty] = useState(false);
+  const [clock, tick] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => tick(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
   const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
     let active = true,
@@ -164,15 +171,11 @@ export function ReferenceStudies() {
         ...(intent === 'authorize' || intent === 'successor'
           ? {
               authorization: amount
-                ? Number(amount)
+                ? allowance(amount, s.plan.scope.cap)
                 : intent === 'successor'
                   ? s.authorization
                   : s.plan.scope.cap,
-              until: until
-                ? /Z$/.test(until)
-                  ? Date.parse(until)
-                  : null
-                : (s.until ?? Date.parse(s.plan.scope.terms.expires)),
+              until: until ? wallTime(until) : (s.until ?? Date.parse(s.plan.scope.terms.expires)),
             }
           : {}),
         ...(intent === 'authorize' && s.plan.scope.terms.countedRisk
@@ -189,6 +192,7 @@ export function ReferenceStudies() {
       confirm(false);
       changeAmount('');
       changeUntil('');
+      if (intent === 'save') markDirty(false);
       if (intent === 'save')
         frame.current?.contentWindow?.postMessage(
           { type: 'saved', queue: value.queue?.queue },
@@ -203,6 +207,20 @@ export function ReferenceStudies() {
   }
   useEffect(() => {
     const listen = (e: MessageEvent) => {
+      if (
+        e.origin === location.origin &&
+        e.source === frame.current?.contentWindow &&
+        e.data?.queue === s?.queue?.queue &&
+        e.data?.type === 'research-discard'
+      )
+        markDirty(false);
+      if (
+        e.origin === location.origin &&
+        e.source === frame.current?.contentWindow &&
+        e.data?.queue === s?.queue?.queue &&
+        e.data?.type === 'research-dirty'
+      )
+        markDirty(true);
       if (
         e.origin === location.origin &&
         e.source === frame.current?.contentWindow &&
@@ -228,6 +246,13 @@ export function ReferenceStudies() {
       </section>
     );
   const { scope, digest } = s.plan;
+  const requested = amount ? allowance(amount, scope.cap) : (s.authorization ?? scope.cap);
+  const end = until ? wallTime(until) : (s.until ?? Date.parse(scope.terms.expires));
+  const invalid =
+    badDate || !requested || !end || end <= clock || end > Date.parse(scope.terms.expires);
+  const step = s.steps.at(-1);
+  const position = s.liability ?? s.budget;
+  const used = position?.committed ?? s.historical;
   const saved = Object.keys(s.draft?.actions ?? {}).length;
   return (
     <section className="reference-work">
@@ -265,8 +290,8 @@ export function ReferenceStudies() {
           the research inventory. No deadline for review. Expired permission stops new requests.
         </p>
         <p>
-          To defer a future study, leave its plan unauthorized. To change this allowance or expiry,
-          pause first. Changes to documents or models require a new plan.
+          There is no automatic future start. Leave this plan unsigned to do nothing. To change this
+          allowance or expiry, pause first. Changes to documents or models require a new plan.
         </p>
         {scope.terms.installation && <a href="/pair">Reconnect with a new code</a>}
       </section>
@@ -310,6 +335,57 @@ export function ReferenceStudies() {
       </div>
       <section aria-label="Incremental spending">
         <h2>Work and financial status</h2>
+        <p>
+          Historical expenditure{' '}
+          {s.historical === undefined ? 'unknown' : dollars(s.historical - (s.historicalHold ?? 0))}
+          . Outstanding pool liabilities{' '}
+          {position
+            ? dollars(position.held)
+            : s.openingHold === undefined
+              ? 'awaiting check'
+              : dollars(s.openingHold)}
+          . Remaining cumulative capacity{' '}
+          {used === undefined ? 'unknown' : dollars(Math.max(0, scope.limits.lifetime - used))}.
+          Provider billing remains unconfirmed here.
+        </p>
+        <p>
+          Recorded run authorization {dollars(s.authorization ?? 0)}.{' '}
+          {s.phase === 'reading'
+            ? 'Checking permission before each disclosure.'
+            : 'No new operation is running.'}{' '}
+          Maximum cumulative exposure {dollars(scope.limits.lifetime)}.{' '}
+          {step && !step.seal && s.phase === 'reading' ? (
+            <>
+              Current reservation {step.selected === undefined ? 'pending' : dollars(step.selected)}{' '}
+              · strict quote {dollars(step.reserved)}.
+            </>
+          ) : (
+            'Next reservation pending a fresh admission check.'
+          )}
+        </p>
+        {s.phase === 'proposed' && (
+          <p>
+            Eligible funding at opening{' '}
+            {s.openingFunds && s.openingFunds.expires > clock
+              ? dollars(s.openingFunds.available) + ' · expires ' + deadline(s.openingFunds.expires)
+              : 'unknown or expired'}
+            . Checked again before work.
+          </p>
+        )}
+        {s.reason === 'coverage_hold' && s.coverage?.held && (
+          <section>
+            <h3>Recorded coverage hold</h3>
+            {Object.entries(s.coverage.held).map(([name, a]) => (
+              <p key={name}>
+                {s.coverage!.pages[name].model} · page {s.coverage!.pages[name].page} ·{' '}
+                {a.disposition} · {a.reason}{' '}
+                <a href={endpoint + '/' + name} target="_blank" rel="noreferrer">
+                  Inspect saved page
+                </a>
+              </p>
+            ))}
+          </section>
+        )}
         {s.phase === 'blocked' && (
           <p role="alert">
             {s.issue} No automatic retry. Preserve all receipts. Reconcile open charges. No next
@@ -321,10 +397,7 @@ export function ReferenceStudies() {
           remaining limits. Usage at plan rates is not a provider invoice.
         </p>
         {s.until && (
-          <p>
-            Recorded permission expiry {new Date(s.until).toISOString()}. Funding can expire
-            earlier.
-          </p>
+          <p>Recorded permission expiry {deadline(s.until, clock)}. Funding can expire earlier.</p>
         )}
         {s.phase === 'reading' && (
           <p role="status">
@@ -352,8 +425,9 @@ export function ReferenceStudies() {
         {s.budget ? (
           <>
             <p>
-              Last funding check {new Date(s.budget.asOf).toISOString()} · period {s.budget.period}{' '}
-              through {new Date(s.budget.ends).toISOString()}
+              Last funding check {new Date(s.budget.asOf).toLocaleString()} · period{' '}
+              {s.budget.period} · observed eligibility ends{' '}
+              {deadline(Math.min(s.budget.expires, s.budget.ends))}
             </p>
             {!s.liability && (
               <p>
@@ -454,13 +528,12 @@ export function ReferenceStudies() {
         {(s.phase === 'proposed' || (s.phase === 'paused' && s.reason !== 'cancelled')) && (
           <div>
             <label>
-              Run limit in micro-USD (1,000,000 per dollar){' '}
+              Run limit in USD (minimum $0.000001, up to six decimals){' '}
               <input
-                type="number"
-                min="1"
-                max={scope.cap}
+                type="text"
+                inputMode="decimal"
                 value={amount}
-                placeholder={String(s.authorization ?? scope.cap)}
+                placeholder={dollars(s.authorization ?? scope.cap).slice(1)}
                 onChange={(e) => {
                   changeAmount(e.target.value);
                   confirm(false);
@@ -469,18 +542,25 @@ export function ReferenceStudies() {
               />
             </label>
             <label>
-              Exclusive expiry in UTC (end with Z){' '}
+              Stop before local time in {zone()}{' '}
               <input
-                type="text"
+                type="datetime-local"
+                onInput={(e) => invalidDate(e.currentTarget.validity.badInput)}
+                step="0.001"
                 value={until}
-                placeholder={s.until ? new Date(s.until).toISOString() : scope.terms.expires}
                 onChange={(e) => {
+                  invalidDate(e.target.validity.badInput);
                   changeUntil(e.target.value);
                   confirm(false);
                   consent(false);
                 }}
               />
             </label>
+            <p role="status">
+              {invalid
+                ? 'Enter a valid USD limit and an unambiguous future time within this plan. Avoid repeated or skipped clock times.'
+                : 'Proposed limit ' + dollars(requested) + ' · expires ' + deadline(end, clock)}
+            </p>
           </div>
         )}
         {s.phase === 'paused' && s.reason !== 'cancelled' && (
@@ -490,7 +570,9 @@ export function ReferenceStudies() {
               empty to keep the saved limits. A change can increase them only within this plan.
             </p>
             <button
-              disabled={pending || s.reason === 'expired_permission' || !!amount || !!until}
+              disabled={
+                badDate || pending || s.reason === 'expired_permission' || !!amount || !!until
+              }
               onClick={() => void act('resume')}
             >
               Resume existing authorization
@@ -504,7 +586,15 @@ export function ReferenceStudies() {
               I approve the new allowance and expiry for this unchanged work. Prior spending and
               attempts remain in force.
             </label>
-            <button disabled={pending || !successor} onClick={() => void act('successor')}>
+            <button
+              disabled={
+                pending ||
+                !successor ||
+                invalid ||
+                (requested === s.authorization && end === s.until)
+              }
+              onClick={() => void act('successor')}
+            >
               Approve changed limits and resume
             </button>
           </div>
@@ -521,8 +611,8 @@ export function ReferenceStudies() {
         </p>
         <p>
           Included funding only. No paid fallback or retries. Sequential settlement. Shared lifetime
-          ceiling {dollars(scope.limits.lifetime)}. Expires {scope.terms.expires}. Funding periods
-          are checked independently.
+          ceiling {dollars(scope.limits.lifetime)}. Expires{' '}
+          {deadline(Date.parse(scope.terms.expires))}. Funding periods are checked independently.
         </p>
         <table>
           <thead>
@@ -666,7 +756,9 @@ export function ReferenceStudies() {
             </>
           )}
           <button
-            disabled={!confirmed || pending || (!!scope.terms.countedRisk && !(risk && counts))}
+            disabled={
+              invalid || !confirmed || pending || (!!scope.terms.countedRisk && !(risk && counts))
+            }
             onClick={() => void act('authorize')}
           >
             Authorize bounded study
@@ -682,8 +774,12 @@ export function ReferenceStudies() {
       {s.phase === 'review' && s.queue && (
         <>
           <p>
+            {dirty && (
+              <strong>Unsaved changes. Save or reload the saved state before finishing. </strong>
+            )}
             {saved} / {s.queue.pending} decisions saved. Inspect the original before confirming each
-            interpretation. Save before leaving. Finishing locks the saved decisions for scoring.
+            interpretation. Saving keeps an editable private draft. Leaving loses unsaved edits.
+            Save before leaving. Finishing locks the saved decisions for scoring.
           </p>
           <iframe
             title="Consolidated research review"
@@ -698,7 +794,7 @@ export function ReferenceStudies() {
             style={{ width: '100%', height: '76vh', border: '1px solid #cedbe0' }}
           />
           <button
-            disabled={pending || saved !== s.queue.pending}
+            disabled={dirty || pending || saved !== s.queue.pending}
             onClick={() => void act('review', s.draft)}
           >
             Finish evidence review

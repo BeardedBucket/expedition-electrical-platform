@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve, relative } from 'node:path';
 import { it, expect } from 'vitest';
@@ -30,4 +31,41 @@ it('requires a release inventory for operator surfaces including read-only and e
     'read-only inspection',
   ])
     expect(interventions).toContain(risk);
+});
+
+it('requires reinspection for changed intervention behavior even at unchanged paths', () => {
+  const root = process.cwd();
+  // LF normalization is only for this change detector. Never normalize
+  // transport, executable, decision or authority hashes.
+  function collect(name: string): string[] {
+    return readdirSync(resolve(root, name), { withFileTypes: true }).flatMap((e) => {
+      const file = name + '/' + e.name;
+      if (e.isDirectory())
+        return ['node_modules', 'dist', 'coverage', 'tests', 'build'].includes(e.name)
+          ? []
+          : collect(file);
+      return !/\.test\./.test(file) && /\.(?:tsx?|mjs|html|css)$/.test(e.name) ? [file] : [];
+    });
+  }
+  const members = [
+    ...collect('apps'),
+    'scripts/reference_queue.html',
+    'scripts/reference-practice.mjs',
+    'scripts/reference-browser.mjs',
+    'scripts/Start-ReferencePractice.ps1',
+    'scripts/reference_service.py',
+    'packages/ingestion-runtime/src/reference-coordinator.ts',
+    'packages/ingestion-runtime/src/reference-execution.ts',
+    'packages/ingestion-runtime/src/workload-control.ts',
+  ];
+  const pending = Object.fromEntries(
+    members.sort().map((name) => [
+      name,
+      createHash('sha256')
+        .update(readFileSync(resolve(root, name), 'utf8').replaceAll('\r\n', '\n'))
+        .digest('hex'),
+    ]),
+  );
+  const accepted = JSON.parse(readFileSync(resolve(root, 'docs/operator-inventory.json'), 'utf8'));
+  expect(pending).toEqual(accepted);
 });

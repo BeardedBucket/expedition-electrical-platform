@@ -198,7 +198,8 @@
     <footer>
       <label>Reviewer <input id="who" /></label
       ><label>Measured seconds <input type="number" min="0" id="seconds" /></label
-      ><label>Measured cost in micro-USD <input type="number" min="0" id="cost" /></label
+      ><label
+        >Measured cost in USD (up to six decimals) <input inputmode="decimal" id="cost" /></label
       ><label>Measurement basis <input id="basis" placeholder="Unknown if blank" /></label>
       <label>Resume this queue <input type="file" id="resume" accept=".json" /></label
       ><button id="export">Export research decisions</button>
@@ -409,9 +410,33 @@
         };
       }
       el('page').onchange = () => show(Number(el('page').value));
-      el('prev').onclick = () => openRow(index - 1);
-      el('next').onclick = () => openRow(index + 1);
-      el('list').onchange = () => openRow(el('list').selectedIndex);
+      let dirty = false,
+        saving = false;
+      const move = (i) => {
+        if (saving || (dirty && !confirm('Discard the unsaved changes on this finding?'))) {
+          el('list').selectedIndex = index;
+          return;
+        }
+        dirty = false;
+        if (window.parent !== window)
+          window.parent.postMessage(
+            { type: 'research-discard', queue: data.digest },
+            location.origin,
+          );
+        openRow(i);
+      };
+      document.addEventListener('input', (event) => {
+        if (['list', 'page'].includes(event.target.id)) return;
+        dirty = true;
+        if (window.parent !== window)
+          window.parent.postMessage(
+            { type: 'research-dirty', queue: data.digest },
+            location.origin,
+          );
+      });
+      el('prev').onclick = () => move(index - 1);
+      el('next').onclick = () => move(index + 1);
+      el('list').onchange = () => move(el('list').selectedIndex);
       function scale(x) {
         zoom = Math.max(1, Math.min(5, x));
         el('sheet').style.width = zoom * 100 + '%';
@@ -448,6 +473,7 @@
           return warn(
             'Hold uncertain or out-of-scope evidence, or correct the interpretation with evidence.',
           );
+        dirty = false;
         actions[keys[index]] = {
           action,
           reason,
@@ -457,6 +483,8 @@
         progress();
         if (window.parent !== window) {
           el('save').disabled = true;
+          saving = true;
+          document.body.inert = true;
           window.parent.postMessage(
             { type: 'research-draft', queue: data.digest, actions },
             location.origin,
@@ -486,7 +514,8 @@
               throw Error();
           Object.assign(actions, saved.actions);
           el('seconds').value = saved.effort?.seconds ?? '';
-          el('cost').value = saved.effort?.micro_usd ?? '';
+          el('cost').value =
+            saved.effort?.micro_usd == null ? '' : (saved.effort.micro_usd / 1e6).toFixed(6);
           el('basis').value = saved.effort?.basis ?? '';
           openRow(
             Math.max(
@@ -505,9 +534,15 @@
           el('msg').textContent = 'Enter the reviewer identity.';
           return;
         }
+        const money = el('cost').value;
+        if (money && !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,6})?$/.test(money)) {
+          el('msg').textContent = 'Check USD amount. Use up to six decimals.';
+          return;
+        }
+        const [whole, fraction = ''] = money.split('.');
         const effort = {
           seconds: get('seconds'),
-          micro_usd: get('cost'),
+          micro_usd: money ? Number(whole + fraction.padEnd(6, '0')) : null,
           basis: el('basis').value.trim() || 'unmeasured',
         };
         const doc = { reviewer, effort, actions, queue: data.digest };
@@ -551,6 +586,8 @@
             );
           }
           if (e.data.type === 'saved') {
+            saving = false;
+            document.body.inert = false;
             el('save').disabled = false;
             el('msg').textContent = 'Saved in this study.';
           }

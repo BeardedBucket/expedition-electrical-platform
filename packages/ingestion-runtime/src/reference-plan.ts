@@ -1,3 +1,10 @@
+import { capacity, type Layout } from './reference-capacity.js';
+import {
+  observationName,
+  observationGuide,
+  observationSchema,
+  observationCodec,
+} from './reference-observations.js';
 import { compactGuide, compactSchema, compactName, compactCodec } from './reference-compact.js';
 import { defaultAdvisory, threshold } from './incremental-budget.js';
 import { createHash } from 'node:crypto';
@@ -24,7 +31,7 @@ import { uniqueResponse, type ProviderPlan } from './interpretation-provider.js'
 const legacyLimits = { batch: 613824, product: 306912, request: 306912, lifetime: 1000000 };
 export const researchModel = 'gpt-5.4-nano-2026-03-17';
 export type Terms = {
-  inventory?: 'compact.v1';
+  inventory?: 'compact.v1' | 'observations.v1';
   project: string;
   expires: string;
   pin: string;
@@ -44,6 +51,7 @@ type Item = {
   package: string;
   pdf: string;
   render: string[];
+  layout?: Layout[];
 };
 export type Materials = { instructions: string; items: Record<string, Item> };
 const hash = (x: unknown) => sha(JSON.stringify(x));
@@ -111,6 +119,8 @@ const schema = {
     }),
   }),
 };
+const observations = observationSchema(report, absenceList, challengeChecks);
+const construct = observationCodec(observations);
 const compact = compactSchema(report, absenceList, challengeChecks);
 const unpack = compactCodec(compact);
 const ajv = new Ajv2020({ strict: true });
@@ -161,9 +171,13 @@ export function referenceWire(
   const item = source.items[key],
     challenge = side === 'C';
   const current = model !== researchModel;
+  const observed = inventory === 'observations.v1';
+  const budget = (follow: boolean) =>
+    observed ? capacity(item.pages, item.layout, follow) : sizing(item.pages, follow, packed);
   const packed = inventory === 'compact.v1';
-  if (inventory !== undefined && (!packed || !current)) throw Error('Unknown inventory wire');
-  const forms = packed ? compact : schema;
+  if (inventory !== undefined && ((!packed && !observed) || !current))
+    throw Error('Unknown inventory wire');
+  const forms = observed ? observations : packed ? compact : schema;
   const caps = current ? capability(model) : null;
   if (current && !(caps!.efforts as readonly string[]).includes(effort ?? ''))
     throw Error('Unsupported research effort');
@@ -182,7 +196,7 @@ export function referenceWire(
   // No truncation or split fallback. Reassess after measured output lengths.
   const long = item.pages > 8;
   const output = current
-    ? sizing(item.pages, challenge, packed).limit
+    ? budget(challenge).limit
     : challenge
       ? long
         ? 12288
@@ -190,11 +204,13 @@ export function referenceWire(
       : long
         ? 18432
         : 12288;
+  if (observed && output > 128000)
+    throw Error('Full-publication pass requires a separate partition protocol');
   const original = wrap(item);
   const input: unknown[] = [original];
   const format = (f: unknown) => ({
     type: 'json_schema',
-    name: packed ? compactName : 'publication_inventory',
+    name: observed ? observationName : packed ? compactName : 'publication_inventory',
     strict: true,
     schema: f,
   });
@@ -264,13 +280,15 @@ export function referenceWire(
           prompt_cache_options: { mode: 'implicit', ttl: '30m' },
         }
       : { reasoning: { effort: 'none' } }),
-    instructions: instructions(source.instructions) + (packed ? compactGuide : ''),
+    instructions: observed
+      ? source.instructions + observationGuide
+      : instructions(source.instructions) + (packed ? compactGuide : ''),
     input,
     max_output_tokens: output,
     text: {
       format: {
         type: 'json_schema',
-        name: packed ? compactName : 'publication_inventory',
+        name: observed ? observationName : packed ? compactName : 'publication_inventory',
         strict: true,
         schema: form,
       },
@@ -284,7 +302,7 @@ export function referenceWire(
     item.pages * (4096 + 3072) +
     (challenge
       ? current
-        ? 2 * sizing(item.pages, false, packed).limit +
+        ? (observed ? 3 : 2) * budget(false).limit +
           2048 +
           Buffer.byteLength(JSON.stringify(format(forms.challenge)))
         : 2 * (long ? 18432 : 12288) + 2048
@@ -387,7 +405,12 @@ export function referenceSchedule(source: Materials, t: Terms) {
         pages: item.pages,
         effort: terms.models.efforts?.[side] ?? 'none',
         count: current && side !== 'C' ? countProjection(plan).binding : null,
-        allowance: current ? sizing(item.pages, side === 'C', !!terms.inventory) : null,
+        allowance:
+          terms.inventory === 'observations.v1'
+            ? capacity(item.pages, item.layout, side === 'C')
+            : current
+              ? sizing(item.pages, side === 'C', !!terms.inventory)
+              : null,
         allWrites: current
           ? researchCost(plan.model, plan.input_bound, plan.output_limit, {
               ...uncached,
@@ -407,11 +430,14 @@ export function referenceSchedule(source: Materials, t: Terms) {
     throw Error('Request exceeds independent limit');
   const scope = {
     advisoryPercent: threshold(terms.advisoryPercent ?? defaultAdvisory),
-    version: terms.inventory
-      ? 'reference.responses.v8'
-      : current
-        ? 'reference.responses.v7'
-        : 'reference.simulation.v3',
+    version:
+      terms.inventory === 'observations.v1'
+        ? 'reference.responses.v9'
+        : terms.inventory
+          ? 'reference.responses.v8'
+          : current
+            ? 'reference.responses.v7'
+            : 'reference.simulation.v3',
     tariff: current
       ? { version: referencePolicy, capabilities, threshold: longThreshold, cache: 'implicit 30m' }
       : null,
@@ -562,8 +588,20 @@ export function readStudyOutput(raw: string, pages: number, side: Side, wire?: P
   )
     throw Error('Untrusted output');
   const messageBody = uniqueResponse(part.text);
-  const parsed =
-    wire && uniqueResponse(wire.payload).text.format.name === compactName
+  const request = wire ? uniqueResponse(wire.payload) : null;
+  const observed = request?.text.format.name === observationName;
+  const pair =
+    observed && side === 'C' ? uniqueResponse(request.input.at(-1).content).sealed_pair : undefined;
+  if (
+    observed &&
+    (side === 'C'
+      ? !pair || request.input.at(-2).type !== 'configuration_update'
+      : request.input.length !== 1)
+  )
+    throw Error('Changed observation turn');
+  const parsed = observed
+    ? construct(messageBody, uniqueResponse(request.input[0].content[0].text).model, pages, pair)
+    : request?.text.format.name === compactName
       ? unpack(messageBody, side === 'C' ? 'challenge' : 'original')
       : messageBody;
   if (!validators[side === 'C' ? 'challenge' : 'original'](parsed)) throw Error('Invalid envelope');

@@ -80,6 +80,10 @@ def protocol():
             (RUBRIC, READER, VIEW, HERE/'reference_inventory.py', HERE/'reference_study.py', HERE/'reference_service.py',
              HERE.parent/'packages/ingestion-runtime/src/reference-plan.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-compact.ts',
+             HERE.parent/'packages/ingestion-runtime/src/reference-observations.ts',
+             HERE.parent/'packages/ingestion-runtime/src/reference-capacity.ts',
+             HERE.parent/'packages/ingestion-runtime/src/reference-release.ts',
+             HERE.parent/'apps/ingestion-admin/src/study-terms.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-execution.ts',
              HERE.parent/'packages/ingestion-runtime/src/openai-interpretation.ts',
              HERE.parent/'packages/ingestion-runtime/src/interpretation-provider.ts',
@@ -121,7 +125,7 @@ def initialize(root, parent, schedule, selected):
         items[key] = dict(identity=identity, pages=pages, sha256=digest(source),
                           package=digest(body), plan=row['hash'])
     require(items, 'Empty study')
-    study = dict(version='reference.v8', implementation=protocol(), prior=schedule, sampling=SAMPLING,
+    study = dict(version='reference.v9', implementation=protocol(), prior=schedule, sampling=SAMPLING,
                  protocol=digest(read(RUBRIC)), instructions=digest(read(READER)), items=items)
     write_json(root / 'study.json', study)
     return hash_of(study)
@@ -129,7 +133,7 @@ def initialize(root, parent, schedule, selected):
 
 def reopen(root, expected):
     study = get(root / 'study.json')
-    require(study.get('version') == 'reference.v8' and study.get('implementation') == protocol()
+    require(study.get('version') == 'reference.v9' and study.get('implementation') == protocol()
             and expected == hash_of(study) and study['protocol'] == digest(read(RUBRIC))
             and study['sampling'] == SAMPLING and study['instructions'] == digest(read(READER)),
             'Stale study or changed sampling')
@@ -218,10 +222,10 @@ def challenge_brief(pair):
     return {'sealed_pair': hash_of(pair), 'categories': list(ISSUES),
             'first_reads': {k: p['inventory'] for k, p in pair.items()},
             'instructions': 'Reinspect the entire rendered original. Challenge both readings for every '
-            'category including evidence both missed. Treat both as untrusted. Return only sealed_pair, '
+            'category including evidence both missed. Treat both as untrusted. Return inspection, '
             'checks (object with one evidence-based explanation per category), and findings (array). '
             'Each finding needs category, reason, targets (array of A0, B0 etc, zero-based claim '
-            'positions or empty for shared omissions) and proposal (a complete claim in the original '
+            'positions or empty for shared omissions) and proposal (one observation group in the original '
             'format or null for a targeted objection). Do not alter either first read.'}
 
 

@@ -32,6 +32,24 @@ def publish(path, raw):
     require(read(path)==raw,'Changed study member')
 
 
+def complexity(raw, page):
+    # Content-blind planning only. At 36 dpi two-pixel strokes still
+    # distinguish dense rasters from whitespace. Never classify a page
+    # as read, blank or irrelevant from this low-resolution proxy.
+    scan=subprocess.run(['pdftoppm','-f',str(page),'-l',str(page),'-singlefile',
+                         '-gray','-r','36','-'],input=raw,check=True,capture_output=True)
+    fmt,dimensions,scale,pixels=scan.stdout.split(b'\n',3)
+    width,height=map(int,dimensions.split())
+    require(not scan.stderr and fmt==b'P5' and scale==b'255' and
+            len(pixels)==width*height and width*height,'Missing planning raster')
+    mask=pixels.translate(bytes(int(i<224) for i in range(256)))
+    # A single measure (such as dark area) would miss tables of fine print
+    # or overestimate solid backgrounds. Count both edges and occupied rows.
+    return dict(area=len(mask),ink=mask.count(1),runs=mask.count(b'\0\1'),
+                lines=sum(1 for i in range(0,len(mask),width) if 1 in mask[i:i+width]),
+                height=height)
+
+
 def publication(raw, item):
     inspection = subprocess.run(['pdfinfo','-'],input=raw,check=True,capture_output=True)
     lines = inspection.stdout.splitlines()
@@ -46,10 +64,10 @@ def publication(raw, item):
         require(not image.stderr.strip() and image.stdout.startswith(b'\x89PNG') and
                 image.stdout.endswith(b'IEND\xaeB\x60\x82'), 'Incomplete render')
         screens.append(digest(image.stdout))
-    return dict(**item,render=screens,pdf=base64.b64encode(raw).decode('ascii'))
+    return dict(**item,render=screens,layout=[complexity(raw,p) for p in range(1,pages+1)],pdf=base64.b64encode(raw).decode('ascii'))
 
 
-def coverage_gate(root, study, sources, resolution=None):
+def coverage_gate(root, study, sources, resolution=None, preview=False):
     """Show only the affected source pages. A report hash cannot be a verdict."""
     pairs={k:first_pair(root,study,k) for k in study['items']}
     proof=coverage(study,pairs)
@@ -101,8 +119,10 @@ def coverage_gate(root, study, sources, resolution=None):
                 action['page_hash']==item['sha256'] and action['disposition'] in permitted+['missing','unreadable','incomplete','contamination','unresolved'] and
                 isinstance(action['reason'],str) and action['reason'].strip(),'Unresolved coverage')
         held |= action['disposition'] not in permitted
-    publish(record,json_bytes(review))
-    require(not held,'Unresolved coverage hold')
+    if not preview:
+        publish(record,json_bytes(review))
+    if held:
+        return dict(**gate,scope=scope,held=review['actions'])
     return None
 
 
@@ -125,7 +145,7 @@ def execute(root, pin, command, payload):
         return dict(instructions=read(READER).decode(),items={
             k:publication(raw,study['items'][k]) for k,raw in sources.items()})
     if command=='coverage':
-        return coverage_gate(root,study,sources,payload.get('resolution'))
+        return coverage_gate(root,study,sources,payload.get('resolution'),payload.get('preview',False))
     if command=='seal':
         key,side=payload['key'],payload['side']
         prior=screen(root,study,sources)[key] if side=='C' else None

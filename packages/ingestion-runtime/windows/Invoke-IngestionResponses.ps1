@@ -130,7 +130,7 @@ function Confirm-AccountingTicket($ledger,$packet){
      $wire.service_tier -cne 'default' -or $wire.store -ne $false -or $wire.stream -ne $false -or
      $wire.input[0].content[1].detail -cne 'high' -or $wire.input[0].content[1].type -cne 'input_file' -or
      $wire.truncation -cne 'disabled' -or $wire.tools -or $wire.previous_response_id -or $wire.conversation -or
-     $wire.text.format.name -cne 'publication_inventory_compact_v1' -or $wire.text.format.strict -ne $true -or
+     $wire.text.format.name -cne 'publication_observations_v1' -or $wire.text.format.strict -ne $true -or
      $wire.max_output_tokens -isnot [long] -or $wire.max_output_tokens -lt 1 -or $wire.max_output_tokens -gt 128000 -or
      [Text.Encoding]::UTF8.GetByteCount($packet.payload) -gt 33554432){return $false}
    if ($wire.model -ceq 'gpt-6.2-sol'){
@@ -140,7 +140,7 @@ function Confirm-AccountingTicket($ledger,$packet){
      $change=$wire.input[-2]
      if ($wire.model -cne 'gpt-6.3-astra' -or $wire.input.Count -lt 5 -or
        $wire.input[-3].phase -cne 'final_answer' -or $change.type -cne 'configuration_update' -or
-       $change.reasoning.effort -cne 'xhigh' -or $change.text.format.strict -ne $true -or
+       $change.text.format.name -cne 'publication_observations_v1' -or $change.reasoning.effort -cne 'xhigh' -or $change.text.format.strict -ne $true -or
        $wire.input[-1].role -cne 'user'){return $false}
    }
  }
@@ -247,6 +247,10 @@ function Invoke-StudyWorker {
  }
  $path=Join-Path $pool ($operation+'.'+$packet.stage)
  $permit=ConvertFrom-Json -InputObject (Read-StudyFile ($path+'.authority') $packet.authorization)
+ $release=ConvertFrom-Json -InputObject (Read-StudyFile (Join-Path $pool 'readiness.json') $permit.release) -Depth 100
+ if($release.version -cne 'offline.release.v1' -or $release.release.mode -cne $mode -or
+    $release.release.scope -cne $permit.scope -or $release.release.configuration -cne $permit.configuration -or
+    $release.release.expires -ne $packet.expires){throw 'Invalid offline readiness witness'}
  $spec=ConvertFrom-Json -InputObject (Read-StudyFile (Join-Path $pool 'installation.json') $permit.configuration)
  $f=ConvertFrom-Json -InputObject (Read-StudyFile (Join-Path $pool 'allocation.json') $permit.allocation)
  $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()

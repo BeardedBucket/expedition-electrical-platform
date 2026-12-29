@@ -199,3 +199,7 @@ Private Evidence Backup, Disaster Recovery and Restoration Verification remains 
 ## Standing operator release gate
 
 Apply [operator readiness](OPERATOR_READINESS.md) across all future milestones. Require advance explanation, isolated built proof and independent human task evidence on every new or materially changed state. Keep outstanding routes offline. Reuse unchanged evidence without repeat consent. PR #91 stays incomplete. The exhausted original first read, its payment obligation and zero new authority survive the compact successor. Independent discovery must still be sealed and scored before Publication-First Product Family Ingestion and Consolidated Review. Backup development stays separate.
+
+## Observation construction and offline practice
+
+[Deterministic record construction](OBSERVATION_CONSTRUCTION.md) is permanent across assisted ingestion, discovery and publication-first families. PR #91 remains incomplete. Exercise v9 privately and require independent human task evidence before any separately authorized live study. Preserve the exhausted attempt, debit, protected engineering history and blind closure. Publication-First Product Family Ingestion and Consolidated Review immediately follows sealed and scored independent discovery. System Alternatives and Trade-off Exploration follows PR #91. Backup work is independent.
