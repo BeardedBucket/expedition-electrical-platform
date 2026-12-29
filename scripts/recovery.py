@@ -152,8 +152,13 @@ def scan(root, revision, exclusions=(), inventory=False):
                 omitted.append([path, 'separate-custody' if path not in exclusions else 'current-output', None])
                 continue
             reason = omit
-            if ent.name in ('.git', 'node_modules', '__pycache__', 'isolated-test-profile'):
+            if ent.name in ('.git', '__pycache__', 'isolated-test-profile'):
                 reason = reason or ent.name
+            # Private historical runtimes can ship pinned native dependencies
+            # under this same name. Only checkout installs are reproducible
+            # from the project's dependency lock and build procedure.
+            if path.startswith('repository/') and ent.name == 'node_modules':
+                reason = reason or 'node_modules'
             if path.startswith('repository/') and ent.name in ('dist', '.vite', 'coverage'):
                 reason = 'build'
             if ent.is_dir(follow_symlinks=False):

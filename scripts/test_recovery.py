@@ -85,6 +85,16 @@ class RecoveryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             scan(self.source, {})
 
+    def test_portable_runtime_is_evidence(self):
+        for folder in ('repository', 'retained', 'portable/runtime'):
+            modules = self.source / folder / 'node_modules'
+            modules.mkdir(parents=True)
+            (modules / 'native.node').write_bytes(b'non-interchangeable')
+        view = scan(self.source, {}, inventory=True)
+        self.assertEqual([f['path'] for f in view['files'] if f['path'].endswith('.node')],
+                         ['portable/runtime/node_modules/native.node', 'retained/node_modules/native.node'])
+        self.assertEqual([f[0] for f in view['excluded']], ['repository/node_modules/native.node'])
+
     def test_exclusions(self):
         for private in ('secrets', 'blind-answer-key', 'expected-answers.json'):
             (self.source / private).mkdir()
