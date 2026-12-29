@@ -226,11 +226,22 @@ export function ReferenceStudies() {
         <strong>
           {scope.terms.mode === 'simulation'
             ? 'Offline simulation · fictional evidence'
-            : 'Included-only research · OpenAI Responses'}
+            : scope.terms.mode === 'intercepted'
+              ? 'Intercepted transport · fictional evidence'
+              : 'Included-only research · OpenAI Responses'}
         </strong>{' '}
         · Research decisions grant no product authority.
       </p>
       {error && <p role="alert">{error}</p>}
+      {scope.terms.installation && (
+        <p>
+          Windows operator {scope.terms.installation.operator} · project {scope.terms.project}.{' '}
+          {scope.terms.counting
+            ? 'One count and one generation per task. Counting discloses the original and continuation.'
+            : 'Strict maximum. Generation only.'}{' '}
+          No retries. Reopening this installation can continue authorized work.
+        </p>
+      )}
       <div className="accounting-grid">
         <div>
           Stage

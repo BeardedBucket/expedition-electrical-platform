@@ -888,6 +888,7 @@ export function evaluateInstalledCircuits(
       status: PassportStatus,
       message: string,
       inputs: unknown = null,
+      extraEvidence: string[] = [],
     ) => {
       states.push(
         decide(
@@ -896,7 +897,7 @@ export function evaluateInstalledCircuits(
           'installed_circuit',
           message,
           inputs,
-          ids,
+          extraEvidence.length ? [...ids, ...extraEvidence] : ids,
           [circuit.assumption_id],
         ),
       );
@@ -1020,21 +1021,56 @@ export function evaluateInstalledCircuits(
     // Legacy applications carried one combined rating. Protection-first policy
     // additionally requires a separately identified nameplate rating.
     const ratedOcpd = a?.nominal_a ?? a?.continuous_a;
+    // The exact reviewed pole and domain marking answer only which
+    // electrical domain is documented. Do not turn a nominal marking
+    // into a continuous envelope, working voltage or interruption proof.
+    const domainFacts: string[] = [];
+    const markings =
+      topology.published_domain_basis === 'logical-domain-evidence.v1' &&
+      !spec &&
+      authored?.use === 'primary' &&
+      external &&
+      (role === 'fuse' || role === 'breaker') &&
+      authored.domains.includes(domain)
+        ? protectionPublicationObservations(owned, 'protection.voltage_rating', domain, []).filter(
+            (f) =>
+              f.basis === 'nominal' &&
+              f.normalized.unit === 'V' &&
+              typeof f.normalized.value === 'number' &&
+              f.normalized.value > 0 &&
+              !f.conditions.length &&
+              !f.unresolved_conditions.length &&
+              consume(
+                owned,
+                'engineering_profile.source_specification.facts.' + f.id,
+                f,
+                domainFacts,
+              ),
+          )
+        : [];
+    const domainOnly = markings.length === 1;
     const sourceDeclaresDomain =
       spec && spec.kind !== 'fuse_holder' && spec.applications.some((row) => row.domain === domain);
     check(
       'domain',
       compare(
         from.kind === to.kind && !(authored && !authored.domains.includes(domain))
-          ? rows.length
+          ? rows.length || domainOnly
             ? true
             : profiles.length && !sourceDeclaresDomain
               ? false
               : undefined
           : false,
       ),
-      'An applicable rating in the installed electrical domain is required.',
-      { domain, published_domains: profiles.map((p) => p.domain) },
+      domainOnly
+        ? 'The exact external pole has a published rating in this electrical domain. Installed voltage, current, fault and directional limits remain independent.'
+        : 'An applicable rating in the installed electrical domain is required.',
+      {
+        domain,
+        published_domains: domainOnly ? [domain] : profiles.map((p) => p.domain),
+        ...(domainOnly ? { nominal_fact_id: markings[0]!.id } : {}),
+      },
+      domainOnly ? domainFacts : [],
     );
     const volts = circuit.working_voltage_v;
     const upstreamConverters = supply.edge_ids

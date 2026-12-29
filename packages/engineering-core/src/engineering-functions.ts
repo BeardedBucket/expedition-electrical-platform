@@ -289,6 +289,8 @@ export interface FunctionalEngineeringContext {
   headroom_preferences?: OperatingHeadroomPreference[];
   operating_point?: 'electrical-operating-point.v1';
   nameplate_binding?: 'battery-nameplate-reference.v1';
+  /** Explicit replay selector for nominal battery interface checks only. */
+  battery_interface_basis?: 'battery-interface-voltage.v1';
   duty_binding?: 'functional-rating-duty.v1' | 'functional-rating-duty.v2';
   decision_basis?:
     | typeof functionalDecisionBasis

@@ -1,6 +1,6 @@
 # Windows-only ingestion backend worker. No HTTP listener, profile, credential
 # argument, environment key or persistence. Only sanitized results go to stdout.
-param([Parameter(Mandatory=$true)][ValidateSet('Status','Execute','RehearseResearch')][string]$Action)
+param([Parameter(Mandatory=$true)][ValidateSet('Status','Execute','RehearseResearch','ExecuteStudy','InterceptStudy')][string]$Action)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $WarningPreference='SilentlyContinue'
@@ -25,7 +25,7 @@ function Confirm-AccountingTicket($ledger,$packet){
  $key=[string]$packet.ticket.key
  $attempt=[int]$packet.ticket.attempt
  if ($key -cnotmatch '^[0-9a-f]{64}$' -or $attempt -ne 0 -or
-     $packet.intent -cnotin @('reserved.responses.v2','reserved.publication.v1','simulation.research.v3') -or
+     $packet.intent -cnotin @('reserved.responses.v2','reserved.publication.v1','simulation.research.v3','included.research.v1','intercepted.research.v1') -or
      [long]$packet.expires -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {return $false}
  $ticket=$packet.ticket
  if ($ticket.reservation -notmatch '^[1-9][0-9]*$' -or $ticket.dispatch -notmatch '^[1-9][0-9]*$' -or
@@ -45,7 +45,7 @@ function Confirm-AccountingTicket($ledger,$packet){
      $claim.plan -cne $entry.plan -or $claim.pricing -cne $entry.pricing -or $entry.permission -cnotmatch '^[0-9a-f]{64}$' -or
      $entry.payload_sha256 -cne $hash -or $claim.payload_sha256 -cne $hash -or $claim.attempt -ne 0 -or $entry.attempt -ne 0 -or
      $entry.expires -ne $packet.expires -or $entry.output_limit -ne $wire.max_output_tokens -or
-     ($packet.intent -cne 'simulation.research.v3' -and ($entry.basis -cne 'context_fallback' -or $entry.period -cne [DateTime]::UtcNow.ToString('yyyy-MM',[Globalization.CultureInfo]::InvariantCulture)))) {return $false}
+     ($packet.intent -cnotlike '*.research.*' -and ($entry.basis -cne 'context_fallback' -or $entry.period -cne [DateTime]::UtcNow.ToString('yyyy-MM',[Globalization.CultureInfo]::InvariantCulture)))) {return $false}
  if($packet.intent -ceq 'reserved.publication.v1'){
    # The new path requires the exact successor seal, pricing and plan.
    # It cannot consume an excerpt claim or an unmigrated installation.
@@ -55,7 +55,13 @@ function Confirm-AccountingTicket($ledger,$packet){
        ((Get-Item -Force -LiteralPath $prefix).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
        (Get-FileHash -LiteralPath $prefix -Algorithm SHA256).Hash.ToLowerInvariant() -cne $packet.seal){return $false}
  }
- if($packet.intent -ceq 'simulation.research.v3'){
+ if($packet.intent -clike '*.research.*'){
+   if($Action -ceq 'RehearseResearch'){
+     if($packet.intent -cne 'simulation.research.v3' -or $entry.research.channel){return $false}
+   }elseif($Action -cnotin @('InterceptStudy','ExecuteStudy') -or
+      $entry.research.channel -cne $mode -or $entry.run -cne (Get-StudyDigest $permit.scope) -or
+      $claim.funding.until -ne $packet.until -or $entry.research.PSObject.Properties['count'].Value.digest -cne $saved.PSObject.Properties['count'].Value -or
+      $claim.funding.funds.available -gt $f.available -or $claim.funding.funds.expires -ne $f.expires){return $false}
    # A grant is not a funding observation. Require both admissions, and
    # enforce the fresh dispatch period instead of using the UTC month.
    $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -89,7 +95,7 @@ function Confirm-AccountingTicket($ledger,$packet){
      $rc=$risk.receipt
      if ($risk.policy -cne 'provider-counted.30m.v1' -or $risk.percent -isnot [long] -or $risk.percent -lt 0 -or
          $rc.scope.task -cne $entry.plan -or $rc.scope.expires -ne $entry.expires -or
-         $rc.at -lt $rc.scope.start -or $rc.at -gt $reservation.time -or $rc.simulation -ne $true -or
+         $rc.at -lt $rc.scope.start -or $rc.at -gt $reservation.time -or $rc.simulation -ne ($Action -cne 'ExecuteStudy') -or $rc.channel -cne $entry.research.channel -or
          $rc.binding.generation_sha256 -cne $hash -or $rc.binding.model -cne $wire.model -or
          $rc.binding.output -ne $wire.max_output_tokens -or $rc.binding.policy -cne $entry.research.version -or
          $rc.input -ne $entry.research.count.input -or $rc.digest -cne $entry.research.count.digest -or
@@ -105,7 +111,7 @@ function Confirm-AccountingTicket($ledger,$packet){
    }
    # This additional defense accepts only the pinned research contract.
    # The two established production intents still require their own rates.
-   if ($Action -cne 'RehearseResearch' -or $entry.plan -cne $packet.plan -or
+   if ($entry.plan -cne $packet.plan -or
      $entry.research.version -cne 'research.standard.2026-12-28.v2' -or
      $entry.research.model -cne $wire.model -or $entry.basis -cne $expectedBasis -or
      # Mirror the versioned capability table independently at the process boundary.
@@ -202,6 +208,97 @@ function Invoke-IngestionWorker {
   if (((Get-Item -LiteralPath $ledger -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {return 'unavailable'}
  }
  if (-not (Confirm-AccountingTicket $ledger $packet)) {return 'unavailable'}
+ return Send-IngestionResponse $packet $document $source ''
+}
+function Get-StudyDigest([string]$text) {
+ return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text))).ToLowerInvariant()
+}
+function Read-StudyFile([string]$path,[string]$digest){
+ $item=Get-Item -Force -LiteralPath $path
+ if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Redirected study file'}
+ $text=[IO.File]::ReadAllText($path)
+ if ($digest -and (Get-StudyDigest $text) -cne $digest){throw 'Stale research authority'}
+ return $text
+}
+function Invoke-StudyWorker {
+ # No caller-selected transport, key, URL or live journal. A dry run uses
+ # the same durable admission checks but cannot name the included pool.
+ $packet=ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd()) -Depth 100
+ $offline=$Action -ceq 'InterceptStudy'
+ $mode=if($offline){'intercepted'}else{'included'}
+ $project=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..'))
+ $archive=Join-Path $project 'review-archive'
+ $runs=Join-Path $archive 'runs'
+ $pool=[IO.Path]::GetFullPath($packet.root)
+ $operation=$packet.operation
+ if($packet.intent -cne ($mode+'.research.v1') -or $packet.stage -cnotin @('count','generate') -or
+    $operation -cnotmatch '^[a-f0-9]{64}$' -or $packet.slot -cnotmatch '^[0-9]+-[ABC]$' -or
+    $packet.plan -cnotmatch '^[a-f0-9]{64}$' -or $packet.authorization -cnotmatch '^[a-f0-9]{64}$' -or
+    [IO.Path]::GetDirectoryName($pool) -cne $runs -or (Test-InactiveRecovery $pool)){throw 'Unbound operation'}
+ if($offline){
+   if([IO.Path]::GetFileName($pool) -cnotmatch '^[a-zA-Z0-9_-]+-intercept$'){throw 'Unbound interception'}
+ } elseif($pool -cne (Join-Path $runs 'reference-included-v1') -or $packet.fixture -or
+    $project -cne (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ExpeditionElectricalPlatform')){throw 'Unbound installation'}
+ $ledger=Join-Path $pool 'research-v3'
+ foreach($item in @($project,$archive,$runs,$pool,$ledger)){
+  if (((Get-Item -LiteralPath $item -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'Redirected installation'}
+ }
+ $path=Join-Path $pool ($operation+'.'+$packet.stage)
+ $permit=ConvertFrom-Json -InputObject (Read-StudyFile ($path+'.authority') $packet.authorization)
+ $spec=ConvertFrom-Json -InputObject (Read-StudyFile (Join-Path $pool 'installation.json') $permit.configuration)
+ $f=ConvertFrom-Json -InputObject (Read-StudyFile (Join-Path $pool 'allocation.json') $permit.allocation)
+ $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+ if($permit.mode -cne $mode -or $permit.stage -cne $packet.stage -or $permit.operation -cne $operation -or
+    $permit.body -cne (Get-StudyDigest $packet.payload) -or $permit.slot -cne $packet.slot -or $permit.plan -cne $packet.plan -or
+    $permit.grant -cne $packet.grant -or $permit.until -ne $packet.until -or $now -ge $permit.until -or
+    $packet.until -gt $packet.expires -or $spec.mode -cne $mode -or $spec.operator -cne $(if($offline){'Fictional operator'}else{[Environment]::UserName}) -or
+    $spec.run -cnotmatch '^[a-zA-Z0-9_-]+$' -or $spec.project -cnotmatch '^proj_[a-zA-Z0-9_-]+$' -or
+    $spec.tariff -cne 'research.standard.2026-12-28.v2' -or $spec.policy -cnotin @('strict','provider-counted.30m.v1') -or
+    ([DateTimeOffset]$spec.expires).ToUnixTimeMilliseconds() -ne $packet.expires -or
+    $f.scope -cne $permit.scope -or $f.mode -cne $mode -or $f.configuration -cne $permit.configuration -or
+    $f.project -cne $spec.project -or $f.operator -cne $spec.operator -or $f.tariff -cne $spec.tariff -or
+    $f.exclusive -ne $true -or $f.includedOnly -ne $true -or $f.paidOverflowBlocked -ne $true -or
+    $f.modelsEnabled -ne $true -or $f.processingPermitted -ne $true -or $f.starts -gt $f.observed -or
+    $now -lt $f.observed -or $now -ge $f.expires -or $f.expires -gt $f.ends){throw 'Unapproved disclosure'}
+ $work=Join-Path $runs $spec.run
+ if ((Test-InactiveRecovery $work) -or ((Get-Item -LiteralPath $work -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Inactive'}
+ $grant=ConvertFrom-Json -InputObject (Read-StudyFile (Join-Path $work 'study-grant.json') $permit.grant)
+ if($grant.confirmed -ne $true -or $grant.digest -cne $permit.scope -or $grant.owner -cne $spec.operator -or
+    $grant.time -gt $now -or $grant.authorization -lt 1 -or $grant.authorization -gt 25000000){throw 'Invalid approval'}
+ $wire=ConvertFrom-Json -InputObject $packet.payload -Depth 100
+ $risk=$spec.policy -ceq 'provider-counted.30m.v1'
+ if($risk -and ($f.countNoCharge -ne $true -or $grant.riskConsent -cnotmatch '^[a-f0-9]{64}$')){throw 'Count not authorized'}
+ $prefix=Join-Path $work ('study-'+$packet.slot)
+ if($packet.stage -ceq 'count'){
+    $claim=ConvertFrom-Json -InputObject (Read-StudyFile ($prefix+'-count-claim.json') $packet.claim)
+    if(-not $risk -or $claim.scope.grant -cne $permit.grant -or $claim.scope.task -cne $packet.plan -or
+       $claim.binding.count_sha256 -cne $permit.body -or $claim.binding.model -cne $wire.model -or
+       $claim.binding.endpoint -cne 'https://api.openai.com/v1/responses/input_tokens' -or
+       $wire.model -cnotin @('gpt-6.2-sol','gpt-6.3-astra') -or $wire.input[0].content[1].detail -cne 'high' -or
+       $wire.tools -or $wire.truncation -cne 'disabled' -or $wire.text.format.strict -ne $true -or
+       (Read-StudyFile (Join-Path $ledger ($operation+'.count')) '') -cne $packet.claim){throw 'Count unbound'}
+ }else{
+    # PowerShell supplies a synthetic Count=1 for scalars. Test the actual
+    # member so a strict generation needs no fictional count receipt.
+    $saved=ConvertFrom-Json -InputObject (Read-StudyFile ($prefix+'-request.json') '')
+    if ($saved.body -cne $packet.payload -or $saved.scope -cne $permit.scope -or $saved.task -cne $packet.plan -or
+        $packet.ticket.key -cne $operation -or $risk -ne [bool]$saved.PSObject.Properties['count'] -or
+        -not (Confirm-AccountingTicket $ledger $packet)){throw 'Dispatch unbound'}
+ }
+ [IO.File]::Open(($path+'.sent'),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None).Dispose()
+ $packet.expires=[Math]::Min([long]$f.expires,[long]$permit.until)
+ $source=$null
+ if(-not $offline){
+   $dir=Join-Path $project 'secrets'
+   $source=Join-Path $dir 'openai-ingestion.xml'
+   foreach($item in @($dir,$source)){
+     if((Get-Item -Force -LiteralPath $item).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Invalid key location'}
+   }
+ }
+ return Send-IngestionResponse $packet $true $source $spec.project
+}
+
+function Send-IngestionResponse($packet,$document,$source,$projectId){
  Add-Type -AssemblyName System.Net.Http
  $handler=[Net.Http.HttpClientHandler]::new()
  $handler.AllowAutoRedirect=$false
@@ -219,20 +316,36 @@ function Invoke-IngestionWorker {
   $client.Timeout=[TimeSpan]::FromSeconds(900)
   $client.MaxResponseContentBufferSize=16777216
  }
- $request=[Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Post,'https://api.openai.com/v1/responses')
+ $url='https://api.openai.com/v1/responses'
+ if ($projectId -and $packet.stage -ceq 'count'){$url+='/input_tokens'}
+ $request=[Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Post,$url)
+ if($projectId){$request.Headers.Add('OpenAI-Project',[string]$projectId)}
  $request.Content=[Net.Http.StringContent]::new([string]$packet.payload,[Text.Encoding]::UTF8,'application/json')
  $value=$null
  $pointer=[IntPtr]::Zero
  $reply=$null
  $plain=$null
  try {
-  $value=Microsoft.PowerShell.Utility\Import-Clixml -LiteralPath $source
-  if ($value -isnot [Security.SecureString] -or $value.Length -eq 0) {return 'unavailable'}
-  $pointer=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($value)
-  $plain=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+  if($Action -ceq 'InterceptStudy'){
+    $plain='fictional-transport-token'
+  }else{
+    $value=Microsoft.PowerShell.Utility\Import-Clixml -LiteralPath $source
+    if ($value -isnot [Security.SecureString] -or $value.Length -eq 0) {return 'unavailable'}
+    $pointer=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($value)
+    $plain=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+  }
   $request.Headers.Authorization=[Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer',$plain)
   if ([long]$packet.expires -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {return 'unavailable'}
-  $reply=$client.SendAsync($request).GetAwaiter().GetResult()
+  if($Action -ceq 'InterceptStudy'){
+    # No network call, even for injected errors. The real request is fully
+    # constructed before injecting the fictional HTTP response at SendAsync.
+    if(-not $packet.fixture -or -not $projectId -or $request.RequestUri.AbsoluteUri -cne $url -or
+       $request.Content.ReadAsStringAsync().GetAwaiter().GetResult() -cne $packet.payload){throw 'Interception failed'}
+    $reply=[Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode][int]$packet.fixture.status)
+    $reply.Content=[Net.Http.StringContent]::new([string]$packet.fixture.body,[Text.Encoding]::UTF8,'application/json')
+  }else{
+    $reply=$client.SendAsync($request).GetAwaiter().GetResult()
+  }
   $status=[int]$reply.StatusCode
   if ($status -in 401,403) {return 'credential_rejected'}
   if ($status -eq 429) {return 'rate_limited'}
@@ -242,6 +355,7 @@ function Invoke-IngestionWorker {
   if ($raw.Contains($plain)) {return 'transport_failed'}
   # A successful body is still untrusted. Validate model, status, text and
   # token counters in the provider. Error bodies never cross this boundary.
+  if($projectId){return ('received:'+$raw)}
   return $raw
  } finally {
   if ($pointer -ne [IntPtr]::Zero) {[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)}
@@ -254,6 +368,7 @@ function Invoke-IngestionWorker {
 }
 try {
  if ($Action -ceq 'RehearseResearch'){[Console]::Out.Write((Invoke-ResearchRehearsal))}
+ elseif($Action -cin @('InterceptStudy','ExecuteStudy')){[Console]::Out.Write((Invoke-StudyWorker))}
  else {[Console]::Out.Write((Invoke-IngestionWorker))}
 }
 catch { [Console]::Out.Write('unavailable') }

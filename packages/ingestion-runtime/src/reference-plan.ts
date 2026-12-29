@@ -29,8 +29,9 @@ export type Terms = {
   accounting: string;
   transition: string;
   models: { A: string; B: string; efforts?: { A: string; B: string; C: string } };
-  mode: 'simulation' | 'included';
-  counting?: 'simulation';
+  mode: 'simulation' | 'included' | 'intercepted';
+  counting?: 'simulation' | 'provider';
+  installation?: { operator: string; configuration: string; protocol: 'windows-reference.v1' };
   countedRisk?: { policy: typeof countedPolicy; paddingPercent?: number };
   advisoryPercent?: number;
 };
@@ -292,7 +293,7 @@ export function referenceSchedule(source: Materials, t: Terms) {
   const terms = structuredClone(t);
   if (
     !terms.project.trim() ||
-    !['simulation', 'included'].includes(terms.mode) ||
+    !['simulation', 'included', 'intercepted'].includes(terms.mode) ||
     ![terms.accounting, terms.pin, terms.transition].every((x) => /^[0-9a-f]{64}$/.test(x)) ||
     new Date(terms.expires).toISOString() !== terms.expires
   )
@@ -300,9 +301,11 @@ export function referenceSchedule(source: Materials, t: Terms) {
   const current = terms.models.A !== researchModel || terms.models.B !== researchModel;
   if (
     terms.counting !== undefined &&
-    (!current || terms.mode !== 'simulation' || terms.counting !== 'simulation')
+    (!current ||
+      terms.counting !== (terms.mode === 'simulation' ? 'simulation' : 'provider') ||
+      (terms.mode !== 'simulation' && !terms.countedRisk))
   )
-    throw Error('Counting is offline only');
+    throw Error('Counting permission and installation differ');
   if (terms.countedRisk !== undefined) {
     if (
       !current ||

@@ -79,6 +79,11 @@ def protocol():
     return {p.name: digest(read(p)) for p in
             (RUBRIC, READER, VIEW, HERE/'reference_inventory.py', HERE/'reference_study.py', HERE/'reference_service.py',
              HERE.parent/'packages/ingestion-runtime/src/reference-plan.ts',
+             HERE.parent/'packages/ingestion-runtime/src/reference-execution.ts',
+             HERE.parent/'packages/ingestion-runtime/src/openai-interpretation.ts',
+             HERE.parent/'packages/ingestion-runtime/src/interpretation-provider.ts',
+             HERE.parent/'apps/ingestion-admin/server/research.ts',
+             HERE.parent/'apps/ingestion-admin/server/api.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-coordinator.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-policy.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-count.ts',

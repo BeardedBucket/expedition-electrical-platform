@@ -1,3 +1,5 @@
+import { allocationBalance } from '../src/reference-execution.js';
+import { countReceipt } from '../src/reference-count.js';
 import { blockedStudy } from '../src/reference-coordinator.js';
 import { it, expect } from 'vitest';
 import { recordProof } from '../../../scripts/architecture-proof.js';
@@ -31,6 +33,58 @@ import {
   type Reservation,
 } from '../src/accounting.js';
 
+it('isolates research receipts and deducts post-observation charges only once [transport]', ({
+  task,
+}) => {
+  const wire = referenceWire(source, '1', 'A', selected.A, undefined, 'high');
+  const scope = { grant: sha('isolated'), task: sha('approved'), start: 100, expires: 200 };
+  const raw = JSON.stringify({ object: 'response.input_tokens', input_tokens: 3200 });
+  const dry = countReceipt(wire, scope, raw, 110, 'intercepted');
+  const provider = countReceipt(wire, scope, raw, 110, 'included');
+  expect(dry.digest).not.toBe(provider.digest);
+  const inputs = [dry, simulatedCount(wire, scope, raw, 110), { ...provider, raw: '{}' }];
+  for (const receipt of inputs)
+    expect(() => verifyCount(wire, scope, receipt, 115, 'included')).toThrow();
+  const base = new AccountingBook(referencePolicy).report();
+  const funds = {
+    period: 'independent',
+    starts: 10,
+    ends: 300,
+    observed: 80,
+    expires: 200,
+    available: 7900000,
+    prefix: sha(JSON.stringify(base)),
+    exclusive: true,
+    includedOnly: true,
+    paidOverflowBlocked: true,
+  };
+  const active = { ...base, committed_micro_usd: 2000000, held_micro_usd: 700000 };
+  for (const change of [
+    { exclusive: false },
+    { observed: 120 },
+    { expires: 110 },
+    { prefix: sha('other') },
+    { paidOverflowBlocked: false },
+    { includedOnly: false },
+  ])
+    expect(() => allocationBalance({ ...funds, ...change }, active, base, 110)).toThrow();
+  const values = {
+    input: verifyCount(wire, scope, provider, 115, 'included').input,
+    eligible: allocationBalance(funds, active, base, 110).available,
+    intercepted: dry.simulation,
+    live: provider.simulation,
+  };
+  recordProof(
+    task,
+    'transport',
+    Object.entries(values).map(([id, result]) => ({
+      id,
+      result,
+      scenario: 'installation',
+      evidence: [dry.digest, provider.digest, funds.prefix],
+    })),
+  );
+});
 function publication(model: string, pages: number) {
   const original = '%PDF-' + model;
   return {

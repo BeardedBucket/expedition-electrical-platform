@@ -188,8 +188,10 @@ This permanent architecture requirement is the next development round immediatel
 
 ### Provider-counted risk and delivery custody
 
-Version 7 keeps strict maximum reservations by default and adds separately consented simulated counted risk. Recheck shared financial limits, actual usage, active-reservation advisories and independently recoverable handoffs. Live authority remains zero. Publication-First Product Family Ingestion and Consolidated Review remains immediately after sealed and scored independent discovery.
+Version 7 keeps strict maximum reservations by default and adds separately consented provider-counted risk. Recheck shared financial limits, actual usage, active-reservation advisories and independently recoverable handoffs. Live authority remains zero. Publication-First Product Family Ingestion and Consolidated Review remains immediately after sealed and scored independent discovery.
 
-### Private recovery before independent research
+### PR 91 application and independent research
 
-Maintain the [recovery procedure](PRIVATE_RECOVERY.md) permanently. Exercise offline encryption, migration, financial rollback, withdrawal and application readback before real research. Production protection and deployment require separate approval. Retain scoped delivery receipts, full regression coverage and an independently recoverable anchor. Preserve the one integrated gate, scorecard v1, eight frozen payloads and the publication-first round immediately after sealed and scored discovery.
+Finish the original electrical cases and close the remaining evidence, fitted and authority gaps in parallel with [reference execution](REFERENCE_PREPARATION.md#explicit-windows-execution). Do not wait for backup deployment. Keep the existing scorecard, all eight discovery requests and six products fixed. Publication-First Product Family Ingestion and Consolidated Review follows sealed and scored independent discovery. System Alternatives and Trade-off Exploration follows successful PR 91 completion.
+
+Private Evidence Backup, Disaster Recovery and Restoration Verification remains permanent and runs separately. Backup provider choice, deployment, authentication and further recovery exercises do not gate application development or reference execution. Preserve existing protected records, provider independence, encryption, disconnected recovery and future Backblaze B2 migration. Prefer restricted Microsoft Graph App Folder with the existing account. The owner reports no accessible Azure directory for registration. Resume that work only under separate direction.

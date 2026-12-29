@@ -279,8 +279,12 @@ export function replayInstalledPv(
       b.catalog,
       b.scenario,
       evaluationContext,
-      raw.passport.input.architecture.power_topology.terminal_rating_basis !== undefined,
-      raw.passport.input.requirements.functional_engineering?.duty_binding ?? false,
+      raw.passport.input.architecture.power_topology.terminal_rating_basis !== undefined ||
+        raw.passport.input.architecture.power_topology.published_domain_basis !== undefined,
+      raw.passport.input.requirements.functional_engineering?.battery_interface_basis ||
+        raw.passport.input.architecture.power_topology.published_domain_basis
+        ? true
+        : (raw.passport.input.requirements.functional_engineering?.duty_binding ?? false),
     );
   if (serializePassportValue(raw) !== serializePassportValue(replayed))
     throw new Error('Installed PV exact replay mismatch');

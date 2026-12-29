@@ -3,7 +3,7 @@ import { uniqueResponse, type ProviderPlan } from './interpretation-provider.js'
 import { capability, fitsWindow, referencePolicy, researchCost } from './reference-policy.js';
 
 // Responses input-token counting is a separate data disclosure. This module
-// only prepares bytes and checks simulated receipts. No network or authority.
+// prepares bytes and verifies receipts. No network or authority.
 // The documented count result carries neither a price lock nor a hard meter.
 export const countEndpoint = 'https://api.openai.com/v1/responses/input_tokens';
 const generationOnly = [
@@ -112,7 +112,13 @@ export function countProjection(plan: ProviderPlan) {
 }
 
 export type CountScope = { grant: string; task: string; start: number; expires: number };
-export function simulatedCount(plan: ProviderPlan, scope: CountScope, raw: string, at: number) {
+export function countReceipt(
+  plan: ProviderPlan,
+  scope: CountScope,
+  raw: string,
+  at: number,
+  channel: 'simulation' | 'included' | 'intercepted',
+) {
   const { binding } = countProjection(plan);
   const body = uniqueResponse(raw),
     input = body.input_tokens;
@@ -127,7 +133,8 @@ export function simulatedCount(plan: ProviderPlan, scope: CountScope, raw: strin
   )
     throw Error('Unusable count or stale scope');
   const value = {
-    simulation: true,
+    simulation: channel !== 'included',
+    ...(channel === 'simulation' ? {} : { channel }),
     scope: { ...scope },
     binding,
     raw,
@@ -142,14 +149,18 @@ export function simulatedCount(plan: ProviderPlan, scope: CountScope, raw: strin
   };
   return { ...value, digest: hash(value) };
 }
-export type CountReceipt = ReturnType<typeof simulatedCount>;
+export function simulatedCount(plan: ProviderPlan, scope: CountScope, raw: string, at: number) {
+  return countReceipt(plan, scope, raw, at, 'simulation');
+}
+export type CountReceipt = ReturnType<typeof countReceipt>;
 export function verifyCount(
   plan: ProviderPlan,
   scope: CountScope,
   receipt: CountReceipt,
   now: number,
+  channel: 'simulation' | 'included' | 'intercepted' = 'simulation',
 ) {
-  const expected = simulatedCount(plan, scope, receipt.raw, receipt.at);
+  const expected = countReceipt(plan, scope, receipt.raw, receipt.at, channel);
   if (
     !Number.isSafeInteger(now) ||
     receipt.at > now ||

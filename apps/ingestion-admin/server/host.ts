@@ -5,7 +5,12 @@ import { LegacyReviewService, pilotAccounting } from '@expedition/ingestion-runt
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import { windowsReferenceStudy, type StudyOptions } from '@expedition/ingestion-runtime';
+import {
+  windowsReferenceStudy,
+  windowsExecution,
+  type Interception,
+  type StudyOptions,
+} from '@expedition/ingestion-runtime';
 
 // An installation can supply a trusted same-origin session and a fresh
 // included-credit check. Never derive either from JSON sent by the browser.
@@ -14,7 +19,9 @@ export async function createAdminHost(
   config: ReturnType<typeof operatorConfiguration>,
   research?: {
     options: StudyOptions;
-    session: Parameters<typeof windowsReferenceStudy>[1];
+    session:
+      | Parameters<typeof windowsReferenceStudy>[1]
+      | { owner: string; execution: string; interception?: Interception };
     // Bootstrapped by the trusted local host. Never send an owner ID or
     // reusable secret in a URL, JSON action, archive or local storage.
     sessionDigest: string;
@@ -33,7 +40,14 @@ export async function createAdminHost(
     throw Error('Invalid research installation');
   const scope = research
     ? {
-        study: await windowsReferenceStudy(research.options, research.session),
+        study:
+          'execution' in research.session
+            ? await windowsExecution(
+                config.repositoryRoot,
+                research.session.execution,
+                research.session.interception,
+              )
+            : await windowsReferenceStudy(research.options, research.session),
         resolveOwner: (req: IncomingMessage) => {
           const found = (req.headers.cookie ?? '')
             .split(';')

@@ -189,3 +189,9 @@ Distinguish provider enforcement, explicitly accepted provider-counted risk and 
 ## Private evidence recovery and scoped returns
 
 Follow [private evidence recovery](docs/PRIVATE_RECOVERY.md) before relying on a research, authority or spending history. Preserve consistent linked recovery points, independent history, disconnected protection and verified inactive restores. Report protection status separately from development. Never restore permission from an older copy. Follow [scoped inspection](docs/OWNER_HANDOFF.md#scoped-inspection) on every return. Keep backup storage and secrets outside owner deliveries.
+
+## Current development priorities
+
+Private Evidence Backup, Disaster Recovery and Restoration Verification remains permanent and runs separately. Backup provider choice, deployment, authentication and further recovery exercises do not gate application development or reference execution. Preserve existing protected records, provider independence, encryption, disconnected recovery and future Backblaze B2 migration. Prefer restricted Microsoft Graph App Folder with the existing account. The owner reports no accessible Azure directory for registration. Resume that work only under separate direction.
+
+Follow [Windows research execution](docs/REFERENCE_PREPARATION.md#explicit-windows-execution). Keep default and intercepted runs incapable of provider access. Require an explicit signed implementation check, exact scoped owner authorization, protected account, independent funding evidence and blocked paid overflow. Exercise the native worker and ordinary built browser on isolated fictional documents and intercepted replies. Preserve every grant and liability across interruptions. No research rights follow from test results.

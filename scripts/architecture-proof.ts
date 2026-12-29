@@ -370,6 +370,31 @@ const incremental: Expectations = {
   },
 };
 export const obligations = {
+  contact: {
+    missing: { 'binding:s1': 'satisfied', 'binding:s2': 'satisfied', 'edge:sw': 'unresolved' },
+    exceeded: { 'binding:s1': 'satisfied', 'binding:s2': 'satisfied', 'edge:sw': 'blocked' },
+    restored: { 'binding:s1': 'satisfied', 'binding:s2': 'satisfied', 'edge:sw': 'satisfied' },
+  },
+  pole: {
+    primary: {
+      domain: 'satisfied',
+      voltage: 'unresolved',
+      continuous: 'unresolved',
+      interruption: 'unresolved',
+    },
+  },
+  bus: {
+    controller: {
+      nominal: 'satisfied',
+      adverse: 'blocked',
+      absent: 'unresolved',
+      withdrawn: 'unresolved',
+      restored: 'satisfied',
+      pending: 'unresolved',
+      regulation: 'unresolved',
+    },
+  },
+  transport: { installation: { input: 3200, eligible: 6600000, intercepted: true, live: false } },
   recovery: {
     journal: {
       dispute: 'disputed',

@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { recordProof } from '../../../scripts/architecture-proof.js';
 import {
   admitTestProduct,
   prepareHtmlProduct,
@@ -349,6 +350,32 @@ function fittedContact(
   return { findings: [edge.status, limit], passport: result };
 }
 describe('conditioned passive contact in Phase 3', () => {
+  it('keeps nominal contact ends separate from loss of fitted carry and application overvoltage [contact]', ({
+    task,
+  }) => {
+    const trials = [
+      fittedContact('closed', 300, 48, 'torque'),
+      fittedContact('closed', 300, 49),
+      fittedContact('closed', 300, 48),
+    ];
+    recordProof(
+      task,
+      'contact',
+      trials.flatMap(({ passport }, i) =>
+        passport.decisions
+          .filter((d) => ['binding:s1', 'binding:s2', 'edge:sw'].includes(d.id))
+          .map((d) => ({
+            id: d.id,
+            result: d.status,
+            scenario: ['missing', 'exceeded', 'restored'][i]!,
+            evidence: [d.code, passport.passport_digest],
+          })),
+      ),
+    );
+    expect(phase3Contact('closed', 300, 48, 'torque')[0]).toBe('unresolved');
+    expect(phase3Contact('closed', 300, 49)[0]).toBe('blocked');
+    expect(phase3Contact('closed', 300, 48)[0]).toBe('satisfied');
+  });
   it('uses a verified ordinary contact publication for the fitted carry and conductor count', async () => {
     const rows = [
       ['DC bidirectional power port p1', '12 to 48 VDC'],

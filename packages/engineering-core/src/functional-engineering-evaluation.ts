@@ -78,6 +78,14 @@ export function currentFunctionalRatingContext(
           ? separatePowerDecisionBasis
           : functionalDecisionBasis,
     };
+  // The interface is selected by the operating role, independently of
+  // whether a publication happens to provide a usable terminal envelope.
+  if (
+    currentRatingDuty === true &&
+    !rated.battery_interface_basis &&
+    rated.uses.some((use) => use.mode === 'charging')
+  )
+    rated = { ...rated, battery_interface_basis: 'battery-interface-voltage.v1' };
   return !rated.nameplate_binding &&
     rated.uses.some((use) =>
       use.conditions.some(

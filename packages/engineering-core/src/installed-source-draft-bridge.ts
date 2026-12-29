@@ -378,8 +378,12 @@ export function replayInstalledSourceDrafts(raw: unknown) {
     r.binding.original_input,
     r.binding.catalog,
     r.binding.scenario,
-    r.passport.input.architecture.power_topology.terminal_rating_basis !== undefined,
-    r.passport.input.requirements.functional_engineering?.duty_binding ?? false,
+    r.passport.input.architecture.power_topology.terminal_rating_basis !== undefined ||
+      r.passport.input.architecture.power_topology.published_domain_basis !== undefined,
+    r.passport.input.requirements.functional_engineering?.battery_interface_basis ||
+      r.passport.input.architecture.power_topology.published_domain_basis
+      ? true
+      : (r.passport.input.requirements.functional_engineering?.duty_binding ?? false),
   );
   if (serializePassportValue(rebuilt) !== serializePassportValue(raw))
     throw Error('Source draft replay mismatch');

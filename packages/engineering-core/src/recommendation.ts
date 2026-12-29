@@ -44,6 +44,14 @@ const PUBLISHED_RATING_RECOMMENDATION_REVISION = 'recommendation/1.5.0' as const
 const TERMINAL_RATING_RECOMMENDATION_REVISION = 'recommendation/1.6.0' as const;
 
 const recordedDutyAdmission = (result: RecommendationResult): FunctionalDutyAdmission => {
+  if (
+    result.options.some(
+      ({ passport }) =>
+        passport.input.requirements.functional_engineering?.battery_interface_basis ||
+        passport.input.architecture.power_topology.published_domain_basis,
+    )
+  )
+    return true;
   const bases = result.options.map(
     ({ passport }) => passport.input.requirements.functional_engineering?.duty_binding,
   );
@@ -393,7 +401,9 @@ export const evaluateRecommendation = (
           handoff.installed_operating?.uses.some(({ monitoring }) => monitoring !== undefined),
         )) ||
       options.some(
-        ({ passport }) => passport.input.architecture.power_topology.terminal_rating_basis,
+        ({ passport }) =>
+          passport.input.architecture.power_topology.terminal_rating_basis ||
+          passport.input.architecture.power_topology.published_domain_basis,
       )
         ? TERMINAL_RATING_RECOMMENDATION_REVISION
         : options.some(

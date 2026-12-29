@@ -30,8 +30,14 @@ export type {
   ProviderReply,
 } from './interpretation-provider.js';
 
+export {
+  windowsStudyPosition,
+  prepareWindowsExecution,
+  type Interception,
+} from './reference-execution.js';
 export type { AccountingReport } from './accounting-journal.js';
 export {
+  windowsExecution,
   planReferenceStudy,
   windowsReferenceStudy,
   type ReferenceStudy,

@@ -19,10 +19,11 @@ import type { ReadLedger } from './publication-dispatch.js';
 import { countedExposure, referencePolicy, usageClasses } from './reference-policy.js';
 import {
   countProjection,
-  simulatedCount,
+  countReceipt,
   verifyCount,
   type CountReceipt,
 } from './reference-count.js';
+import { openWindowsExecution } from './reference-execution.js';
 import { researchModel } from './reference-plan.js';
 const historicalBinding = (statement: Statement) => sha(JSON.stringify(statement));
 import {
@@ -277,6 +278,29 @@ export async function planReferenceStudy(config: StudyOptions) {
 // Only an explicitly configured backend may supply the installation-wide
 // ledger. Simulation has a disjoint grant namespace and an isolated journal.
 export async function createStudy(options: StudyOptions, connection: Connection) {
+  check(options.terms.mode === 'simulation', 'Reference processing is not activated');
+  return coordinate(options, connection);
+}
+
+// Only the fixed Windows installation can supply these ports. In particular a
+// generic Connection, including its caller-provided funding, is simulation-only.
+type Admission = { operation: string; slot: string; grant: string; until: number; plan: string };
+type NativeStudy = {
+  admission: (owner: string) => Promise<void>;
+  count: (payload: string, admission: Admission & { claim: string }) => Promise<string>;
+  generate: (payload: string, admission: Admission & { ticket: Ticket }) => Promise<string>;
+  attest: (
+    operation: string,
+    stage: 'count' | 'generate',
+    payload: string,
+    raw: string,
+  ) => Promise<void>;
+};
+async function coordinate(
+  options: StudyOptions,
+  connection: Pick<Connection, 'principal' | 'ledger' | 'funding'> & Partial<Connection>,
+  native?: NativeStudy,
+) {
   assertActiveStorage(options.root);
   assertActiveStorage(options.repository);
   const config = structuredClone(options);
@@ -291,10 +315,13 @@ export async function createStudy(options: StudyOptions, connection: Connection)
     ? hash([plan.digest, riskPolicy, 'count-disclosure', 'accept-meter-risk'])
     : undefined;
   check(
-    !!terms.counting === !!connection.simulateCount,
+    !!terms.counting === (native ? terms.counting === 'provider' : !!connection.simulateCount),
     'Missing or unexpected counting installation',
   );
-  check(terms.mode === 'simulation', 'Reference processing is not activated');
+  check(
+    native ? terms.mode !== 'simulation' : terms.mode === 'simulation',
+    'Installation mismatch',
+  );
   const file = (name: string) => join(config.root, 'study-' + name + '.json');
   const auth = file('grant');
   let state: State = { phase: 'proposed', steps: [] };
@@ -308,6 +335,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
     return s;
   }
   async function checkScope(r: Receipt) {
+    await native?.admission(r.owner);
     check(
       Number.isSafeInteger(r.time) &&
         r.time <= Date.now() &&
@@ -511,6 +539,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
               ...base,
               ...(risk ? { basis: 'provider_counted_risk' as const, amount: risk.selected } : {}),
               research: {
+                ...(terms.mode === 'simulation' ? {} : { channel: terms.mode }),
                 ...(risk ? { risk } : {}),
                 version: referencePolicy as typeof referencePolicy,
                 model: task.model,
@@ -530,7 +559,14 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         expires,
       };
       let counted: CountReceipt | undefined;
-      if (connection.simulateCount) {
+      const admission = () => ({
+        operation,
+        slot,
+        grant: hash(r),
+        until: Math.min(state.until ?? 0, expires),
+        plan: taskId,
+      });
+      if (terms.counting) {
         const claimPath = file(slot + '-count-claim'),
           resultPath = file(slot + '-count');
         const { payload, binding: countBinding } = countProjection(wire);
@@ -583,7 +619,13 @@ export async function createStudy(options: StudyOptions, connection: Connection)
             Date.now() < Math.min(state.until ?? 0, countScope.expires),
             'Expired before count',
           );
-          const raw = await connection.simulateCount(payload).catch(() => {
+          await custody(r);
+          await affordable(r, preflight);
+          const raw = await (
+            native
+              ? native.count(payload, { ...admission(), claim: hash(claim) })
+              : connection.simulateCount!(payload)
+          ).catch(() => {
             throw new StudyFailure('Count dispatch uncertain. No retry.');
           });
           const at = Date.now();
@@ -605,15 +647,16 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         );
         // The completed raw reply is the durable boundary. Rebuild a lost
         // derived count only from the original grant, wire and receipt time.
+        await native?.attest(operation, 'count', payload, savedRaw.raw);
         if (!counted)
           counted = await preserve(
             resultPath,
-            simulatedCount(wire, countScope, savedRaw.raw, savedRaw.at),
+            countReceipt(wire, countScope, savedRaw.raw, savedRaw.at, terms.mode),
           );
         check(counted.raw === savedRaw.raw && counted.at === savedRaw.at, 'Changed count response');
         // A settled generation may reopen after expiry. A saved count alone
         // never extends the time to dispatch a new request.
-        verifyCount(wire, countScope, counted, counted.at);
+        verifyCount(wire, countScope, counted, counted.at, terms.mode);
         records.set(claimPath, hash(claim));
         records.set(resultPath, hash(counted));
         records.set(file(slot + '-count-raw'), hash(savedRaw));
@@ -671,7 +714,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           'Dispatch uncertain. Reconcile before any further use.',
         );
         await affordable(r, entry);
-        if (counted) verifyCount(wire, countScope, counted, Date.now());
+        if (counted) verifyCount(wire, countScope, counted, Date.now(), terms.mode);
         await custody(r);
         await preserve(file(slot + '-request'), request);
         if (!found) {
@@ -687,7 +730,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           const current = await guard(r)(checkpoint);
           if (counted) {
             await custody(r);
-            verifyCount(wire, countScope, counted, Date.now());
+            verifyCount(wire, countScope, counted, Date.now(), terms.mode);
           }
           return current;
         });
@@ -704,9 +747,11 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           check(Date.now() < Math.min(state.until ?? 0, entry.expires), 'Expired');
           if (counted) {
             await custody(r);
-            verifyCount(wire, countScope, counted, Date.now());
+            verifyCount(wire, countScope, counted, Date.now(), terms.mode);
           }
-          const raw = await send(wire.payload, ticket, entry.expires, taskId);
+          const raw = await (native
+            ? native.generate(wire.payload, { ...admission(), ticket })
+            : send!(wire.payload, ticket, entry.expires, taskId));
           reply = await preserve(rawPath, { raw, task: taskId, sha256: sha(raw) });
         } catch {
           await ledger.append({ ...match, kind: 'uncertain' });
@@ -714,6 +759,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         }
       }
       check(reply.task === taskId && sha(reply.raw) === reply.sha256, 'Changed response');
+      await native?.attest(operation, 'generate', wire.payload, reply.raw);
       records.set(file(slot + '-request'), hash(request));
       records.set(rawPath, hash(reply));
       const envelope = pricedResponse(reply.raw, task.model, wire.output_limit);
@@ -829,7 +875,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
             seconds: null,
             micro_usd: amount,
             basis:
-              terms.mode === 'simulation'
+              terms.mode !== 'included'
                 ? 'synthetic usage'
                 : 'reported usage at pinned rates, not invoice',
           },
@@ -1006,9 +1052,16 @@ export async function createStudy(options: StudyOptions, connection: Connection)
             until <= expires,
           'Invalid grant terms',
         );
+        // A long-open review can outlive the exact signed materials. Refuse
+        // stale consent before recording a grant, then recheck at disclosure.
+        if (native) {
+          await native.admission(owner);
+          check((await bridge<string>(config, 'preflight')) === terms.pin, 'Study changed');
+        }
         const observed = await funding(historicalBinding(current));
         const credits = observed.available;
         check(Number.isSafeInteger(credits) && credits >= 0, 'Invalid funding');
+        check(Date.now() < until && Date.now() < observed.expires, 'Expired consent or allocation');
         const r = await preserve<Receipt>(auth, {
           owner,
           digest: plan.digest,
@@ -1159,6 +1212,12 @@ export async function createStudy(options: StudyOptions, connection: Connection)
       return raw;
     },
   };
+}
+export async function windowsExecution(...args: Parameters<typeof openWindowsExecution>) {
+  const session = await openWindowsExecution(...args);
+  const { options, ledger, principal, funding, transport } = session;
+  check((await planReferenceStudy(options)).digest === args[1], 'Unapproved execution scope');
+  return coordinate(options, { ledger, principal, funding }, transport);
 }
 export type ReferenceStudy = Awaited<ReturnType<typeof createStudy>>;
 

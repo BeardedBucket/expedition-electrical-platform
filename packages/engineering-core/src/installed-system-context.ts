@@ -448,6 +448,14 @@ function usesPublishedPvBasis(
   );
 }
 
+function usesIndependentInterfaces(input: WholeSystemEvaluationInput) {
+  return (
+    input.requirements.functional_engineering?.battery_interface_basis ===
+      'battery-interface-voltage.v1' ||
+    input.architecture.power_topology.published_domain_basis === 'logical-domain-evidence.v1'
+  );
+}
+
 export function installedProofRevision(
   input: WholeSystemEvaluationInput,
   records: Iterable<ComponentLibraryRecord>,
@@ -455,6 +463,7 @@ export function installedProofRevision(
   // Callers use Map.values(). Revision selection and the fallback protection
   // rule must both see the complete record set.
   const snapshot = Array.from(records);
+  if (usesIndependentInterfaces(input)) return 'installed-system-proof/1.43.0';
   if (input.requirements.functional_engineering?.decision_basis === referencePowerDecisionBasis)
     return 'installed-system-proof/1.42.0';
   if (input.requirements.functional_engineering?.decision_basis === separatePowerDecisionBasis)
@@ -573,27 +582,38 @@ export function installedProofRuleData(
   const separatePower =
     referencePower ||
     input.requirements.functional_engineering?.decision_basis === separatePowerDecisionBasis;
-  return separatePower ||
+  const inherited =
+    separatePower ||
     input.requirements.functional_engineering?.decision_basis === functionalDecisionBasis
+      ? {
+          ...terminalRules,
+          version: referencePower ? '1.42.0' : separatePower ? '1.41.0' : '1.40.0',
+          assumptions: [
+            ...('assumptions' in terminalRules ? terminalRules.assumptions : []),
+            'Declared tracker membership and selected operating roles retain exact obligations when individual comparison premises are missing.',
+            ...(referencePower
+              ? [
+                  'A complete series MPP on a single solar charging path is a reference power budget only. Tracker, cold, current and fitted conditions remain independent.',
+                ]
+              : []),
+            ...(separatePower
+              ? [
+                  'Delivered DC conversion demand requires a loss premise independently of the voltage needed to derive input current.',
+                ]
+              : []),
+          ],
+        }
+      : terminalRules;
+  return usesIndependentInterfaces(input)
     ? {
-        ...terminalRules,
-        version: referencePower ? '1.42.0' : separatePower ? '1.41.0' : '1.40.0',
+        ...inherited,
+        version: '1.43.0',
         assumptions: [
-          ...('assumptions' in terminalRules ? terminalRules.assumptions : []),
-          'Declared tracker membership and selected operating roles retain exact obligations when individual comparison premises are missing.',
-          ...(referencePower
-            ? [
-                'A complete series MPP on a single solar charging path is a reference power budget only. Tracker, cold, current and fitted conditions remain independent.',
-              ]
-            : []),
-          ...(separatePower
-            ? [
-                'Delivered DC conversion demand requires a loss premise independently of the voltage needed to derive input current.',
-              ]
-            : []),
+          ...('assumptions' in inherited ? inherited.assumptions : []),
+          'Nominal battery and switch voltage and published protection domain are independent of regulation, carry, fault interruption and fitted connections.',
         ],
       }
-    : terminalRules;
+    : inherited;
 }
 
 function usesSourceAcRatingEnvironment(

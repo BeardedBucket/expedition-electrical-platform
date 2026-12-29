@@ -410,6 +410,82 @@ it('uses only the active port and exact configured AC setting on an inverter-cha
     ),
   ).toBe(true);
 });
+it('retains an independent DC bus comparison through withdrawal and restoration [bus]', ({
+  task,
+}) => {
+  const build = (high?: number, pending = false) => {
+    const proposed = record(
+      'mppt',
+      [
+        fact('charge_current', 22, 'A', {
+          direction: 'output',
+          basis: 'continuous',
+          mode: 'charging',
+        }),
+        ...(high
+          ? [
+              fact('battery_operating_voltage_range', { min: 9, max: high }, 'V', {
+                direction: 'output',
+              }),
+            ]
+          : []),
+      ],
+      'reviewed-source-assertions.v1',
+    );
+    return pending
+      ? proposed
+      : verifySyntheticRecord({ ...proposed, verification_status: 'verified' });
+  };
+  const compare = (r: ComponentLibraryRecord, nominal: number, legacy = false) => {
+    const u = use(r, {
+      mode: 'charging',
+      output_voltage_v: 27,
+      required_rating_checks: ['battery_terminal_voltage'],
+    });
+    const input = { version: 'functional-engineering.v2' as const, uses: [u] };
+    const port = r.engineering_profile!.functional_model!.functions[0]!.interfaces.find(
+      (i) => i.role === 'battery',
+    )!;
+    return evaluateFunctionalPortRequirement(
+      legacy ? input : currentFunctionalRatingContext(input),
+      [{ id: 'device', component_id: r.id }],
+      [r],
+      'device',
+      port.port_id,
+      'voltage',
+      nominal,
+    )!;
+  };
+  const source = build(32);
+  const scenarios = {
+    nominal: compare(source, 24),
+    adverse: compare(source, 36),
+    absent: compare(build(), 24),
+    withdrawn: compare(build(), 24),
+    restored: compare(build(32), 24),
+    pending: compare(build(32, true), 24),
+    regulation: compare(source, 24, true),
+  };
+  expect(scenarios.nominal.source_fact_ids).toEqual([
+    'fixture.mppt.battery_operating_voltage_range.1',
+  ]);
+  expect(scenarios.nominal.check.id).toBe('use.battery_terminal_voltage');
+  expect(scenarios.regulation.check.id).toBe('use.output_voltage');
+  expect(
+    check(run(source, { mode: 'charging', output_voltage_v: 27 }), 'output_voltage')?.truth,
+  ).toBe('UNKNOWN');
+  expect(compare(build(20), 24).status).toBe('blocked');
+  recordProof(
+    task,
+    'bus',
+    Object.entries(scenarios).map(([id, proof]) => ({
+      scenario: 'controller',
+      id,
+      result: proof.status,
+      evidence: [proof.check.id, ...proof.source_fact_ids],
+    })),
+  );
+});
 it('checks a controller battery terminal range independently of regulated output', () => {
   const pending = record(
     'mppt',

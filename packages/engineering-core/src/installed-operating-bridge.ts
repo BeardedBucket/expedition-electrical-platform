@@ -726,8 +726,12 @@ export function replayInstalledOperating(raw: unknown) {
     r.binding.scenario,
     r.version === 'installed-operating-evaluation.v1',
     r.version === 'installed-operating-evaluation.v4',
-    r.passport.input.architecture.power_topology.terminal_rating_basis !== undefined,
-    r.passport.input.requirements.functional_engineering?.duty_binding ?? false,
+    r.passport.input.architecture.power_topology.terminal_rating_basis !== undefined ||
+      r.passport.input.architecture.power_topology.published_domain_basis !== undefined,
+    r.passport.input.requirements.functional_engineering?.battery_interface_basis ||
+      r.passport.input.architecture.power_topology.published_domain_basis
+      ? true
+      : (r.passport.input.requirements.functional_engineering?.duty_binding ?? false),
   );
   if (serializePassportValue(reconstructed) !== serializePassportValue(raw))
     throw new Error('Operating evaluation differs from exact replay');

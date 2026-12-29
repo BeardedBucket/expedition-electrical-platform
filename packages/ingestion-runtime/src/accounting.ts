@@ -132,7 +132,8 @@ function validCountedEntry(r: Reservation, time: number) {
   const raw = JSON.parse(receipt.raw);
   return (
     r.basis === 'provider_counted_risk' &&
-    receipt.simulation === true &&
+    receipt.channel === r.research?.channel &&
+    receipt.simulation === (r.research?.channel !== 'included') &&
     r.research?.count?.digest === id &&
     r.research.count.input === receipt.input &&
     digest(scope.grant) &&
@@ -172,6 +173,7 @@ export type Reservation = Omit<Quote, 'basis'> & {
     model: string;
     count?: { digest: string; input: number };
     risk?: ReturnType<typeof priceCount>;
+    channel?: 'included' | 'intercepted';
   };
   key: string;
   plan: string;

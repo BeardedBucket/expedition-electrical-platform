@@ -115,8 +115,26 @@ export function evaluateFunctionalPortRequirement(
     catalog,
     evaluationContext,
   );
-  const suffix =
-    quantity === 'input_current'
+  // A battery bus sees the permissible battery terminal range. It does
+  // not ask whether the regulator can be programmed to the nominal bus
+  // voltage. Never transfer the envelope to PV input or optional loads.
+  const batteryInterface =
+    quantity === 'voltage' &&
+    context.battery_interface_basis === 'battery-interface-voltage.v1' &&
+    fn.kind === 'charge_controller' &&
+    port.role === 'battery' &&
+    port.domain === 'dc' &&
+    use.mode === 'charging' &&
+    !input &&
+    (path || fn.interfaces.filter((i) => i.role === 'battery').length === 1) &&
+    record?.engineering_profile?.source_specification?.assertion_basis &&
+    (use.required_rating_checks?.includes('battery_terminal_voltage') ||
+      record.engineering_profile.source_specification.facts.some(
+        (f) => f.quantity === 'battery_operating_voltage_range',
+      ));
+  const suffix = batteryInterface
+    ? 'battery_terminal_voltage'
+    : quantity === 'input_current'
       ? fn.kind === 'inverter_charger'
         ? 'input_current'
         : 'dc_input_current'
@@ -166,6 +184,12 @@ export function evaluateFunctionalPortRequirement(
         : includesValue(source, actual);
     check = {
       ...check,
+      ...(batteryInterface
+        ? {
+            reason:
+              'Compare nominal DC bus voltage only with the qualified battery terminal envelope. Charge regulation and actual terminal operation require separate evidence.',
+          }
+        : {}),
       truth: matches === undefined ? 'UNKNOWN' : matches ? 'YES' : 'NO',
       inputs: {
         actual,

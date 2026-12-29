@@ -72,11 +72,16 @@ export function filePilotLedger(path: string, rehearsalSeal?: string) {
 }
 // Different purpose, different directory, same append-only transaction guards.
 // A research book must never migrate or open a pilot ledger.
-export function fileResearchLedger(path: string) {
+export function fileResearchLedger(path: string, channel?: 'included' | 'intercepted') {
   if (basename(resolve(path)) !== 'research-v3') throw Error('Dedicated research journal required');
-  return journal(path, undefined, referencePolicy);
+  return journal(path, undefined, referencePolicy, channel);
 }
-function journal(path: string, rehearsalSeal?: string, study?: typeof referencePolicy) {
+function journal(
+  path: string,
+  rehearsalSeal?: string,
+  study?: typeof referencePolicy,
+  channel?: 'included' | 'intercepted',
+) {
   const root = resolve(path);
   async function directory(create = true) {
     if (create) assertActiveStorage(root);
@@ -216,6 +221,8 @@ function journal(path: string, rehearsalSeal?: string, study?: typeof referenceP
       const bytes = await readFile(join(root, n), 'utf8');
       const row: RecordLine = JSON.parse(bytes);
       const { previous, event, checksum } = row;
+      if (study && event.kind === 'reserve' && event.entry.research?.channel !== channel)
+        throw Error('Foreign research channel');
       if (
         previous !== state.last ||
         JSON.stringify({ previous, event, checksum }) !== bytes ||
@@ -331,6 +338,7 @@ function journal(path: string, rehearsalSeal?: string, study?: typeof referenceP
       );
     },
     async reserve(entry, check) {
+      if (study && entry.research?.channel !== channel) throw Error('Foreign reservation');
       return (await transact({ kind: 'reserve', entry, time: 0 }, undefined, check)) as Decision;
     },
     async begin(entry, check) {

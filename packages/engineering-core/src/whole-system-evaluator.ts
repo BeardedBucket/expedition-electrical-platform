@@ -93,8 +93,33 @@ export const evaluateInstalledSystem = (
     catalog,
     currentRatingDuty,
   );
+  const installed = currentTerminalRatings ? currentTerminalRatingInput(rated, catalog) : rated;
+  const power = installed.architecture.power_topology;
+  const separate =
+    currentTerminalRatings &&
+    currentRatingDuty === true &&
+    !power.published_domain_basis &&
+    power.edges.some(
+      (edge) =>
+        edge.kind === 'conductive' &&
+        (edge.contact_operating_point ||
+          power.installed_circuits?.some((c) => c.protective_edge_id === edge.id)),
+    ) &&
+    catalog.some(
+      (record) =>
+        record.conditional_engineering?.kind === 'contact_carry' ||
+        record.engineering_profile?.source_specification?.product.role_proposal?.protection,
+    );
   return evaluateInstalledSnapshot(
-    currentTerminalRatings ? currentTerminalRatingInput(rated, catalog) : rated,
+    separate
+      ? {
+          ...installed,
+          architecture: {
+            ...installed.architecture,
+            power_topology: { ...power, published_domain_basis: 'logical-domain-evidence.v1' },
+          },
+        }
+      : installed,
     catalog,
     evaluationContext,
     projectPolicyAuthority,

@@ -474,3 +474,9 @@ Treat the three reservation bases, count disclosure, usage disagreement, nonbloc
 ## Recovery and inspection continuity
 
 Keep the [offline recovery proofs](PRIVATE_RECOVERY.md) with each affected checkpoint. Reconcile restored verification, withdrawals, authority history and financial positions independently of storage hashes. Preserve decision IDs across relocated replay. No engineering family acquires an installation prerequisite. Apply [scoped inspection](OWNER_HANDOFF.md#scoped-inspection) to every handoff and retain protected originals. Report lost recovery points and outstanding destination approvals separately from development validation.
+
+## Logical interface proofs and continuation
+
+For nominal battery bus binding use the qualified charge controller battery-interface operating range when applicable to that exact role, path and context. Re-evaluate regulation, actual voltage and power independently. Keep a qualified switch voltage limit independent of termination and conditional carry. Bind a reviewed primary protector’s unconditional domain marking to its own external pole. Retain missing working voltage, interruption, direction, fitted protection and load checks. On each change replay the archived selectors and compare the four fixed products and A/B/C by stable ID. Require withdrawal, authority, changed voltage, competing evidence and restoration controls.
+
+Resume PR 91 with application development and the separately authorized [reference path](REFERENCE_PREPARATION.md). Treat private backup deployment as independent. Keep the single gate open through the scored independent experiment, publication-first work, original designs and fresh blind qualification.
