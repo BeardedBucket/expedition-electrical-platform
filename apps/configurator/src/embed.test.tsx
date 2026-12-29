@@ -334,3 +334,23 @@ describe('configurator embed boundary', () => {
     expect(onInquiry).toHaveBeenCalled();
   });
 });
+
+it('withdraws an embedded inquiry on a voltage change until re-evaluation', () => {
+  const onInquiry = vi.fn();
+  mount({
+    onInquiry,
+    inquiryDestination: 'synthetic-route',
+    visibleSections: ['system-basics', 'loads', 'results', 'inquiry'],
+    initialConfiguration: { loads: validLoads },
+  });
+  evaluate();
+  expect(
+    screen.getAllByRole('button', { name: /inquire about this candidate/i }).length,
+  ).toBeGreaterThan(0);
+  fireEvent.click(screen.getByLabelText('12 V'));
+  expect(screen.queryByText(/Evaluated at/)).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: /inquire about this candidate/i }),
+  ).not.toBeInTheDocument();
+  expect(onInquiry).not.toHaveBeenCalled();
+});

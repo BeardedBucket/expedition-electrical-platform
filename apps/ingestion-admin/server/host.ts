@@ -76,6 +76,8 @@ export async function createAdminHost(
         },
       }
     : undefined;
+  if (scope && research && 'execution' in research.session)
+    research.session.interception?.observe?.(() => scope.study.snapshot().phase);
   return createOperatorApi(
     service,
     config.browserOrigin,

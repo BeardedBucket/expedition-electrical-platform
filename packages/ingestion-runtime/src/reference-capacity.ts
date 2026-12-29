@@ -59,6 +59,13 @@ export function partitions(layout: Layout[], challenge: boolean) {
     }
   }
   if (!layout.length) throw Error('Missing pages');
+  // An infeasible final singleton must not escape the greedy split.
+  if (
+    capacity(layout.length - first + 1, layout.slice(first - 1), challenge).limit +
+      256 * (first - 1) >
+    128000
+  )
+    throw Error('Whole publication context exceeds the last pass');
   ranges.push({ first, last: layout.length });
   return ranges;
 }
@@ -85,11 +92,20 @@ export function reconcilePasses<T extends Finding>(
   const bad = () => {
     throw Error('Incomplete or changed full-context partition');
   };
-  if (!scope || !full || !pages || passes.length !== ranges.length) bad();
+  if (
+    !scope ||
+    !full ||
+    !Number.isSafeInteger(pages) ||
+    pages <= 0 ||
+    passes.length !== ranges.length
+  )
+    bad();
   const records = passes.flatMap((p, i) => {
     const { first, last } = ranges[i];
     const owned = (n: number) => Number.isSafeInteger(n) && n >= first && n <= last;
     if (
+      !Number.isSafeInteger(first) ||
+      !Number.isSafeInteger(last) ||
       p.scope !== scope ||
       p.full !== full ||
       p.status !== 'completed' ||

@@ -216,12 +216,20 @@ interface EmbedAppProps {
 
 function EmbedApp({ config }: EmbedAppProps) {
   const hostErrors = getHostErrors(config);
-  const [formState, setFormState] = useState<ConfigFormState>(() => createEmbedFormState(config));
+  const [formState, replaceForm] = useState<ConfigFormState>(() => createEmbedFormState(config));
   const [result, setResult] = useState<EvaluationSummary | null>(null);
   const [error, setError] = useState<string | null>(hostErrors[0] ?? null);
   const visible = new Set(config.visibleSections ?? allSections);
   const show = (section: EmbedSection) => visible.has(section);
   const emit = (event: EmbedEvent) => config.onEvent?.(event);
+
+  // Results and inquiry callbacks refer to one evaluation. Every edit
+  // invalidates that snapshot before the new labels can be displayed.
+  const setFormState = (update: Parameters<typeof replaceForm>[0]) => {
+    setResult(null);
+    setError(hostErrors[0] ?? null);
+    replaceForm(update);
+  };
 
   const updateField = <K extends keyof ConfigFormState>(field: K, value: ConfigFormState[K]) => {
     if (!config.readOnly) {

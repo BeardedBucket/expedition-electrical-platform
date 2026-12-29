@@ -56,31 +56,72 @@ export async function studyBuild(repository: string) {
     await visit(path);
   return hash.digest('hex');
 }
+// Evidence is supplied separately from the installer pin. An assessment
+// can diagnose a later deployment, but cannot authorize a connection.
+export type ProofSet = Record<string, string>;
 // Expected receipt digest comes from the independent installer, never from
 // the document being checked. This build has no production release root.
-export function checkRelease(release: Release, raw: string, expected: string, now: number) {
+export function assessReadiness(
+  release: Release,
+  raw: string,
+  expected: string,
+  evidence: ProofSet,
+  now: number,
+  purpose: 'recover' | 'dispatch' = 'dispatch',
+) {
   const ok = (v: unknown) => {
     if (!v) throw Error('Missing, changed or stale study release evidence');
   };
   ok(
-    release.mode === 'intercepted' &&
-      release.operator === 'Fictional operator' &&
+    (release.mode === 'intercepted' || release.mode === 'included') &&
+      !!release.operator.trim() &&
       sha(raw) === expected,
   );
   const packet = JSON.parse(raw);
+  ok(Object.keys(packet).sort().join(',') === 'inspected,proofs,release,version');
   ok(
     JSON.stringify(packet) === raw &&
-      packet.version === 'offline.release.v1' &&
+      packet.version ===
+        (release.mode === 'intercepted' ? 'offline.release.v1' : 'installation.assessment.v1') &&
       JSON.stringify(packet.release) === JSON.stringify(release),
   );
   ok(
     [now, release.expires, packet.inspected].every(Number.isSafeInteger) &&
       packet.inspected <= now &&
-      now < release.expires,
+      packet.inspected < release.expires &&
+      (purpose === 'recover' || now < release.expires),
   );
   for (const k of ['scope', 'configuration', 'pin', 'accounting', 'build'] as const)
     ok(/^[a-f0-9]{64}$/.test(release[k]));
   ok(JSON.stringify(Object.keys(packet.proofs)) === JSON.stringify(checks));
-  for (const c of checks)
-    ok(packet.proofs[c] === sha(JSON.stringify([release, c, 'fictional pass'])));
+  ok(Object.keys(evidence).sort().join(',') === [...checks].sort().join(','));
+  const binding = sha(JSON.stringify(release));
+  for (const c of checks) {
+    const source = evidence[c];
+    ok(typeof source === 'string' && source.trim() && sha(source) === packet.proofs[c]);
+    const row = JSON.parse(source);
+    ok(
+      JSON.stringify(row) === source &&
+        Object.keys(row).sort().join(',') === 'binding,check,decision,evidence,expires,observed',
+    );
+    ok(
+      row.check === c &&
+        row.binding === binding &&
+        row.decision === 'pass' &&
+        typeof row.evidence === 'string' &&
+        row.evidence.trim(),
+    );
+    ok(
+      Number.isSafeInteger(row.observed) &&
+        Number.isSafeInteger(row.expires) &&
+        row.observed <= packet.inspected &&
+        packet.inspected < row.expires &&
+        (purpose === 'recover' || now < row.expires),
+    );
+  }
+}
+export function checkRelease(...args: Parameters<typeof assessReadiness>) {
+  if (args[0].mode !== 'intercepted' || args[0].operator !== 'Fictional operator')
+    throw Error('Live release disabled');
+  assessReadiness(...args);
 }

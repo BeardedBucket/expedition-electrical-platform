@@ -1,5 +1,9 @@
 import { capacity, partitions, reconcilePasses } from '../src/reference-capacity.js';
-import { checkRelease, checks as releaseChecks } from '../src/reference-release.js';
+import {
+  assessReadiness,
+  checkRelease,
+  checks as releaseChecks,
+} from '../src/reference-release.js';
 import { packInventory } from '../src/reference-compact.js';
 import { allocationBalance } from '../src/reference-execution.js';
 import { countReceipt } from '../src/reference-count.js';
@@ -308,6 +312,31 @@ it('binds isolated originals, exact B continuation, exposure and complete inspec
     },
   ]);
   expect(variants).toEqual(answer);
+  const columns = {
+    ...g,
+    s: '',
+    rows: [
+      {
+        ...g.rows[0],
+        v: [
+          [
+            'rating',
+            'output current',
+            '<5 A',
+            'output',
+            'strict limit',
+            'A',
+            'duty unspecified',
+            'XA',
+          ],
+          ['rating', 'output current', '5 A', 'output', 'rating', 'A', 'duty unspecified', 'XB'],
+        ],
+      },
+    ],
+  };
+  expect(apply([columns])).toEqual(answer);
+  expect(() => apply([{ ...columns, n: [] }])).toThrow();
+  expect(apply([columns])).toEqual(answer);
   const forged = (passage: string) => ({
     ...g,
     rows: [{ ...g.rows[0], e: [[1, local.locator, passage, ...local.box]] }],
@@ -316,6 +345,11 @@ it('binds isolated originals, exact B continuation, exposure and complete inspec
     forged('Model XB: <5 A'),
     forged('XA 5 A'),
     forged('XA <5 Ah'),
+    forged('XA <5 A/h'),
+    forged('XA 5 A | XB <5 A'),
+    { ...g, n: [[2, remote.locator, 'Model XB: ' + remote.passage, ...remote.box]] },
+    { ...g, s: '', rows: g.rows },
+    { ...g, s: 'XA', rows: [{ ...g.rows[0], v: [[...g.rows[0]!.v[0]!, 'XB']] }] },
     { ...g, n: [] },
     { ...g, c: ['forced cooling'] },
     { ...g, s: 0 },
@@ -889,24 +923,74 @@ it('requires pinned independent installation checks on an intercepted release on
     expires: 200,
     build: sha('e'),
   };
+  const sources = Object.fromEntries(
+    releaseChecks.map((check) => [
+      check,
+      JSON.stringify({
+        binding: sha(JSON.stringify(release)),
+        decision: 'pass',
+        check,
+        evidence: 'fixture',
+        observed: 20,
+        expires: 200,
+      }),
+    ]),
+  );
   const packet = {
     version: 'offline.release.v1',
     release,
     inspected: 40,
-    proofs: Object.fromEntries(
-      releaseChecks.map((c) => [c, sha(JSON.stringify([release, c, 'fictional pass']))]),
-    ),
+    proofs: Object.fromEntries(releaseChecks.map((c) => [c, sha(sources[c])])),
   };
   const raw = JSON.stringify(packet),
     grant = sha(raw);
-  checkRelease(release, raw, grant, 60);
+  checkRelease(release, raw, grant, sources, 60);
+  // Even complete installation evidence cannot turn the rehearsal into a release.
+  const installation = { ...release, mode: 'included' as const, operator: 'test identity' };
+  const binding = sha(JSON.stringify(installation));
+  const receipts = Object.fromEntries(
+    releaseChecks.map((k) => [k, JSON.stringify({ ...JSON.parse(sources[k]), binding })]),
+  );
+  const assessment = JSON.stringify({
+    ...packet,
+    version: 'installation.assessment.v1',
+    release: installation,
+    proofs: Object.fromEntries(releaseChecks.map((c) => [c, sha(receipts[c])])),
+  });
+  assessReadiness(installation, assessment, sha(assessment), receipts, 60);
+  expect(() => checkRelease(installation, assessment, sha(assessment), receipts, 60)).toThrow();
+  checkRelease(release, raw, grant, sources, 200, 'recover');
+  const augmented = JSON.stringify({ ...packet, notReviewed: true });
+  expect(() => checkRelease(release, augmented, sha(augmented), sources, 60)).toThrow();
   for (const field of Object.keys(release))
-    expect(() => checkRelease({ ...release, [field]: 'changed' }, raw, grant, 60)).toThrow();
+    expect(() =>
+      checkRelease({ ...release, [field]: 'changed' }, raw, grant, sources, 60),
+    ).toThrow();
   for (const proof of releaseChecks) {
     const changed = JSON.stringify({ ...packet, proofs: { ...packet.proofs, [proof]: undefined } });
-    expect(() => checkRelease(release, changed, sha(changed), 60)).toThrow();
+    expect(() => checkRelease(release, changed, sha(changed), sources, 60)).toThrow();
   }
-  for (const t of [39, 200]) expect(() => checkRelease(release, raw, grant, t)).toThrow();
-  expect(() => checkRelease(release, raw, sha('other'), 60)).toThrow();
-  expect(() => checkRelease({ ...release, mode: 'included' }, raw, grant, 60)).toThrow();
+  for (const delta of [
+    { binding: sha('other') },
+    { check: 'ownerRelease' },
+    { decision: 'deferred' },
+    { observed: 41 },
+    { expires: 60 },
+    { evidence: ' ' },
+  ]) {
+    const source = JSON.stringify({ ...JSON.parse(sources.build), ...delta });
+    const modified = JSON.stringify({
+      ...packet,
+      proofs: { ...packet.proofs, build: sha(source) },
+    });
+    expect(() =>
+      checkRelease(release, modified, sha(modified), { ...sources, build: source }, 60),
+    ).toThrow();
+  }
+  expect(() =>
+    checkRelease(release, raw, grant, { ...sources, build: sources.transport }, 60),
+  ).toThrow();
+  for (const t of [39, 200]) expect(() => checkRelease(release, raw, grant, sources, t)).toThrow();
+  expect(() => checkRelease(release, raw, sha('other'), sources, 60)).toThrow();
+  expect(() => checkRelease({ ...release, mode: 'included' }, raw, grant, sources, 60)).toThrow();
 });

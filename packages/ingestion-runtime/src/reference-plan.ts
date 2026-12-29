@@ -294,8 +294,10 @@ export function referenceWire(
       },
     },
   };
-  // Same screening assumptions as planPublication, plus the two capped first
-  // outputs on continuation. The estimate never replaces full-context exposure.
+  // v9 screening allows one B cap and two caps for expanded A. The dense
+  // manual sensitivity expanded A from roughly 28k to 103k tokens under
+  // a 110,592 shared cap. This is an estimate only. Recount the exact
+  // continuation before dispatch. Early model versions replay two caps.
   const bound =
     2048 +
     Buffer.byteLength(wire.instructions + JSON.stringify(form) + JSON.stringify(item.identity)) +

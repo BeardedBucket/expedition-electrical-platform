@@ -83,7 +83,7 @@ function anchored(passage: string, q: string) {
     if (
       !/[\p{L}\d]$/u.test(passage.slice(0, at)) &&
       !(/^\d/u.test(q) && /(?:\d[.,]|[<>≤≥−+=-]\s*)$/u.test(passage.slice(0, at))) &&
-      !/^[\p{L}\d]/u.test(passage.slice(at + q.length))
+      !/^([\p{L}\d²³°%]|[.,]\d|\/[\p{L}])/u.test(passage.slice(at + q.length))
     )
       return true;
   }
@@ -110,7 +110,7 @@ function expand(g: Group, target: string, pages: number) {
       const extra = tuple.slice(8);
       for (const condition of extra)
         valid(present(condition) && local.some((a) => anchored(a.passage, condition)));
-      for (const a of local) {
+      for (const a of all) {
         const printedOwner = /^model\s+([\p{L}\d._-]+)\s*[:|]/iu.exec(a.passage.trim());
         if (printedOwner) valid(printedOwner[1] === owner);
       }
@@ -118,10 +118,25 @@ function expand(g: Group, target: string, pages: number) {
       const unit = printed ?? suffix ?? '';
       if (suffix) valid(unit === suffix);
       if (unit) valid(suffix === unit || all.some((a) => anchored(a.passage, unit)));
-      if (kind === 'rating' || suffix) {
+      if (kind === 'rating') {
         // Reject a different scalar embedded in the cited number (5 A in 45 A),
         // including a dropped comparison sign. Qualifiers cannot supply the value.
         valid(local.some((a) => anchored(a.passage, literal)));
+        // In a row of explicitly labelled alternatives, do not transfer
+        // the neighbour's value merely because the whole row is cited.
+        // Unlabelled graphics and ambiguous headings remain inspection work.
+        for (const a of local) {
+          const cells = a.passage.split('|').map((x) => x.trim());
+          const subjects = cells.filter((x) => x.startsWith(owner + ' '));
+          if (
+            cells.length > 1 &&
+            subjects.length &&
+            cells.every((x) => /^\S+\s+[^|]+$/u.test(x)) &&
+            cells.some((x) => anchored(x, literal))
+          ) {
+            valid(subjects.some((x) => anchored(x, literal)));
+          }
+        }
       }
       const append = /^\+(rated|maximum|minimum|nominal|continuous|peak)$/u.test(cue);
       if (append)

@@ -98,6 +98,7 @@ const control = observer((state) => {
   if (mode === 'practice') console.log('Held', state.waiting, '· next, play or help');
 });
 let during = false;
+let phase = () => 'opening';
 const interrupt = () =>
   renameSync(join(root, 'study-1-A-settled.json'), join(root, 'interrupted-copy.json'));
 async function invoiceMismatch() {
@@ -134,6 +135,9 @@ const intercept = {
     during = false;
     if (['short', 'lapse'].includes(selectedFault)) await adjust(selectedFault);
     selectedFault = undefined;
+  },
+  observe: (read) => {
+    phase = read;
   },
   sessionTime: () => Date.now() + shift,
   pool: basename(pool),
@@ -177,17 +181,38 @@ const release = {
   expires: Date.parse(spec.expires),
   build: await studyBuild(process.cwd()),
 };
+const inspected = Date.now();
+const proofs = Object.fromEntries(
+  releaseChecks.map((c) => {
+    const source = JSON.stringify({
+      check: c,
+      binding: hash(JSON.stringify(release)),
+      decision: 'pass',
+      observed: inspected,
+      expires: release.expires,
+      evidence: 'Simulated ' + c + ' exercise only',
+    });
+    write(join(pool, 'assessment-' + c + '.json'), source, { flag: 'wx' });
+    return [c, hash(source)];
+  }),
+);
 const readiness = JSON.stringify({
   version: 'offline.release.v1',
   release,
-  inspected: Date.now(),
-  proofs: Object.fromEntries(
-    releaseChecks.map((c) => [c, hash(JSON.stringify([release, c, 'fictional pass']))]),
-  ),
+  inspected,
+  proofs,
 });
+assert.equal(Object.keys(proofs).length, 9);
 intercept.release = hash(readiness);
 await assert.rejects(windowsExecution(process.cwd(), digest, intercept));
 write(join(pool, 'readiness.json'), readiness, { flag: 'wx' });
+const heldProof = join(pool, 'assessment-operatorExercise.json');
+renameSync(heldProof, heldProof + '.held');
+try {
+  await assert.rejects(windowsExecution(process.cwd(), digest, intercept));
+} finally {
+  renameSync(heldProof + '.held', heldProof);
+}
 await assert.rejects(
   windowsExecution(process.cwd(), digest, { ...intercept, release: hash('other') }),
 );
@@ -437,7 +462,8 @@ if (mode === 'practice') {
     const command = line.trim().toLowerCase();
     try {
       if (command === '') console.log('Pair within five minutes', host.issuePairing());
-      else if (command === 'status') console.log(control.status(), starts, host.origin + '/pair');
+      else if (command === 'status')
+        console.log(phase(), control.status(), starts, host.origin + '/pair');
       else if (command === 'help') show();
       else if (command === 'code' || command === 'session') {
         shift += command === 'code' ? 301000 : 9 * 3600000;
@@ -448,15 +474,24 @@ if (mode === 'practice') {
         process.exit(command === 'quit' ? 0 : 22);
       } else if (['restart', 'interrupt', 'invoice', 'fund'].includes(command)) {
         assert(!control.status().waiting && !during, 'Finish the simulated operation first');
+        if (command !== 'restart' && phase() !== 'paused') throw Error('Pause first');
+        if (phase() === 'reading') throw Error('Wait for durable settlement');
+        if (
+          (command === 'interrupt' || command === 'invoice') &&
+          !existsSync(join(root, 'study-1-A-settled.json'))
+        )
+          throw Error('Finish one generation first');
+        if (command === 'interrupt' && existsSync(join(root, 'interrupted-copy.json')))
+          throw Error('Already exercised');
         if (command === 'fund') {
           await adjust('fund');
           console.log('Fictional funding updated. Resume in operator.');
           continue;
         }
-        host.server.closeAllConnections();
-        host.server.close();
         if (command === 'interrupt') interrupt();
         if (command === 'invoice') await invoiceMismatch();
+        host.server.closeAllConnections();
+        host.server.close();
         host = await researchOperator(process.cwd(), digest, intercept);
         show();
       } else {
@@ -639,6 +674,9 @@ async function browser() {
     const shown = await js('return d.body.innerText');
     assert(shown.includes('Intercepted transport'));
     await capture('01-proposal');
+    assert(!shown.includes('No current financial observation'));
+    await js('b("Authorize bounded study").scrollIntoView({block:"end"})');
+    await capture('01-terms');
     const enterLimit = async (n) =>
       js(
         'const x=d.querySelector(".reference-work input[inputmode=decimal]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(x,"' +
@@ -983,6 +1021,14 @@ async function browser() {
       }
     }
     await wait('!b("Finish evidence review").disabled');
+    // An authenticated stale client may submit an internally valid but
+    // unsaved judgment. Reject it without changing the final denominator.
+    await js(
+      'window.forged=0; (async()=>{const x=await(await fetch("/api/ingestion/research")).json();x.draft.effort.basis="unsaved";const r=await fetch("/api/ingestion/research",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({intent:"review",digest:x.plan.digest,revision:x.revision,work:x.draft})});window.forged=r.status})()',
+    );
+    await wait('window.forged>=400');
+    assert(!existsSync(join(root, 'study-resolved.json')));
+    events.push({ unsavedFinishRejected: await js('return window.forged') });
     await js('b("Finish evidence review").click()');
     await wait('b("Accept research inventory")');
     await js('b("Accept research inventory").scrollIntoView({block:"center"})');

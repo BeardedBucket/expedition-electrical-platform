@@ -199,6 +199,15 @@ export function ReferenceStudies() {
           location.origin,
         );
     } catch (e) {
+      if (intent === 'save') {
+        // No receipt could also mean an interrupted acknowledgment. Keep
+        // the entered evidence visible, and require readback before edits.
+        markDirty(true);
+        frame.current?.contentWindow?.postMessage(
+          { type: 'save-unknown', queue: s.queue?.queue },
+          location.origin,
+        );
+      }
       message((e as Error).message);
     } finally {
       askStop(undefined);
@@ -248,6 +257,11 @@ export function ReferenceStudies() {
   const { scope, digest } = s.plan;
   const requested = amount ? allowance(amount, scope.cap) : (s.authorization ?? scope.cap);
   const end = until ? wallTime(until) : (s.until ?? Date.parse(scope.terms.expires));
+  const lower =
+    s.phase === 'paused' &&
+    typeof requested === 'number' &&
+    typeof end === 'number' &&
+    (requested < (s.authorization ?? 0) || end < (s.until ?? 0));
   const invalid =
     badDate || !requested || !end || end <= clock || end > Date.parse(scope.terms.expires);
   const step = s.steps.at(-1);
@@ -359,15 +373,20 @@ export function ReferenceStudies() {
               Current reservation {step.selected === undefined ? 'pending' : dollars(step.selected)}{' '}
               · strict quote {dollars(step.reserved)}.
             </>
-          ) : (
+          ) : ['proposed', 'reading', 'paused', 'coverage'].includes(s.phase) &&
+            s.reason !== 'cancelled' ? (
             'Next reservation pending a fresh admission check.'
+          ) : (
+            'No further operation scheduled.'
           )}
         </p>
         {s.phase === 'proposed' && (
           <p>
             Eligible funding at opening{' '}
             {s.openingFunds && s.openingFunds.expires > clock
-              ? dollars(s.openingFunds.available) + ' · expires ' + deadline(s.openingFunds.expires)
+              ? dollars(Math.max(0, s.openingFunds.available - (s.openingHold ?? 0))) +
+                ' · expires ' +
+                deadline(s.openingFunds.expires)
               : 'unknown or expired'}
             . Checked again before work.
           </p>
@@ -452,7 +471,9 @@ export function ReferenceStudies() {
         ) : (
           !s.liability && (
             <p>
-              No current financial observation.{' '}
+              {s.openingFunds
+                ? 'No dispatch reservation yet.'
+                : 'No current financial observation.'}{' '}
               {s.phase === 'proposed' && 'An uncommitted proposal reserves no funds.'}
             </p>
           )
@@ -557,21 +578,26 @@ export function ReferenceStudies() {
               />
             </label>
             <p role="status">
-              {invalid
-                ? 'Enter a valid USD limit and an unambiguous future time within this plan. Avoid repeated or skipped clock times.'
-                : 'Proposed limit ' + dollars(requested) + ' · expires ' + deadline(end, clock)}
+              {lower
+                ? 'You may increase a limit within this scope. Keep the saved amount and expiry or cancel remaining work.'
+                : invalid
+                  ? 'Enter a valid USD limit and an unambiguous future time within this plan. Avoid repeated or skipped clock times.'
+                  : 'Proposed limit ' + dollars(requested) + ' · expires ' + deadline(end, clock)}
             </p>
           </div>
         )}
         {s.phase === 'paused' && s.reason !== 'cancelled' && (
           <div>
             <p>
-              {s.issue} Resume checks funding and permission before new work. Leave both fields
-              empty to keep the saved limits. A change can increase them only within this plan.
+              {s.issue}{' '}
+              {s.reason === 'expired_permission' &&
+                'Use a later time within the plan to approve changed limits. Expiry of the plan itself requires a new scope.'}{' '}
+              Resume checks funding and permission before new work. Leave both fields empty to keep
+              the saved limits. A change can increase them only within this plan.
             </p>
             <button
               disabled={
-                badDate || pending || s.reason === 'expired_permission' || !!amount || !!until
+                invalid || pending || s.reason === 'expired_permission' || !!amount || !!until
               }
               onClick={() => void act('resume')}
             >
@@ -590,6 +616,7 @@ export function ReferenceStudies() {
               disabled={
                 pending ||
                 !successor ||
+                lower ||
                 invalid ||
                 (requested === s.authorization && end === s.until)
               }
@@ -778,8 +805,9 @@ export function ReferenceStudies() {
               <strong>Unsaved changes. Save or reload the saved state before finishing. </strong>
             )}
             {saved} / {s.queue.pending} decisions saved. Inspect the original before confirming each
-            interpretation. Saving keeps an editable private draft. Leaving loses unsaved edits.
-            Save before leaving. Finishing locks the saved decisions for scoring.
+            interpretation. Saving keeps an editable private draft. Leaving loses unsaved edits. If
+            saving fails, reload and compare the last saved finding before trying again. Save before
+            leaving. Finishing locks the saved decisions for scoring.
           </p>
           <iframe
             title="Consolidated research review"

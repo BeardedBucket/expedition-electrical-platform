@@ -16,9 +16,17 @@ import { ResultsPanel } from './components/ResultsPanel';
 import { SystemBasicsSection } from './components/SystemBasicsSection';
 
 function App() {
-  const [formState, setFormState] = useState<ConfigFormState>(createDefaultFormState());
+  const [formState, replaceForm] = useState<ConfigFormState>(createDefaultFormState());
   const [result, setResult] = useState<ReturnType<typeof evaluateConfiguration> | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Results and inquiry callbacks refer to one evaluation. Every edit
+  // invalidates that snapshot before the new labels can be displayed.
+  const setFormState = (update: Parameters<typeof replaceForm>[0]) => {
+    setResult(null);
+    setError(null);
+    replaceForm(update);
+  };
 
   const updateField = <K extends keyof ConfigFormState>(field: K, value: ConfigFormState[K]) => {
     setFormState((current) => ({

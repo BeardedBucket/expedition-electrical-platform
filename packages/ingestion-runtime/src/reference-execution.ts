@@ -1,4 +1,4 @@
-import { checkRelease, studyBuild } from './reference-release.js';
+import { checkRelease, checks, studyBuild } from './reference-release.js';
 import { assertActiveStorage } from '@expedition/ingestion';
 import { spawn } from 'node:child_process';
 import { userInfo } from 'node:os';
@@ -28,6 +28,8 @@ async function content(file: string) {
 // workspace, accounting channel and receipt. It can never select a provider.
 export type Interception = {
   afterReceipt?: () => Promise<void>;
+  // Only a read-only status callback crosses to the isolated observer.
+  observe?: (phase: () => string) => void;
   release?: string;
   sessionTime?: () => number;
   pool: string;
@@ -199,7 +201,7 @@ export async function openWindowsExecution(
   const ledger = fileResearchLedger(join(pool, 'research-v3'), mode);
   requireScope(hex(digest));
   const installedBuild = await studyBuild(repository);
-  const ready = async () =>
+  const ready = async (purpose: 'recover' | 'dispatch') =>
     checkRelease(
       {
         mode,
@@ -209,15 +211,21 @@ export async function openWindowsExecution(
         pin: terms.pin,
         accounting: terms.accounting,
         expires: Date.parse(terms.expires),
-        build: installedBuild,
+        build: purpose === 'dispatch' ? await studyBuild(repository) : installedBuild,
       },
       await content(join(pool, 'readiness.json')),
       interception.release ?? '',
+      Object.fromEntries(
+        await Promise.all(
+          checks.map(async (c) => [c, await content(join(pool, 'assessment-' + c + '.json'))]),
+        ),
+      ),
       Date.now(),
+      purpose,
     );
-  await ready();
+  await ready('recover');
   const admission = async (owner: string) => {
-    await ready();
+    await ready('recover');
     assertActiveStorage(pool);
     requireScope(
       owner === principal && sha(await content(join(pool, 'installation.json'))) === configuration,
@@ -265,6 +273,7 @@ export async function openWindowsExecution(
     stage: 'count' | 'generate',
     operation: Operation & { claim?: string; ticket?: Ticket },
   ) {
+    await ready('dispatch');
     const { funds, witness } = await allocation();
     requireScope(witness === lastAllocation);
     const grant = await content(join(options.root, 'study-grant.json'));
@@ -301,7 +310,7 @@ export async function openWindowsExecution(
       await out.close();
     }
     const fixture = await interception?.respond(payload, stage);
-    await ready();
+    await ready('dispatch');
     requireScope((await studyBuild(repository)) === installedBuild);
     const raw = await worker(repository, mode, {
       ...operation,

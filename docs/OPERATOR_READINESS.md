@@ -72,6 +72,10 @@ The terminal is for the observer. Type `help` to repeat commands. Work waits at 
 | Unsaved correction, locked judgment, final acceptance | Save before navigation. Decline losing an edit or explicitly discard. Finishing freezes that review. Acceptance fixes only the QA denominator. | Fictional only |
 | Standalone export | Save the private work file locally. Measured USD permits zero or blank for unknown. No transmission or adoption. Resume only a matching export into a fresh queue. | No new live clearance |
 
+### Editing a previously evaluated design
+
+Standalone and embedded result panels must close immediately when voltage, load, constraints or builder scope changes. Re-evaluate the new inputs before relying on any result. An embedded inquiry can invoke the host callback with the evaluated scope. It cannot remain available after an edit. No automatic inquiry, export or installation decision. The voltage-change Edge comparison and both application tests provide functional evidence. Human comprehension and host-specific release remain open.
+
 ## Screen ownership index
 
 A route can include several components. Use the intervention row named here plus any applicable actions above. The automated index catches an unregistered surface. The LF-normalized digest inventory covers application sources, styles, queue, launcher, observer, research service and control behavior. Inspect each diff and map consequential changes to the rows above before refreshing docs/operator-inventory.json. A digest records reviewed implementation scope only. Carry independent task evidence separately.

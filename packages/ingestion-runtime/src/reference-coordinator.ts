@@ -1042,10 +1042,19 @@ async function coordinate(
     while (true) {
       const next = await existing<Draft>(file('draft-' + (saved + 1)));
       if (!next) break;
+      check(
+        next.queue === state.queue.queue &&
+          (next as Draft & { reviewer?: string }).reviewer === r.owner,
+        'Saved research work changed scope',
+      );
       draft = next;
       saved++;
     }
     if (reviewed) {
+      check(
+        draft && hash(reviewed.review) === hash(draft),
+        'Resolved scope changed from saved work',
+      );
       const result = await bridge<Summary>(config, 'review', { review: reviewed.review });
       check(hash(result) === hash(reviewed.summary), 'Changed research outcome');
       state.summary = result;
@@ -1303,6 +1312,14 @@ async function coordinate(
           draft = await preserve(file('draft-' + (saved + 1)), review);
           saved++;
         } else {
+          // A caller cannot finalize edits that are absent from the copy
+          // just displayed as saved. Verify both memory and durable bytes.
+          check(
+            draft &&
+              hash(review) === hash(draft) &&
+              hash(await existing(file('draft-' + saved))) === hash(review),
+            'Save this exact review before finishing',
+          );
           const summary = await bridge<Summary>(config, 'review', { review });
           await preserve(file('resolved'), { review, summary });
           state.summary = summary;
@@ -1317,7 +1334,14 @@ async function coordinate(
           'Stale or incomplete acceptance',
         );
         const reviewed = await existing<{ review: Draft; summary: Summary }>(file('resolved'));
-        check(reviewed && hash(reviewed.summary) === hash(state.summary), 'Changed review');
+        check(
+          reviewed &&
+            draft &&
+            hash(reviewed.review) === hash(draft) &&
+            hash(await existing(file('draft-' + saved))) === hash(draft) &&
+            hash(reviewed.summary) === hash(state.summary),
+          'Changed review',
+        );
         await bridge(config, 'accept', {
           review: reviewed.review,
           reference: state.summary.reference,

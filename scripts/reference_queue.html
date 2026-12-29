@@ -585,6 +585,10 @@
               ),
             );
           }
+          if (e.data.type === 'save-unknown' && saving) {
+            el('msg').textContent =
+              'Save unconfirmed. Keep this page for comparison. Reconnect and check the saved version before making another change.';
+          }
           if (e.data.type === 'saved') {
             saving = false;
             document.body.inert = false;
