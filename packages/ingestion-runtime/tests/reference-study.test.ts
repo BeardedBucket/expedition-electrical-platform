@@ -341,6 +341,18 @@ it('binds isolated originals, exact B continuation, exposure and complete inspec
     ...g,
     rows: [{ ...g.rows[0], e: [[1, local.locator, passage, ...local.box]] }],
   });
+  // Keep full identifiers apart even when the value and the restriction
+  // are the same. The owner may be declared in a different block.
+  const left = forged('XA | output | <5 A');
+  const right = { ...forged('XA-0 | output | <5 A'), s: 'XA-0' };
+  const ordered = apply([left, right]);
+  expect(ordered.claims.map((x) => x.subject)).toEqual(['XA', 'XA-0']);
+  expect(apply([right, left]).claims.reverse()).toEqual(ordered.claims);
+  expect(() => apply([left, { ...right, s: 'XA' }, right])).toThrow();
+  expect(() => apply([right, { ...left, s: 'XA-0' }, left])).toThrow();
+  expect(apply([left, right])).toEqual(ordered);
+  // A self-consistent substitution can only be disputed against the original.
+  expect(apply([left, { ...left, s: 'XA' }]).claims[1]).not.toEqual(ordered.claims[1]);
   for (const change of [
     forged('Model XB: <5 A'),
     forged('XA 5 A'),
@@ -387,6 +399,7 @@ it('binds isolated originals, exact B continuation, exposure and complete inspec
     capacity(9, Array(9).fill(light), true).limit,
   );
   const observed = {
+    labelledCells: ordered.claims.map((x) => x.subject).join('/'),
     constructed: observedReading.claims.length,
     novel: inferred.unit,
     separateOwners: new Set(variants.claims.map((x) => x.subject)).size,

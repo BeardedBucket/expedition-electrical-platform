@@ -335,6 +335,7 @@ const study: Expectations = {
     remote: 2,
     shortCap: 49152,
     manualCap: 98304,
+    labelledCells: 'XA/XA-0',
     constructed: 1,
     novel: 'zorb',
     separateOwners: 2,

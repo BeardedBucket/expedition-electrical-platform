@@ -89,7 +89,20 @@ function anchored(passage: string, q: string) {
   }
   return false;
 }
-function expand(g: Group, target: string, pages: number) {
+// This index can contradict an explicit ownership claim. It never supplies
+// a missing owner. Use exact complete labels, never prefixes or family names
+// inferred from numbering. An unlabelled drawing still needs source review.
+function declaredSubjects(target: string, groups: Group[]) {
+  const labels = new Set([target]);
+  for (const g of groups) {
+    if (present(g.s)) labels.add(g.s);
+    if (g.s === '')
+      for (const row of g.rows)
+        for (const tuple of row.v) if (present(tuple[7])) labels.add(tuple[7]);
+  }
+  return labels;
+}
+function expand(g: Group, target: string, pages: number, labels: ReadonlySet<string>) {
   const subject = g.s === null ? target : g.s;
   valid(
     (present(subject) || g.s === '') && g.rows.length && g.c.every(present) && g.r.every(present),
@@ -127,6 +140,16 @@ function expand(g: Group, target: string, pages: number) {
         // Unlabelled graphics and ambiguous headings remain inspection work.
         for (const a of local) {
           const cells = a.passage.split('|').map((x) => x.trim());
+          // A single leading model cell governs its literal row even if
+          // another group declared that model. A header naming multiple
+          // variants cannot settle which column owns an observation.
+          if (
+            cells.length > 1 &&
+            labels.has(cells[0]!) &&
+            anchored(a.passage, literal) &&
+            !cells.slice(1).some((cell) => labels.has(cell))
+          )
+            valid(cells[0] === owner);
           const subjects = cells.filter((x) => x.startsWith(owner + ' '));
           if (
             cells.length > 1 &&
@@ -169,24 +192,29 @@ export function observationCodec(forms: ReturnType<typeof observationSchema>) {
     valid(inspection.length === pages && inspection.every((p, i) => p.page === i + 1));
     if (pair !== undefined) {
       valid(/^[a-f0-9]{64}$/u.test(pair));
+      const labels = declaredSubjects(
+        target,
+        findings.flatMap((f) => (f.proposal ? [f.proposal] : [])),
+      );
       return {
         inspection,
         answer: {
           sealed_pair: pair,
           checks,
           findings: findings.map((f) => {
-            const proposed = f.proposal && expand(f.proposal, target, pages);
+            const proposed = f.proposal && expand(f.proposal, target, pages, labels);
             valid(!proposed || proposed.length === 1);
             return { ...f, proposal: proposed?.[0] ?? null };
           }),
         },
       };
     }
+    const labels = declaredSubjects(target, groups);
     return {
       inspection,
       answer: {
         rendered_pages: inspection.map((p) => p.page),
-        claims: groups.flatMap((g) => expand(g, target, pages)),
+        claims: groups.flatMap((g) => expand(g, target, pages, labels)),
         absences,
       },
     };
