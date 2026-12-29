@@ -65,7 +65,7 @@ python -B -X utf8 scripts/reference_fixture.py ../review-archive/runs/<run> exam
 node scripts/reference-browser.mjs ../review-archive/runs/<run> example browser
 ```
 
-Use separate suffixes for browser, expired, changed, cancel, truncated and uncertain. The browser exercise uses local headless Edge and intercepted Windows transport. For independent practice use practice in place of browser with another fresh fixture. Only the private console issues a code. Leave actual judgment to the participant. No live credentials or documents belong in this exercise. Test timings and mock model usage do not measure human effort or provider billing.
+Use separate suffixes for browser, expired, changed, cancel, truncated, pagehold and uncertain. The browser exercise uses local headless Edge and intercepted Windows transport. For independent practice use practice in place of browser with another fresh fixture. Only the private console issues a code. Leave actual judgment to the participant. No live credentials or documents belong in this exercise. Test timings and mock model usage do not measure human effort or provider billing.
 
 ## Screen ownership index
 

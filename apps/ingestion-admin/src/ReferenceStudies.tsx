@@ -276,7 +276,8 @@ export function ReferenceStudies() {
           {scope.terms.counting
             ? 'One count and one generation per task. Counting discloses the original and continuation.'
             : 'Strict maximum. Generation only.'}{' '}
-          No retries. Reopening this installation can continue authorized work.
+          No retries. Reconnecting shows the saved decision. Only valid, unstopped work can
+          continue.
         </p>
       )}
       <div className="accounting-grid">
@@ -309,6 +310,12 @@ export function ReferenceStudies() {
       </div>
       <section aria-label="Incremental spending">
         <h2>Work and financial status</h2>
+        {s.phase === 'blocked' && (
+          <p role="alert">
+            {s.issue} No automatic retry. Preserve all receipts. Reconcile open charges. No next
+            operation is authorized here.
+          </p>
+        )}
         <p>
           The estimate assumes all tasks. It can exceed the ceiling. Each new dispatch must fit the
           remaining limits. Usage at plan rates is not a provider invoice.
@@ -326,8 +333,8 @@ export function ReferenceStudies() {
         )}
         <p>
           {scope.tasks.length - s.steps.filter((x) => x.seal).length} remaining ·{' '}
-          {s.reason ?? s.phase} · hard lifetime ceiling {dollars(scope.limits.lifetime)} · threshold{' '}
-          {scope.advisoryPercent}%
+          {s.reason?.replaceAll('_', ' ') ?? s.phase} · hard lifetime ceiling{' '}
+          {dollars(scope.limits.lifetime)} · threshold {scope.advisoryPercent}%
         </p>
         {s.liability && (
           <p>
@@ -602,13 +609,12 @@ export function ReferenceStudies() {
               : 'Strict maximum input. Counts cannot lower this reservation.'}{' '}
             Counts do not establish completeness.
           </p>
-          <p>
-            Proposed next maximum ·{' '}
-            {s.steps.filter((x) => x.seal).length === scope.tasks.length
-              ? 'No remaining request'
-              : dollars(scope.tasks[s.steps.filter((x) => x.seal).length]!.quote.amount)}
-            . Funding and authority are checked before dispatch.
-          </p>
+          {s.phase === 'proposed' && (
+            <p>
+              First request at the strict ceiling · {dollars(scope.tasks[0]!.quote.amount)}. Recheck
+              funding and authority before any disclosure.
+            </p>
+          )}
         </div>
       )}
       {!scope.completionCovered && (
@@ -672,12 +678,7 @@ export function ReferenceStudies() {
           Reading and settling each response. Closing this view will not cancel work.
         </p>
       )}
-      {s.phase === 'blocked' && (
-        <p role="alert">
-          {s.issue} No automatic retry. Preserve all receipts. Reconcile any open charge before new
-          work. A truncated attempt is exhausted.
-        </p>
-      )}
+
       {s.phase === 'review' && s.queue && (
         <>
           <p>

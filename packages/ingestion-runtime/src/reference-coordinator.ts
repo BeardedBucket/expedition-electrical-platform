@@ -25,6 +25,7 @@ import {
 } from './reference-count.js';
 import { openWindowsExecution } from './reference-execution.js';
 import { researchModel } from './reference-plan.js';
+import { uniqueResponse } from './interpretation-provider.js';
 const historicalBinding = (statement: Statement) => sha(JSON.stringify(statement));
 import {
   referenceSchedule,
@@ -845,7 +846,8 @@ async function coordinate(
       );
       if (priorSettlement) {
         check(
-          hash(priorSettlement.usage) === hash(usage) && found?.state === 'usage',
+          hash(priorSettlement.usage) === hash(usage) &&
+            (found?.state === 'usage' || found?.state === 'billed'),
           'Changed settled evidence',
         );
       } else {
@@ -862,6 +864,12 @@ async function coordinate(
       const amount = settledCharge(entry, usage);
       const settled = await statement();
       const tx = settled.transactions.find((t) => t.id === operation);
+      // A later matching invoice changes the journal state, not the usage
+      // receipt. Require equality even when rebuilding the local receipt.
+      check(
+        tx?.state !== 'billed' || tx.billed === amount,
+        'Billing and usage differ. Reconcile before further work.',
+      );
       check(
         tx?.id === operation &&
           (tx.state === 'usage' || tx.state === 'billed') &&
@@ -912,6 +920,17 @@ async function coordinate(
           return readStudyOutput(reply.raw, task.pages, side, wire);
         } catch {
           // Do not surface arbitrary response content or parser stack traces.
+          // Only a metered, settled envelope can reach this branch.
+          const envelope = uniqueResponse(reply.raw);
+          if (
+            envelope.status === 'incomplete' &&
+            envelope.incomplete_details?.reason === 'max_output_tokens'
+          )
+            throw new StudyFailure(
+              'Output limit reached for ' +
+                slot +
+                '. Usage settled. Attempt exhausted. No reading sealed.',
+            );
           throw new StudyFailure(
             'Invalid, contaminated or incomplete response or page inspection in ' +
               slot +

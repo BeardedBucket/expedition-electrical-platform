@@ -1,5 +1,6 @@
 // Test-only dependency injection. No credentials, external service, old inventory or real journal.
 import { spawn } from 'node:child_process';
+import { renameSync } from 'node:fs';
 import { readFileSync as read, writeFileSync as write, realpathSync, existsSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -239,6 +240,7 @@ async function send(payload) {
     service_tier: 'default',
     store: false,
     status: mode === 'truncated' ? 'incomplete' : 'completed',
+    ...(mode === 'truncated' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}),
     error: null,
     max_output_tokens: w.max_output_tokens,
     tools: [],
@@ -331,7 +333,9 @@ if (mode === 'practice') {
   createInterface({ input: process.stdin }).on('line', () =>
     console.log('Private pairing code', issuePairing()),
   );
-} else if (!['browser', 'truncated', 'cancel', 'expired', 'changed', 'uncertain'].includes(mode)) {
+} else if (
+  !['browser', 'truncated', 'cancel', 'expired', 'changed', 'uncertain', 'pagehold'].includes(mode)
+) {
   const s = await reopen();
   const authorize = async (change = {}) =>
     s.act(owner, {
@@ -350,9 +354,8 @@ if (mode === 'practice') {
   await assert.rejects(authorize());
   const first = await summarize(s);
   console.log(mode, first.phase, first.issue, first.count, first.accounting.held_micro_usd);
-  if (mode === 'document') await assert.rejects(reopen());
-  const second = mode === 'document' ? null : await summarize(await reopen());
-  if (second) assert.deepEqual(second.accounting, first.accounting);
+  const second = await summarize(await reopen());
+  assert.deepEqual(second.accounting, first.accounting);
   assert.equal(first.phase, mode === 'under' ? 'paused' : 'blocked');
   if (['strict', 'truncated', 'refuse', 'opaque'].includes(mode))
     assert.equal(first.accounting.held_micro_usd, 0);
@@ -360,11 +363,8 @@ if (mode === 'practice') {
     assert(first.accounting.held_micro_usd > 0);
   if (mode === 'different') assert.equal(first.accounting.transactions[0].state, 'disputed');
   if (mode === 'strict') counts.length = 0;
-  assert.equal(countCalls.length, ['under', 'document', 'strict'].includes(mode) ? 0 : 1);
-  assert.equal(
-    sent.length,
-    ['under', 'document'].includes(mode) || mode.startsWith('count') ? 0 : 1,
-  );
+  assert.equal(countCalls.length, ['under', 'strict'].includes(mode) ? 0 : 1);
+  assert.equal(sent.length, mode === 'under' || mode.startsWith('count') ? 0 : 1);
   put('test.json', { mode, first, second, sent, checks, counts });
 } else await browser();
 async function browser() {
@@ -602,6 +602,12 @@ async function browser() {
       await rpc('Page.navigate', { url: 'about:blank' });
       server.closeAllConnections();
       server.close();
+      // Simulate loss between the durable charge and local settlement copy.
+      // Move only the derived receipt in this disposable fixture. Keep
+      // both the original and the recovered bytes for direct comparison.
+      const settledPath = join(root, 'study-1-A-settled.json');
+      const original = hash(read(settledPath));
+      renameSync(settledPath, join(root, 'interrupted-copy.json'));
       ({
         server,
         origin: base,
@@ -611,8 +617,10 @@ async function browser() {
       await wait(see('Paused by owner'));
       assert.equal(hash(read(join(root, 'study-grant.json'))), grant);
       assert.deepEqual(await ledger.accounting(), before);
+      assert.equal(hash(read(settledPath)), original);
       states.push({
         restart: true,
+        reconstructedSettlement: original,
         grant,
         countDigest,
         sessionExpired: true,
@@ -628,6 +636,9 @@ async function browser() {
           '||' +
           see('Permission expired'),
       );
+      if (mode === 'truncated') await wait(see('Output limit reached'));
+      if (mode !== 'expired') await wait(see('No next operation is authorized here.'));
+      assert(!(await js('return d.body.innerText.includes("Proposed next maximum")')));
       await capture('11-' + mode);
       const first = await ledger.accounting();
       const second = await summarize(await reopen());
@@ -636,6 +647,38 @@ async function browser() {
       assert.equal(second.phase, mode === 'expired' ? 'paused' : 'blocked');
       assert.equal(first.held_micro_usd > 0, mode === 'uncertain');
       if (mode === 'truncated') assert.equal(first.transactions[0].state, 'usage');
+      if (mode === 'expired') {
+        // Fictional accounting only. A confirmed invoice must neither
+        // displace the pause nor double count the exact same debit.
+        const { binding } = await load('packages/ingestion-runtime/dist/accounting.js');
+        const item = first.transactions[0];
+        const { entry } = await ledger.record(item.id);
+        const invoice = {
+          ...binding(entry),
+          kind: 'bill',
+          invoice_sha256: hash('fictional exact invoice'),
+          previous: null,
+          amount: item.recognized,
+        };
+        assert.equal(await ledger.append(invoice), 'ok');
+        const matched = await summarize(await reopen());
+        assert.equal(matched.reason, 'expired_permission');
+        assert.equal(matched.accounting.committed_micro_usd, first.committed_micro_usd);
+        assert.equal(
+          await ledger.append({
+            ...invoice,
+            previous: invoice.invoice_sha256,
+            invoice_sha256: hash('fictional changed invoice'),
+            amount: invoice.amount + 1,
+          }),
+          'ok',
+        );
+        const disputed = await summarize(await reopen());
+        assert.equal(disputed.phase, 'blocked');
+        assert.match(disputed.issue, /Billing and usage differ/);
+        assert.deepEqual(starts, ['count', 'generate']);
+        states.push({ matched, disputed });
+      }
       put('test.json', { mode, states, starts, first, second });
       return;
     }
@@ -651,6 +694,25 @@ async function browser() {
     await js(
       'const a=d.querySelector("fieldset textarea");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(a,"Inspected full page two. White image with no marks.");a.dispatchEvent(new Event("input",{bubbles:true}))',
     );
+    if (mode === 'pagehold') {
+      await js(
+        'const s=d.querySelector("fieldset select");s.value="unresolved";s.dispatchEvent(new Event("change",{bubbles:true}))',
+      );
+      await js(
+        'const a=d.querySelector("fieldset textarea");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(a,"Cannot resolve whether the blank page is intentional.");a.dispatchEvent(new Event("input",{bubbles:true}))',
+      );
+      await click('Record hold and stop');
+      await wait(see('No automatic retry'));
+      await capture('12-held');
+      const first = await ledger.accounting();
+      const second = await summarize(await reopen());
+      assert.equal(second.phase, 'blocked');
+      assert.equal(sent.length, 4);
+      assert.equal(counts.length, 4);
+      assert.deepEqual(first, second.accounting);
+      put('test.json', { mode, states, starts, first, second, priorSeals });
+      return;
+    }
     await wait('!b("Confirm coverage and continue").disabled');
     await capture('06-blank');
     await js('b("Confirm coverage and continue").click()');
