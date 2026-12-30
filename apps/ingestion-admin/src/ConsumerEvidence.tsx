@@ -112,6 +112,9 @@ const descriptions: Record<string, [string, string]> = {
   peak_efficiency_greater_than: ['Peak efficiency', 'Retain the strict lower bound for reference.'],
   no_load_current_less_than: ['No-load current', 'Retain the strict upper bound at no load.'],
 };
+export function quantityName(quantity: string) {
+  return descriptions[quantity]?.[0] ?? words(quantity);
+}
 export function intendedUse(quantity: string) {
   return (
     descriptions[quantity]?.[1] ??
@@ -330,7 +333,7 @@ export function RatingRow({
     : r.quantity.endsWith('_greater_than')
       ? '> '
       : '';
-  const title = descriptions[r.quantity]?.[0] ?? words(r.quantity);
+  const title = quantityName(r.quantity);
   const use =
     r.use === 'reference'
       ? 'Reference only. No operating limit is established.'

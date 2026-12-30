@@ -9,7 +9,7 @@ import subprocess
 from zipfile import ZipFile, ZipInfo
 
 from owner_review import digest, json_bytes, ordinary_file, parse_json, require
-from reference_inventory import (ISSUES, SAMPLING, assessment, compact, decisions, fields,
+from reference_inventory import (DECISION_CONTRACT, ISSUES, SAMPLING, assessment, compact, decisions, fields,
                                  hash_of, measure, reconcile, text, validate_challenge,
                                  meaning, technical, slot, descriptor,
                                  validate_original)
@@ -248,15 +248,21 @@ def compile_queue(root, study):
         for uid, row in group['rows'].items():
             rows[key + '-' + uid] = dict(row, publication=key, binding=binding)
     return dict(study=hash_of(study), rows=rows, diagnostics=metrics, lineage=lineage,
-                reference_effort=effort)
+                reference_effort=effort, decision_contract=DECISION_CONTRACT)
 
 
 def adjudicated(queue, review):
     result = decisions(queue, review)
+    rejected = {k: row for k, row in result.items() if row['status'] == 'rejected'}
+    excluded = {(r['source'], meaning(r['value'])) for r in rejected.values() if r['value']}
     retained = {}
     for k, row in result.items():
         if row['status'] not in ('human_confirmed', 'independently_corroborated'):
             continue
+        # A correction to a different row must not silently revive a rejected
+        # technical assertion from this publication. Reconcile the two choices.
+        require((row['source'], meaning(row['value'])) not in excluded,
+                'The same assertion is both confirmed and rejected')
         # An edited row that converges on a second assertion is one result.
         # Both adjudications and their raw provenance remain separately auditable.
         uid = hash_of([row['source'], meaning(row['value'])])
@@ -315,15 +321,21 @@ def adjudicated(queue, review):
             outcomes['confirmed_shared_omissions'] += 1
         if any(losses[uid].values()):
             outcomes['restriction_followups'] += 1
-    return dict(study=queue['study'], queue=hash_of(queue), owner=hash_of(review),
-                challenge_outcomes=dict(outcomes), restriction_comparison=losses, first_read_matches=baseline,
-                research_only=True, decisions=result, assertions=retained, denominators=dict(strata),
-                unresolved=[k for k,v in result.items() if v['status'] == 'unresolved'])
+    final = dict(study=queue['study'], queue=hash_of(queue), owner=hash_of(review),
+                 challenge_outcomes=dict(outcomes), restriction_comparison=losses, first_read_matches=baseline,
+                 research_only=True, decisions=result, assertions=retained, denominators=dict(strata),
+                 unresolved=[k for k,v in result.items() if v['status'] == 'unresolved' or v.get('remaining')])
+    if 'decision_contract' in queue:
+        final.update(rejected=list(rejected), decision_contract=queue['decision_contract'])
+    return final
 
 
 def present(root, queue, sources, persist=put):
     # Show whole rendered pages with switchable regions. Render original bytes
     # again. 144 dpi gives 2 pixels per PDF point for inspection, not metrology.
+    expected = {r['publication']: r['binding']['sha256'] for r in queue['rows'].values()}
+    require(expected and {k: digest(raw) for k, raw in sources.items()} == expected,
+            'Missing or substituted publication')
     pages = {}
     for key, source in sources.items():
         count = next(row['binding']['pages'] for row in queue['rows'].values()
@@ -336,21 +348,33 @@ def present(root, queue, sources, persist=put):
             file = f'{key}-{page}.png'
             persist(root / file, png)
             pages[file] = digest(png)
+    bind_pages(queue, pages)
     persist(root / 'pages.json', json_bytes(pages))
-    queue['rendered'] = hash_of(pages)
     persist(root / 'queue.json', json_bytes(queue))
     persist(root / 'review.html', review_view(queue))
 
 
+def bind_pages(queue, pages):
+    # The aggregate pins the inventory. The browser also needs each digest
+    # to check the particular image it decodes, including a late page change.
+    expected = {f"{r['publication']}-{i}.png" for r in queue['rows'].values()
+                for i in range(1, r['binding']['pages'] + 1)}
+    require(expected and isinstance(pages, dict) and set(pages) == expected,
+            'Incomplete display evidence')
+    queue.update(rendered=hash_of(pages), rendered_pages=pages)
+
+
 def review_view(queue):
     content = json.dumps(dict(queue=queue, digest=hash_of(queue)), ensure_ascii=True).replace('<', '\\u003c')
-    return read(VIEW).replace(b'__RESEARCH_DATA__', content.encode())
+    template = read(VIEW)
+    require(template.count(b'__RESEARCH_DATA__') == 1, 'Missing or ambiguous review initialization')
+    return template.replace(b'__RESEARCH_DATA__', content.encode())
 
 
 def checked_queue(root, study):
     queue = compile_queue(root, study)
     pages = get(root / 'pages.json')
-    queue['rendered'] = hash_of(pages)
+    bind_pages(queue, pages)
     require(get(root / 'queue.json') == queue and read(root / 'review.html') == review_view(queue),
             'Stale evidence queue or review display')
     expected = {f'{key}-{i}.png' for key,b in study['items'].items() for i in range(1,b['pages']+1)}

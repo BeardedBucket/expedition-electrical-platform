@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+from reference_inventory import decisions
 from reference_study import (archive, reopen, read, get, digest, hash_of, json_bytes, require,
                              parse_json, first_pair, receipt, coverage, challenge_brief,
                              compile_queue, present, checked_queue, adjudicated, READER)
@@ -171,8 +172,17 @@ def execute(root, pin, command, payload):
         return dict(queue=hash_of(q),view=digest(read(root/'review.html')),
                     pages=get(root/'pages.json'),pending=sum(bool(row['reasons']) for row in
                     q['rows'].values()),count=len(q['rows']))
-    if command in ('review','accept'):
+    if command in ('draft','review','accept'):
         review=payload['review']
+        # Leave revision persistence to the coordinator. Validation here
+        # reopens the sealed queue and pages on every action, including a
+        # draft, but never turns a partial save into research acceptance.
+        def dispositions(rows):
+            return {k: {field: rows[k][field] for field in ('action','status','remaining')}
+                    for k in review['actions']}
+        if command=='draft':
+            saved=decisions(q,review,draft=True)
+            return dict(queue=hash_of(q),saved=len(saved),dispositions=dispositions(saved))
         result=adjudicated(q,review)
         identity=hash_of(result)
         if command=='accept':
@@ -182,7 +192,8 @@ def execute(root, pin, command, payload):
             require(get(root/'reference.json')==adjudicated(q,get(root/'actions.json')),
                     'Changed final reference')
         return dict(reference=identity,groups=result['denominators'],
-                    held=len(result['unresolved']),assertions=len(result['assertions']))
+                    held=len(result['unresolved']),assertions=len(result['assertions']),
+                    rejected=len(result['rejected']),dispositions=dispositions(result['decisions']))
     raise ValueError('Unknown operation')
 
 

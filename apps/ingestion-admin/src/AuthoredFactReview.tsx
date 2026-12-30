@@ -1,213 +1,225 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { AuthoredFactDecision } from '@expedition/ingestion';
-import type { OperatorApi, OperatorJobDetail } from './api.js';
-import { intendedUse } from './ConsumerEvidence.js';
-import { OperatorApiError } from './api.js';
+import { OperatorApiError, type OperatorApi, type OperatorJobDetail } from './api.js';
+import { intendedUse, quantityName, words } from './ConsumerEvidence.js';
+import { AuthoredOriginal } from './AuthoredOriginal.js';
+import { correction, FactCorrection, FactSummary, type Edits } from './FactCorrection.js';
+import { decisionName, DecisionEffect } from './SpecificationReview.js';
 
-/** Interactive source meanings, separate from automatic mappings and later
- * product approval. Nothing is selected or accepted by rendering the panel. */
-export function AuthoredFactReview({
-  job,
-  client,
-  onUpdate,
-}: {
+type Review = NonNullable<OperatorJobDetail['authored_review']>;
+type Row = Review['facts'][number];
+type Props = {
   job: OperatorJobDetail;
   client: OperatorApi;
   onUpdate: (job: OperatorJobDetail) => void;
-}) {
-  const view = job.authored_review;
-  const [actor, setActor] = useState(''),
-    [reason, setReason] = useState(''),
-    [query, setQuery] = useState(''),
-    [outcome, setOutcome] = useState<AuthoredFactDecision['outcome'] | ''>(''),
-    [applicability, setApplicability] = useState<AuthoredFactDecision['applicability'] | ''>('');
+};
+
+function roleOf(row: Row, view: Review) {
+  if (row.representation.kind === 'role_interpretation')
+    return row.review?.decision.corrected_role ?? view.draft.product.role_proposal;
+}
+function attention(row: Row) {
+  return (
+    row.effective_fact.unresolved_conditions.length ||
+    row.effective_fact.scope?.restrictions.length ||
+    row.effective_fact.disposition === 'evidence_ambiguity'
+  );
+}
+
+/** Corrections never mutate the original proposal. On reopen the service
+ * returns append-only decisions and the effective corrected reading separately. */
+export function AuthoredFactReview(props: Props) {
+  const view = props.job.authored_review;
+  if (!view) return <p>No source-bound proposal is attached. Automatic review remains separate.</p>;
+  if (!view.facts.length)
+    return (
+      <p role="alert">
+        This preparation has no readable proposals. Reopen the source before reviewing.
+      </p>
+    );
+  return (
+    <SourceReview
+      {...props}
+      view={view}
+      key={JSON.stringify([props.job.summary.id, view.job_version, view.snapshot])}
+    />
+  );
+}
+
+function SourceReview({ job, client, onUpdate, view }: Props & { view: Review }) {
+  const [reason, setReason] = useState(''),
+    [query, setQuery] = useState('');
+  const [outcome, setOutcome] = useState<AuthoredFactDecision['outcome'] | ''>('');
+  const [applicability, setApplicability] = useState<AuthoredFactDecision['applicability'] | ''>(
+    '',
+  );
   const [selected, setSelected] = useState<string[]>([]),
-    [narrowing, setNarrowing] = useState<Record<string, string>>({}),
-    [corrections, setCorrections] = useState<Record<string, string>>({}),
-    [confirmed, setConfirmed] = useState(false),
+    [current, setCurrent] = useState(view.facts[0]!.fact.id);
+  const [edits, setEdits] = useState<Record<string, Edits>>({});
+  const [opened, setOpened] = useState<Set<string>>(() => new Set());
+  const [confirmed, setConfirmed] = useState(false),
     [busy, setBusy] = useState(false),
-    [stale, setStale] = useState(false),
-    [error, setError] = useState(''),
+    [stale, setStale] = useState(false);
+  const [error, setError] = useState(''),
     [saved, setSaved] = useState('');
-  useEffect(() => {
-    setSelected([]);
-    setCorrections({});
-    setNarrowing({});
-    setConfirmed(false);
-    setReason('');
-    setOutcome('');
-    setApplicability('');
-    setStale(false);
-  }, [view?.snapshot]);
-  if (!view)
-    return <p>No source-bound authored proposal is attached. Automatic review remains separate.</p>;
+  const onRead = useCallback((id: string, ready: boolean) => {
+    setOpened((previous) => {
+      const next = new Set(previous);
+      if (ready) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    if (!ready) setConfirmed(false);
+  }, []);
+  const { product } = view.draft;
   const visible = view.facts.filter((f) =>
-    `${f.fact.quantity} ${f.fact.source_id} ${f.fact.locator} ${f.review?.decision.outcome ?? 'unreviewed'} ${JSON.stringify(f.effective_fact.normalized)}`
+    [
+      quantityName(f.fact.quantity),
+      f.fact.quantity,
+      f.fact.locator,
+      f.review ? decisionName(f.review.decision.outcome) : 'unreviewed',
+      JSON.stringify(f.effective_fact.normalized),
+    ]
+      .join(' ')
       .toLowerCase()
       .includes(query.toLowerCase()),
   );
   const chosen = view.facts.filter((f) => selected.includes(f.fact.id));
-  const preparedSourceGroup = view.facts.filter(
-    (f) =>
-      f.representation.kind === 'source_assertion' &&
-      !f.review &&
-      !f.effective_fact.unresolved_conditions.length &&
-      f.effective_fact.disposition !== 'evidence_ambiguity',
+  const active = view.facts.find((f) => f.fact.id === current)!;
+  const fact = active.fact;
+  const related = view.facts.filter(
+    (f) => f.fact.id !== current && f.fact.quantity === fact.quantity,
   );
+  const group = visible.filter(
+    (f) =>
+      !f.review &&
+      f.representation.kind === 'source_assertion' &&
+      !attention(f) &&
+      !view.facts.some(
+        (other) => other.fact.id !== f.fact.id && other.fact.quantity === f.fact.quantity,
+      ),
+  );
+  const awaiting = chosen.filter((f) => !opened.has(f.fact.id));
+  const locked = busy || stale || !view.editable;
+  const taking = outcome === 'accept' || outcome === 'correct';
+  const decisions: AuthoredFactDecision[] = [];
+  let problem = '';
+  if (outcome && applicability) {
+    try {
+      for (const row of chosen) {
+        const id = row.fact.id;
+        const role = roleOf(row, view);
+        const decision: AuthoredFactDecision = {
+          fact_id: id,
+          outcome,
+          applicability,
+          rationale: reason.trim(),
+          prior_decision_digest: row.review?.decision_digest ?? null,
+          ...(outcome === 'correct' ? correction(row.effective_fact, role, edits[id] ?? {}) : {}),
+        };
+        if (
+          outcome === 'correct' &&
+          (row.fact.locator.startsWith('visual.v1/') || product.role_proposal?.protection)
+        )
+          problem =
+            'This reading needs a new source review before it can be corrected. The existing source and scope stay fixed.';
+        else if (
+          outcome === 'correct' &&
+          JSON.stringify(decision.corrected_fact ?? decision.corrected_role) ===
+            JSON.stringify(role ?? row.effective_fact)
+        )
+          problem = 'Make a change to each selected reading before saving a correction.';
+        const proposed = decision.corrected_fact ?? row.fact;
+        if (
+          taking &&
+          (proposed.unresolved_conditions.length || proposed.scope?.restrictions.length) &&
+          applicability !== 'conditional'
+        )
+          problem =
+            'Retain the conditions and unresolved limits by choosing conditional applicability.';
+        decisions.push(decision);
+      }
+    } catch (e) {
+      problem = e instanceof Error ? e.message : 'Check the corrected fields.';
+    }
+  }
   const canSave =
-    view.editable &&
-    !stale &&
-    !busy &&
+    !locked &&
     outcome &&
     applicability &&
-    actor.trim() &&
-    reason.trim() &&
-    selected.length &&
+    decisions.length > 0 &&
     confirmed &&
-    (!['accept', 'correct'].includes(outcome) ||
-      ['exact_model', 'conditional'].includes(applicability));
+    !problem &&
+    (!taking || ['exact_model', 'conditional'].includes(applicability)) &&
+    (outcome === 'defer' || !awaiting.length);
+
+  function choose(ids: string[], focus?: string) {
+    setSelected(ids);
+    if (focus) setCurrent(focus);
+    setConfirmed(false);
+    setSaved('');
+  }
   async function save() {
-    if (!canSave || !view || !outcome || !applicability) return;
+    if (!canSave) return;
     setBusy(true);
     setError('');
     setSaved('');
+    setConfirmed(false);
     try {
-      const decisions = chosen.map((f) => ({
-        fact_id: f.fact.id,
-        outcome,
-        applicability,
-        rationale: reason.trim(),
-        prior_decision_digest: f.review?.decision_digest ?? null,
-        ...(outcome === 'correct'
-          ? f.representation.kind === 'role_interpretation'
-            ? {
-                corrected_role: JSON.parse(
-                  corrections[f.fact.id] ??
-                    JSON.stringify(
-                      f.review?.decision.corrected_role ?? view.draft.product.role_proposal,
-                    ),
-                ),
-              }
-            : {
-                corrected_fact: narrowing[f.fact.id]?.trim()
-                  ? {
-                      ...f.effective_fact,
-                      unresolved_conditions: [
-                        ...f.effective_fact.unresolved_conditions,
-                        narrowing[f.fact.id].trim(),
-                      ],
-                    }
-                  : JSON.parse(corrections[f.fact.id] ?? JSON.stringify(f.effective_fact)),
-              }
-          : {}),
-      }));
       const next = await client.authoredFactReview(job.summary.id, {
         version: 'authored-fact-review-request.v1',
         expected_job_version: view.job_version,
         expected_snapshot: view.snapshot,
         proposal_digest: view.proposal_digest,
-        actor_label: actor.trim(),
         decisions,
       });
-      onUpdate(next);
       setSaved(
-        `Saved ${decisions.length} explicit source-meaning decision(s). Product approval and canonical admission remain unchanged.`,
+        'Source decisions saved. Inspect the proposed scope in Reviewable fields before approving it.',
       );
+      onUpdate(next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Save failed.');
-      if (e instanceof OperatorApiError && e.status === 409) setStale(true);
+      const uncertain = !(e instanceof OperatorApiError && e.status === 400);
+      setStale(uncertain);
+      setError(
+        (e instanceof Error ? e.message : 'Save could not be confirmed.') +
+          (uncertain
+            ? ' Reopen the current evidence and check saved history before deciding again. Your unsaved changes are still shown here.'
+            : ' Check your entries and try again.'),
+      );
     } finally {
       setBusy(false);
     }
   }
-  function exportHistory() {
-    if (!view) return;
-    const blob = new Blob(
-      [
-        JSON.stringify(
-          {
-            version: 'authored-source-review-export.v1',
-            job_id: job.summary.id,
-            proposal_digest: view.proposal_digest,
-            snapshot: view.snapshot,
-            history: view.history,
-            authority: 'Source meaning decisions only; no product approval or admission',
-          },
-          null,
-          2,
-        ),
-      ],
-      { type: 'application/json' },
-    );
-    const url = URL.createObjectURL(blob),
-      link = document.createElement('a');
-    link.href = url;
-    link.download = `authored-source-decisions.${job.summary.id}.${view.history.length}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
+
   return (
-    <section aria-label="Authored manufacturer fact review">
-      <h2>Authored manufacturer facts — durable human review</h2>
+    <section
+      aria-label="Authored manufacturer fact review"
+      className="visual-review product-readings"
+    >
+      <h2>
+        {product.manufacturer} {product.model} · Check the manufacturer’s specification
+      </h2>
       <p>
-        {view.automatic_fact_count} automatic observations · {view.source_assertion_count} authored
-        source assertions · {view.role_interpretation_count} separate role interpretations.{' '}
-        {view.facts.filter((f) => f.review).length} have a saved source-meaning decision.
+        {product.manufacturer_part_number && <>Part {product.manufacturer_part_number} · </>}
+        {product.hardware_revision && <>Revision {product.hardware_revision} · </>}
+        {view.facts.filter((f) => f.review).length} of {view.facts.length} readings saved.
       </p>
       <p>
-        Accepting a source meaning does not approve this product, authenticate the publisher,
-        certify an installation or replace the automatic candidate. Unknowns and conflicts remain
-        held. Role/category interpretations are distinct from manufacturer statements.
+        Compare the proposed reading with its original. Select only the readings you want to decide
+        together. Saving keeps a revisable draft. Product approval happens once on the final scope.
+        Admission and the automatic content check are separate.
       </p>
-      <p>
-        Active proposal {view.proposal_digest} · review snapshot {view.snapshot}
-      </p>
-      <fieldset disabled={!view.editable || stale || busy}>
-        <legend>Product source-fact review group</legend>
-        <p>
-          Review the complete prepared product and its source snapshots, then explicitly select its
-          non-exception source facts together. This changes selection only. Saved history, role
-          interpretations and material source exceptions are excluded. Engineering mappings are
-          prepared by the backend; source review does not ask you to design them.
-        </p>
-        <ul>
-          {view.draft.sources.map((s) => (
-            <li key={s.id}>
-              {s.id} · {s.content_digest} · edition {s.document_revision ?? 'unknown'}
-            </li>
-          ))}
-        </ul>
-        <button
-          disabled={!preparedSourceGroup.length}
-          onClick={() => {
-            setSelected(preparedSourceGroup.map((f) => f.fact.id));
-            setConfirmed(false);
-          }}
-        >
-          Select prepared non-exception source facts ({preparedSourceGroup.length})
-        </button>{' '}
-        <button
-          onClick={() => {
-            setSelected([]);
-            setConfirmed(false);
-          }}
-        >
-          Clear source-fact selection
-        </button>
-        <p>
-          {selected.length} exact fact IDs selected under snapshot {view.snapshot}. Reviewer,
-          outcome, applicability, reason and evidence acknowledgement are still required before
-          saving.
-        </p>
-      </fieldset>
       {!view.editable && (
         <p role="alert">
-          This preparation is historical or not editable. Retained facts/history remain visible; no
-          source decision can be saved.
+          This review is closed. Saved readings and original evidence remain available.
         </p>
       )}
       <details>
-        <summary>Product-level source and installation holds</summary>
+        <summary>Product-level holds and coverage</summary>
+        <p>
+          {view.automatic_fact_count} automatic observations · {view.source_assertion_count}{' '}
+          authored source assertions · {view.role_interpretation_count} role interpretations.
+        </p>
         <ul>
           {view.draft.holds.map((h, i) => (
             <li key={i}>{h}</li>
@@ -215,289 +227,257 @@ export function AuthoredFactReview({
         </ul>
       </details>
       <label>
-        Search quantity, source, status or value{' '}
+        Search readings by quantity, status, location or value
         <input value={query} onChange={(e) => setQuery(e.target.value)} />
       </label>
       <p>
-        {visible.length} of {view.facts.length} authored proposals displayed. Hidden facts are never
-        selected by searching. The explicit product-group button covers the complete product,
-        including facts outside the current search.
+        {visible.length} of {view.facts.length} shown. Search does not change your selection. The
+        preview lists every selected reading.
       </p>
-      {visible.map((f) => {
-        const source = view.draft.sources.find((s) => s.id === f.fact.source_id)!;
-        return (
-          <article key={f.fact.id} className="source-evidence">
-            <h3>
-              {f.fact.quantity} ·{' '}
-              {f.representation.kind === 'role_interpretation'
-                ? 'ROLE INTERPRETATION'
-                : f.review
-                  ? `Human source meaning: ${f.review.decision.outcome}`
-                  : 'UNREVIEWED SOURCE ASSERTION'}
-            </h3>
+      <div className="reading-list">
+        {visible.map((f, i) => (
+          <div key={f.fact.id}>
             <label>
               <input
                 type="checkbox"
+                aria-label={'Select ' + quantityName(f.fact.quantity) + ' · ' + f.fact.locator}
+                disabled={locked}
                 checked={selected.includes(f.fact.id)}
-                disabled={!view.editable || stale || busy}
-                onChange={(e) => {
-                  setSelected((ids) =>
-                    e.target.checked ? [...ids, f.fact.id] : ids.filter((id) => id !== f.fact.id),
-                  );
-                  setConfirmed(false);
-                }}
+                onChange={(e) =>
+                  choose(
+                    e.target.checked
+                      ? [...selected, f.fact.id]
+                      : selected.filter((id) => id !== f.fact.id),
+                    f.fact.id,
+                  )
+                }
               />
-              Select {f.fact.id}
+              {quantityName(f.fact.quantity)} ·{' '}
+              {f.review ? decisionName(f.review.decision.outcome) : 'Open'} · {f.fact.locator}
             </label>
-            <div className="scope-rating">
-              <div>
-                <small>
-                  {source.model} · {source.document_revision ?? 'Unknown edition'}
-                </small>
+            <button
+              type="button"
+              aria-pressed={current === f.fact.id}
+              disabled={busy}
+              onClick={() => setCurrent(f.fact.id)}
+            >
+              Inspect reading {i + 1}
+            </button>
+          </div>
+        ))}
+      </div>
+      <button
+        type="button"
+        disabled={locked || !group.length}
+        onClick={() =>
+          choose(
+            group.map((f) => f.fact.id),
+            group[0]?.fact.id,
+          )
+        }
+      >
+        Select prepared non-exception source facts ({group.length})
+      </button>{' '}
+      <button type="button" disabled={locked} onClick={() => choose([])}>
+        Clear source-fact selection
+      </button>
+      <p>
+        Grouped selection skips saved readings, role proposals, competing quantities and unresolved
+        limits. You must inspect each reading separately.
+      </p>
+      <div className="visual-grid">
+        <AuthoredOriginal
+          key={current}
+          job={job.summary.id}
+          view={view}
+          row={active}
+          onRead={onRead}
+        />
+        <aside>
+          <h3>{product.model} · Original proposal</h3>
+          {fact.original.source_literal ? (
+            <p>
+              Quoted passage · <mark>{fact.original.source_literal}</mark>
+            </p>
+          ) : (
+            <p>Proposed interpretation only. Check the full source for the exact wording.</p>
+          )}
+          <FactSummary fact={fact} />
+          {active.representation.kind === 'role_interpretation' && (
+            <p>
+              Proposed function · {words(product.role_proposal?.product_role ?? 'unknown')}. This is
+              an interpretation.
+            </p>
+          )}
+          <p>{intendedUse(fact.quantity)}</p>
+          {active.review && (
+            <section>
+              <h4>Saved · {decisionName(active.review.decision.outcome)}</h4>
+              {active.review.decision.corrected_fact && (
+                <FactSummary fact={active.effective_fact} />
+              )}
+              {active.review.decision.corrected_role && (
                 <p>
-                  Printed evidence ·{' '}
-                  <q>{f.fact.original.source_literal ?? f.fact.original.value}</q>
-                </p>
-                <small>{f.fact.locator}</small>
-              </div>
-              <div className="scope-source">
-                <p>
-                  Normalized / converted: {JSON.stringify(f.fact.normalized.value)}{' '}
-                  {f.fact.normalized.unit} · {f.fact.normalization}
-                </p>
-                <p>
-                  {f.fact.basis} · {f.fact.electrical_domain} · {f.fact.direction} · {f.fact.mode}
-                  <br />
-                  {f.fact.conditions.map((c) => (
-                    <span key={c.key}>
-                      {c.key === 'battery_voltage_v'
-                        ? 'Nominal battery class'
-                        : c.key.replaceAll('_', ' ')}{' '}
-                      <strong>
-                        {String(c.value)} {c.unit === 'text' ? '' : c.unit}
-                      </strong>
-                      <br />
-                    </span>
-                  ))}
-                  <br />
-                  Unresolved:{' '}
-                  {f.fact.unresolved_conditions.join('; ') ||
-                    'none declared; human applicability review pending'}
-                </p>
-              </div>
-              <div>
-                <small>Decision needed</small>
-                <p>{intendedUse(f.fact.quantity)}</p>
-                <p>Does this meaning apply to {source.model} under all stated conditions?</p>
-              </div>
-            </div>
-            <details>
-              <summary>Source, representation and audit trail</summary>
-              <p>Original expression · {JSON.stringify(f.fact.original)}</p>
-              <p>
-                Proposed representation: {f.representation.target}
-                <br />
-                {f.representation.declared_consumer}
-                <br />
-                {f.representation.typed_projection}
-                <br />
-                {f.representation.schema_classification}
-                {!!f.representation.existing_typed_proposal_paths?.length && (
-                  <span>
-                    {' '}
-                    · Existing typed proposal storage:{' '}
-                    {f.representation.existing_typed_proposal_paths.join(', ')}; unreviewed
-                  </span>
-                )}
-                {!!f.representation.qualification_gaps?.length && (
-                  <span>
-                    {' '}
-                    · Missing typed prerequisites: {f.representation.qualification_gaps.join('; ')}
-                  </span>
-                )}
-                <br />
-                {f.representation.applicability}
-              </p>
-              <p>Automatic path: {f.automatic_outcome}</p>
-              {f.representation.kind === 'role_interpretation' && (
-                <p>
-                  Role/category proposal:{' '}
-                  {JSON.stringify(
-                    f.review?.decision.corrected_role ?? view.draft.product.role_proposal,
-                  )}
-                  . This interpretation is not source-stated.
+                  {words(active.review.decision.corrected_role.product_role)} ·{' '}
+                  {active.review.decision.corrected_role.category}
                 </p>
               )}
-              <p>
-                Exact model {source.model} · document revision{' '}
-                {source.document_revision ?? 'unknown'} · {source.content_digest}
-                <br />
-                {f.fact.locator}
-              </p>
-              <p>
-                <a
-                  href={`/api/ingestion/jobs/${encodeURIComponent(job.summary.id)}/authored-source/${encodeURIComponent(view.proposal_digest)}/${encodeURIComponent(source.id)}`}
-                >
-                  Download retained {source.id}
-                </a>{' '}
-                ·{' '}
-                <a href={source.url} target="_blank" rel="noreferrer">
-                  Publisher locator
-                </a>
-              </p>
-            </details>
-            {f.review && (
-              <p>
-                Saved rationale: {f.review.decision.rationale}. Applicability:{' '}
-                {f.review.decision.applicability}. Previous decision {f.review.decision_digest};
-                revisions are append-only.
-              </p>
-            )}
-            {f.review?.decision.corrected_fact && (
-              <p>
-                Human-corrected meaning: {f.effective_fact.quantity} ·{' '}
-                {JSON.stringify(f.effective_fact.normalized.value)}{' '}
-                {f.effective_fact.normalized.unit} · {f.effective_fact.mode} ·{' '}
-                {f.effective_fact.direction}. Retained conditions:{' '}
-                {JSON.stringify(f.effective_fact.conditions)}. Unresolved:{' '}
-                {f.effective_fact.unresolved_conditions.join('; ') ||
-                  'none declared in this explicit correction'}
-              </p>
-            )}
-            {selected.includes(f.fact.id) && outcome === 'correct' && (
-              <>
-                {f.representation.kind !== 'role_interpretation' && (
-                  <label>
-                    Add an unresolved condition to this meaning
-                    <input
-                      disabled={
-                        corrections[f.fact.id] !== undefined && corrections[f.fact.id] !== ''
-                      }
-                      onChange={(e) => {
-                        setConfirmed(false);
-                        setNarrowing((c) => ({ ...c, [f.fact.id]: e.target.value }));
-                      }}
-                      value={narrowing[f.fact.id] ?? ''}
-                    />
-                  </label>
+              <p>{active.review.decision.rationale}</p>
+            </section>
+          )}
+          {related.length > 0 && (
+            <div>
+              <h4>Other readings to compare</h4>
+              {related.map((f) => (
+                <section key={f.fact.id}>
+                  <FactSummary fact={f.effective_fact} />
+                  <p>
+                    {f.fact.locator} · {f.review ? decisionName(f.review.decision.outcome) : 'Open'}
+                  </p>
+                  <button type="button" onClick={() => setCurrent(f.fact.id)}>
+                    Inspect this alternative
+                  </button>
+                </section>
+              ))}
+            </div>
+          )}
+          {!selected.includes(current) && (
+            <button type="button" disabled={locked} onClick={() => choose([...selected, current])}>
+              Select this reading
+            </button>
+          )}
+        </aside>
+      </div>
+      <fieldset disabled={locked}>
+        <legend>Decide for {chosen.length} selected reading(s)</legend>
+        <p>Your authorized operator identity is recorded with each saved decision.</p>
+        <label>
+          Source-meaning decision
+          <select
+            value={outcome}
+            onChange={(e) => {
+              setOutcome(e.target.value as typeof outcome);
+              setConfirmed(false);
+            }}
+          >
+            <option value="">Choose an outcome</option>
+            <option value="accept">Confirm</option>
+            <option value="correct">Correct</option>
+            <option value="reject">Reject</option>
+            <option value="defer">Unable to determine</option>
+          </select>
+        </label>
+        <label>
+          Applicability decision
+          <select
+            value={applicability}
+            onChange={(e) => {
+              setApplicability(e.target.value as typeof applicability);
+              setConfirmed(false);
+            }}
+          >
+            <option value="">Choose applicability</option>
+            <option value="ambiguous">Ambiguous or unresolved</option>
+            <option value="conditional">Exact model with retained conditions or limits</option>
+            <option value="exact_model">Exact model statement</option>
+            <option value="not_applicable">Not applicable to this model</option>
+          </select>
+        </label>
+        {taking && ['ambiguous', 'not_applicable'].includes(applicability) && (
+          <p>Only confirm or correct a reading that applies to this exact model.</p>
+        )}
+        {chosen.map((row, i) => {
+          const id = row.fact.id;
+          const entry = decisions[i];
+          const ports = view.draft.ports
+            ?.filter((p) => p.source_fact_ids.includes(id))
+            .map((p) => p.label);
+          const paths = view.draft.power_paths
+            ?.filter((p) => p.source_fact_ids.includes(id))
+            .map((p) => p.from_port + ' → ' + p.to_port);
+          return (
+            <article key={id}>
+              <h4>Before saving · {row.fact.locator}</h4>
+              <FactSummary fact={row.effective_fact} />
+              <button type="button" onClick={() => setCurrent(id)}>
+                Review evidence for {quantityName(row.fact.quantity)}
+              </button>
+              {outcome === 'correct' &&
+                !row.fact.locator.startsWith('visual.v1/') &&
+                !product.role_proposal?.protection && (
+                  <FactCorrection
+                    fact={row.effective_fact}
+                    role={roleOf(row, view)}
+                    edits={edits[id] ?? {}}
+                    onChange={(value) => {
+                      setEdits((old) => ({ ...old, [id]: value }));
+                      setConfirmed(false);
+                    }}
+                  />
                 )}
-                <details>
-                  <summary>Other corrections to the proposed meaning</summary>
-                  <label>
-                    Correct this prepopulated meaning (JSON; source identity and locus stay fixed)
-                    <textarea
-                      rows={12}
-                      disabled={!!narrowing[f.fact.id]?.trim()}
-                      value={
-                        corrections[f.fact.id] ??
-                        JSON.stringify(
-                          f.representation.kind === 'role_interpretation'
-                            ? (f.review?.decision.corrected_role ??
-                                view.draft.product.role_proposal)
-                            : f.effective_fact,
-                          null,
-                          2,
-                        )
-                      }
-                      onChange={(e) => {
-                        setConfirmed(false);
-                        setCorrections((c) => ({ ...c, [f.fact.id]: e.target.value }));
-                      }}
-                    />
-                  </label>
-                </details>
-              </>
-            )}
-          </article>
-        );
-      })}
-      <h3>Explicit decisions for selected proposals</h3>
-      <p>
-        {selected.length} selected: {chosen.map((f) => f.fact.quantity).join(', ') || 'none'}. There
-        is no default accept-all action.
-      </p>
-      <label>
-        Actual reviewer label{' '}
-        <input
-          value={actor}
-          onChange={(e) => {
-            setConfirmed(false);
-            setActor(e.target.value);
-          }}
-        />
-      </label>
-      <label>
-        Source-meaning decision{' '}
-        <select
-          value={outcome}
-          onChange={(e) => {
-            setOutcome(e.target.value as typeof outcome);
-            setConfirmed(false);
-          }}
-        >
-          <option value="">Choose an outcome</option>
-          <option value="defer">Defer / withdraw previous meaning</option>
-          <option value="accept">Accept proposed meaning</option>
-          <option value="correct">Correct proposed meaning</option>
-          <option value="reject">Reject proposed meaning</option>
-        </select>
-      </label>
-      <label>
-        Applicability decision{' '}
-        <select
-          value={applicability}
-          onChange={(e) => {
-            setApplicability(e.target.value as typeof applicability);
-            setConfirmed(false);
-          }}
-        >
-          <option value="">Choose applicability</option>
-          <option value="ambiguous">Ambiguous / held</option>
-          <option value="conditional">
-            Exact model with retained conditions / unresolved holds
-          </option>
-          <option value="exact_model">Exact model statement</option>
-          <option value="not_applicable">Not applicable to this model</option>
-        </select>
-      </label>
-      {outcome === 'accept' && (
-        <button
-          type="button"
-          className="secondary"
-          onClick={() => {
-            setConfirmed(false);
-            setReason(
-              'The selected source passages support this exact model and the proposed meaning with the printed conditions retained.',
-            );
-          }}
-        >
-          Use the printed model and conditions as my reason
+              {outcome && (
+                <DecisionEffect
+                  choice={outcome}
+                  model={product.model}
+                  quantity={row.fact.quantity}
+                />
+              )}
+              {ports?.length ? <p>Affected connections · {ports.join(', ')}</p> : null}
+              {paths?.length ? <p>Affected paths · {paths.join(', ')}</p> : null}
+              {outcome === 'accept' && row.review?.decision.corrected_fact && (
+                <FactSummary fact={row.fact} />
+              )}
+              {entry?.corrected_fact && (
+                <>
+                  <h4>After correction</h4>
+                  <FactSummary fact={entry.corrected_fact} />
+                </>
+              )}
+              {entry?.corrected_role && (
+                <p>
+                  After correction · {words(entry.corrected_role.product_role)} ·{' '}
+                  {entry.corrected_role.category}
+                </p>
+              )}
+            </article>
+          );
+        })}
+        {problem && <p>{problem}</p>}
+        {awaiting.length > 0 && outcome !== 'defer' && (
+          <p>
+            Open the original for {awaiting.length} remaining reading(s) before saving. If the
+            evidence cannot be checked, choose Unable to determine.
+          </p>
+        )}
+        <label>
+          Clarification (optional)
+          <textarea
+            value={reason}
+            onChange={(e) => {
+              setReason(e.target.value);
+              setConfirmed(false);
+            }}
+          />
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={confirmed}
+            onChange={(e) => setConfirmed(e.target.checked)}
+          />
+          {outcome === 'defer'
+            ? 'I want to leave the selected readings unresolved without relying on them.'
+            : 'I inspected the selected source meanings, model association and all retained conditions.'}{' '}
+          This saves source decisions only.
+        </label>
+        <button type="button" disabled={!canSave} onClick={() => void save()}>
+          {busy ? 'Saving…' : 'Save selected source decisions'}
         </button>
-      )}
-      <label>
-        Reason / correction explanation{' '}
-        <textarea
-          value={reason}
-          onChange={(e) => {
-            setConfirmed(false);
-            setReason(e.target.value);
-          }}
-        />
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={confirmed}
-          onChange={(e) => setConfirmed(e.target.checked)}
-        />
-        I inspected the selected source meanings, model association and all retained conditions;
-        this is a source decision, not product approval.
-      </label>
-      <button disabled={!canSave} onClick={() => void save()}>
-        {busy ? 'Saving source decisions…' : 'Save selected source decisions'}
-      </button>
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
       {stale && (
         <button
+          type="button"
           onClick={() =>
             void client
               .get(job.summary.id)
@@ -508,24 +488,38 @@ export function AuthoredFactReview({
           Reload current authored review
         </button>
       )}
-      {error && <p role="alert">{error}</p>}
-      {saved && (
-        <p role="status">
-          {saved} Open Reviewable fields to inspect the proposed scope before product approval.
-        </p>
-      )}
-      <button disabled={!view.history.length} onClick={exportHistory}>
-        Export saved source-decision worksheet
-      </button>
+      {saved && <p role="status">{saved}</p>}
       <details>
-        <summary>
-          Durable human decision history and incremental export data ({view.history.length} events)
-        </summary>
-        <p>
-          Save/copy this JSON as an incremental worksheet. Durable events are already in the
-          ordinary job store; this export grants no product approval.
-        </p>
-        <pre>{JSON.stringify(view.history, null, 2)}</pre>
+        <summary>Saved history · {view.history.length} events</summary>
+        {view.history.map((event) => (
+          <section key={event.id}>
+            <h4>
+              {event.request.actor_label} · {event.recorded_at}
+            </h4>
+            {event.items.map(({ decision: d }) => {
+              const matched =
+                event.request.proposal_digest === view.proposal_digest
+                  ? view.facts.find((row) => row.fact.id === d.fact_id)
+                  : undefined;
+              return (
+                <div key={d.fact_id}>
+                  <p>
+                    {matched
+                      ? quantityName(matched.fact.quantity) + ' · ' + matched.fact.locator
+                      : 'Earlier proposal'}{' '}
+                    · {decisionName(d.outcome)} · {words(d.applicability)} · {d.rationale}
+                  </p>
+                  {d.corrected_fact && <FactSummary fact={d.corrected_fact} />}
+                  {d.corrected_role && (
+                    <p>
+                      {words(d.corrected_role.product_role)} · {d.corrected_role.category}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        ))}
       </details>
     </section>
   );

@@ -123,7 +123,13 @@ export function reconcileAuthoredEngineeringScope(
     else if (review.kind !== 'source_assertion')
       reason = 'Relationship review has its own approval.';
     else if (!['accept', 'correct'].includes(review.decision.outcome))
-      reason = review.decision.rationale;
+      // The disposition withholds this assertion even when the reviewer added
+      // no free text. Never use the presence of a note as engineering consent.
+      reason = review.decision.rationale.trim()
+        ? review.decision.rationale
+        : review.decision.outcome === 'reject'
+          ? 'Rejected for this model. Original evidence retained.'
+          : 'Unable to determine. Evidence remains unresolved.';
     else if (role?.protection && !role.protection.property_fact_ids.includes(id))
       reason = 'Outside the reviewed protection property scope.';
     else if (review.decision.applicability === 'conditional' && !effective_fact.conditions.length)

@@ -9,7 +9,12 @@ from owner_review import digest, require
 ISSUES = ('omission', 'quantity', 'sibling', 'restriction', 'conflict', 'scope', 'diagram', 'assumption')
 KINDS = ('rating', 'restriction', 'relationship', 'instruction', 'warning', 'option',
          'description', 'identification', 'unavailable')
-ACTIONS = ('confirm', 'correct', 'insufficient', 'clarification')
+# Version the human decision independently of the frozen technical identity,
+# workload sampler and scoring strata. Old sealed reviews keep their earlier
+# action set and mandatory explanation rules when replayed.
+DECISION_CONTRACT = 'maintainer.v1'
+LEGACY_ACTIONS = ('confirm', 'correct', 'insufficient', 'clarification')
+ACTIONS = ('confirm', 'correct', 'reject', 'insufficient')
 # Three routine checks and two unoccupied bands bound the extra inspection
 # effort per publication. Mandatory disputes and exceptions have no quota.
 SAMPLING = {'version': 'risk.bands.v4', 'bands': 3, 'agreements': 3, 'empty': 2}
@@ -323,6 +328,30 @@ def applicable_points(claims):
                for i,a in enumerate(witnesses) for b in witnesses[i+1:])
 
 
+def heading_witness(claim):
+    """Find an exact common printed heading for review, never for automatic agreement.
+
+    A reader can normalize the capitalization of an opaque heading in both
+    the concept and its locator. Without a single case-sensitive original
+    behind them this is unsafe: circuit codes can differ only by case.
+    Require the same interpretation and all the same evidence, including
+    geometry and footnotes. Retain the original keys for adjudication.
+    """
+    e = claim['evidence'][0]
+    label = e['locator']
+    words = claim['concept']
+    if (not label or not (words == label or words.startswith(label + ' ')) or
+            not isinstance(descriptor(words), str)):
+        return None
+    matches = list(re.finditer(r'(?<!\w)' + re.escape(label) + r'(?!\w)',
+                              e['passage'], re.IGNORECASE))
+    if len(matches) != 1:
+        return None
+    heading = matches[0].group()
+    return hash_of(dict(claim, concept=heading + words[len(label):],
+                        evidence=[dict(e, locator=heading), *claim['evidence'][1:]]))
+
+
 def alternatives(rows):
     """One explicit choice for incompatible readings of one printed assertion.
 
@@ -332,11 +361,21 @@ def alternatives(rows):
     matching of neighbouring cells.
     """
     candidates = defaultdict(list)
+    witnesses = defaultdict(list)
+    for key,row in rows.items():
+        witness = heading_witness(row['claim'])
+        if witness:
+            witnesses[witness].append(key)
+    # Never split an existing competing-value group to resolve a label.
     for key, row in rows.items():
         e = row['claim']['evidence'][0]
         candidates[(e['page'],hash_of(descriptor(e['locator'])),e['passage'])].append(key)
+    independent = {keys[0] for keys in candidates.values() if len(keys)==1}
+    for witness,keys in witnesses.items():
+        if len(keys)>1 and set(keys)<=independent:
+            candidates[witness]=keys
     result = dict(rows)
-    for keys in candidates.values():
+    for location,keys in candidates.items():
         if len(keys) < 2:
             continue
         # Same pixels do not prove exclusion. Keep different quantities
@@ -346,7 +385,8 @@ def alternatives(rows):
         if (len({c['kind'] for c in claims}) != 1 or
             len({prop for c in claims if (prop := printed_member(c))}) > 1 or
             applicable_points(claims) or
-            (len({hash_of(descriptor(c['concept'])) for c in claims})>1 and
+            (location not in witnesses and
+             len({hash_of(descriptor(c['concept'])) for c in claims})>1 and
              any(not scalar(c) for c in claims))):
             continue
         counts = Counter(side for key in keys for side in
@@ -478,45 +518,68 @@ def reconcile(binding, left, right, challenge):
         challenge_categories=dict(Counter(x['category'] for x in challenge['findings']))))
 
 
-def decisions(queue, review):
+def decisions(queue, review, *, draft=False):
+    """Validate a local draft against the same evidence as a final judgment.
+
+    A draft returns only its explicit choices. In particular, it cannot supply
+    an unsampled agreement, implicit disposition or scoring denominator.
+    """
     fields(review, 'queue actions effort reviewer')
     require(hash_of(queue) == review['queue'] and text(review['reviewer']), 'Stale or unsigned review')
+    current = 'decision_contract' in queue
+    require(not current or queue['decision_contract'] == DECISION_CONTRACT, 'Unknown decision contract')
     measure(review['effort'])
     actions = review['actions']
     pending = {k for k, row in queue['rows'].items() if row['reasons']}
-    require(pending and isinstance(actions, dict) and set(actions) == pending, 'Incomplete or foreign actions')
+    require(isinstance(actions, dict) and actions and set(actions) <= pending
+            and (draft or set(actions) == pending), 'Incomplete or foreign actions')
     results = {}
     for key, row in queue['rows'].items():
+        if draft and key not in actions:
+            continue
         value = row['claim']
+        options = row.get('alternatives')
         if key not in pending:
-            require(row['agreement'] and value, 'Missing corroboration')
+            require(row['agreement'] and value and not options, 'Missing corroboration')
             status = 'independently_corroborated'
         else:
             action = actions[key]
-            options = row.get('alternatives')
-            fields(action, 'action reason correction' + (' selection' if options else ''))
+            # Preserve a supplied note exactly and allow it to be absent.
+            # Never manufacture a reason to satisfy a historical interface.
+            note = ' reason' if not current or isinstance(action, dict) and 'reason' in action else ''
+            fields(action, 'action correction' + note + (' selection' if options else ''))
             verb = action['action']
-            require(verb in ACTIONS and isinstance(action['reason'], str), 'Invalid action')
+            require(verb in (ACTIONS if current else LEGACY_ACTIONS) and
+                    isinstance(action.get('reason', ''), str), 'Invalid action')
             if options:
                 selection = action['selection']
-                require(selection is None or selection in options, 'Foreign reading')
-                if verb in ('confirm','correct'):
+                require(selection is None or isinstance(selection, str) and selection in options,
+                        'Foreign reading')
+                if verb in ('confirm','correct','reject'):
                     require(selection in options, 'Select an interpretation')
                     value = options[selection]
                 else:
                     require(selection is None, 'Hold the entire dispute')
                     value = None
-            if verb != 'confirm' or row.get('challenge') or row.get('related') or options:
+            if not current and (verb != 'confirm' or row.get('challenge') or row.get('related') or options):
                 require(text(action['reason']), 'Explain the judgment')
             if verb == 'correct':
-                require(value is not None, 'Request a new reading of an empty region')
+                require(value is not None and (not current or value['kind'] != 'unavailable'),
+                        'Request a new reading of an empty region or unavailable evidence')
                 validate_claim(action['correction'], row['binding']['pages'])
+                # Edit the interpretation only. A new quote, rectangle or page
+                # needs a new reading and cannot inherit this inspection.
+                if current:
+                    require(action['correction']['evidence'] == value['evidence'],
+                            'Correction changed original evidence')
                 require(action['correction'] != value, 'Unchanged correction')
                 value = action['correction']
             else:
                 require(action['correction'] is None, 'Unexpected correction')
             status = 'human_confirmed' if verb in ('correct', 'confirm') else 'unresolved'
-            if value is None:
+            if verb == 'reject':
+                status = 'rejected'
+            elif value is None:
                 status = 'sample_inspected' if verb == 'confirm' else 'unresolved'
             elif status == 'human_confirmed':
                 require(ownership(value)!='contradiction','Correct the printed endpoint or hold')
@@ -524,9 +587,19 @@ def decisions(queue, review):
                         value['kind'] != 'unavailable' and not text(value['uncertainty']),
                         'Hold ambiguous, absent or wrong-subject evidence')
         results[key] = dict(status=status, value=value, source=row['binding']['sha256'])
-        if row.get('alternatives'):
+        if options:
             results[key]['selection'] = action['selection']
             results[key]['unselected'] = sorted(set(row['alternatives']) - {action['selection']})
+        if current and key in pending:
+            # Rejecting one reading does not settle its rivals. Rejecting an
+            # apparent absence leaves a gap, never a synthetic new assertion.
+            remaining = 0
+            if status == 'unresolved':
+                remaining = len(options) if options else 1
+            elif status == 'rejected':
+                remaining = (len(options) - 1 if options else
+                             int(value is None or value['kind'] == 'unavailable'))
+            results[key].update(action=verb, remaining=remaining)
     return results
 
 def assessment(results, scores):

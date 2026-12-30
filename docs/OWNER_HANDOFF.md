@@ -194,3 +194,7 @@ Escalate changes and exceptions to full evidence. Missing or mismatched historic
 ## Operator release evidence
 
 Carry the [interaction register](OPERATOR_READINESS.md), advance explanation, annotated screens in task order, independent usability status and retest plan. Distinguish automation, real human decisions and outstanding comprehension. Document saved authorization, pending stops, liabilities and exact restart conditions without pairing secrets. Include the effective version, estimates versus measured usage, scope changes and replay controls. Do not package failed research fragments as new study inputs.
+
+### Single-operator evidence and continuation
+
+Include the exact build, scenario and redacted record for each consequential action. Track goal, exposure, prediction, first choice, actual effect, saved state, evidence source, confusion, assistance, recovery and retest. Use PASS, PASS WITH OBSERVATION, CORRECTION REQUIRED or UNVERIFIED under the [independent protocol](OPERATOR_READINESS.md#independent-task-protocol). Label server submissions separately from unseen local choices. Preserve the independent close before any assistance. Include the simulated demonstration and actual evidence separately. Leave absent observations unknown. Keep pairing material, user notes containing private information, browser storage and answer keys out. Supply separate after-attempt training, exact observer launch and resume instructions, open human checks and the private review route. ChatGPT reviews independently. Only the owner decides acceptance.

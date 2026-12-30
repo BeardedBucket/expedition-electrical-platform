@@ -342,6 +342,7 @@ export function createOperatorApi(
   accounting?: () => Promise<import('@expedition/ingestion-runtime').AccountingReport>,
   research?: {
     study: import('@expedition/ingestion-runtime').ReferenceStudy;
+    practiceEvent?: (choice: string, effect: string, revision: number) => void;
     resolveOwner: (req: IncomingMessage) => string | undefined | Promise<string | undefined>;
   },
 ) {
@@ -397,7 +398,7 @@ export function createOperatorApi(
               'X-Content-Type-Options': 'nosniff',
               'Cache-Control': 'no-store',
               'Content-Security-Policy':
-                "frame-ancestors 'self'; form-action 'none'; connect-src 'none'",
+                "default-src 'none'; frame-ancestors 'self'; form-action 'none'; connect-src 'self'; img-src blob: 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'",
             });
             res.end(raw);
             return;
@@ -407,7 +408,35 @@ export function createOperatorApi(
             const body = await jsonValue(req, true);
             if (!body || typeof body !== 'object' || Array.isArray(body))
               throw new Error('Missing intent');
-            await research.study.act(owner, body as Record<string, unknown>);
+            const work = body as Record<string, unknown>;
+            let completed = false;
+            try {
+              await research.study.act(owner, work);
+              completed = true;
+            } finally {
+              if (research.practiceEvent) {
+                const view = research.study.snapshot();
+                const verb = work.intent;
+                const safe =
+                  typeof verb === 'string' &&
+                  [
+                    'authorize',
+                    'pause',
+                    'cancel',
+                    'resume',
+                    'successor',
+                    'coverage',
+                    'save',
+                    'review',
+                    'accept',
+                  ].includes(verb)
+                    ? verb
+                    : 'unknown';
+                const last = view.history.at(-1)?.action as { action?: string } | undefined;
+                const choice = safe === 'save' && completed ? (last?.action ?? safe) : safe;
+                research.practiceEvent(choice, completed ? view.phase : 'refused', view.revision);
+              }
+            }
           } else if (req.method !== 'GET') return send(res, 405, { error: 'Invalid operation.' });
           return send(res, 200, research.study.snapshot());
         } catch {

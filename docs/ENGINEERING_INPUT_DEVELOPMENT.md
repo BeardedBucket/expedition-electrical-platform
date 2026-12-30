@@ -488,3 +488,7 @@ Before live use, inventory the complete [operator journey](OPERATOR_READINESS.md
 ## Observation and intervention proofs
 
 Apply the [deterministic construction contract](OBSERVATION_CONSTRUCTION.md) before changing any reader. Record what is observed, what is constructed, what remains unknown, the ordinary consumer and what disappears on withdrawal. Preserve the complete original and literal spelling. Challenge mixed models, unique conditions, contradictory qualifications, malformed references and nonoptimal representations. Compare actual generated structure independently of reasoning, pricing and downstream authority. Refresh the operator inventory only after reviewing changed behavior and identifying required human retests.
+
+### Maintainer review checkpoint
+
+Document the minimum useful engineering claim and the specific dependent comparison before designing an editor. Preserve source ownership, related statements, saved work and separately auditable authority. Apply [operator readiness](OPERATOR_READINESS.md) and its independent single-owner protocol to every meaningful intervention. Demonstrate a genuine wrong-owner quotation, changed subject, competing readings, uncertainty, stale evidence and restart through ordinary controls. Check downstream dispositions and unrelated outcomes. Keep automated, observed and self-reported evidence distinct.

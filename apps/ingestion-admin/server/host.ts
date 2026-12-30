@@ -53,6 +53,10 @@ export async function createAdminHost(
                 research.session.interception,
               )
             : await windowsReferenceStudy(research.options, research.session),
+        practiceEvent:
+          'execution' in research.session
+            ? research.session.interception?.practiceEvent
+            : undefined,
         resolveOwner: (req: IncomingMessage) => {
           const found = (req.headers.cookie ?? '')
             .split(';')

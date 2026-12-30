@@ -18,6 +18,7 @@ export interface AuthoredFactDecision {
   fact_id: string;
   outcome: 'accept' | 'correct' | 'reject' | 'defer';
   applicability: 'exact_model' | 'conditional' | 'ambiguous' | 'not_applicable';
+  /** An empty string records that the reviewer supplied no clarification. */
   rationale: string;
   prior_decision_digest: string | null;
   corrected_fact?: SourceGroundedFact;
@@ -97,7 +98,6 @@ export function validateAuthoredReviewRequest(
       !['accept', 'correct', 'reject', 'defer'].includes(d.outcome) ||
       !['exact_model', 'conditional', 'ambiguous', 'not_applicable'].includes(d.applicability) ||
       typeof d.rationale !== 'string' ||
-      !d.rationale.trim() ||
       !(
         d.prior_decision_digest === null ||
         (typeof d.prior_decision_digest === 'string' &&

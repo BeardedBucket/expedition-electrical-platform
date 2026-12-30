@@ -203,3 +203,7 @@ Apply [operator readiness](OPERATOR_READINESS.md) across all future milestones. 
 ## Observation construction and offline practice
 
 [Deterministic record construction](OBSERVATION_CONSTRUCTION.md) is permanent across assisted ingestion, discovery and publication-first families. PR #91 remains incomplete. Exercise v9 privately and require independent human task evidence before any separately authorized live study. Preserve the exhausted attempt, debit, protected engineering history and blind closure. Publication-First Product Family Ingestion and Consolidated Review immediately follows sealed and scored independent discovery. System Alternatives and Trade-off Exploration follows PR #91. Backup work is independent.
+
+### Permanent maintainer review and acceptance
+
+Within the existing gate, prove exact-scope original evidence, four understandable decisions, change preview, editable history, recovery and separate product and research authority. Apply [single-operator acceptance](OPERATOR_READINESS.md#independent-task-protocol) to every materially changed consequential interaction. The owner alone uses the browser. Codex prepares isolated practice and observes. ChatGPT independently reviews the redacted record. The owner decides acceptance. Explain affected pages after unassisted attempts and verify before live use. Carry missing human proof forward. Keep publication-first family ingestion after the sealed and scored discovery experiment. Keep backup independent.

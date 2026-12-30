@@ -1,601 +1,992 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
-    />
-    <title>Reference evidence review</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Check a manufacturer's specification</title>
     <style>
       * {
         box-sizing: border-box;
       }
+      [hidden] {
+        display: none !important;
+      }
+      :root {
+        font:
+          16px/1.42 'Segoe UI',
+          system-ui,
+          sans-serif;
+        color: #173347;
+        background: #f4f7f8;
+      }
       body {
         margin: 0;
-        background: #edf2f5;
-        color: #183242;
-        font: 16px/1.4 system-ui;
       }
       header,
       nav,
-      footer {
+      .row {
         display: flex;
-        flex-wrap: wrap;
-        gap: 0.7rem;
+        gap: 10px;
         align-items: center;
-        padding: 0.8rem 2vw;
+        flex-wrap: wrap;
+      }
+      header,
+      nav {
+        padding: 0.55rem 1rem;
+        background: white;
+        border-bottom: 1px solid #cedce2;
       }
       header {
-        background: #133544;
-        color: white;
-      }
-      strong {
-        font-weight: 650;
-      }
-      header strong {
-        font-size: 1.23rem;
+        justify-content: space-between;
       }
       main {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+        align-items: start;
         gap: 1rem;
-        margin: 0 2vw;
+        padding: 0.75rem;
       }
+      article,
       section,
-      article {
+      aside {
         min-width: 0;
-        background: white;
+        border: 1px solid #cedce2;
         padding: 1rem;
+        background: white;
         border-radius: 0.6rem;
-        border: 1px solid #cedbe0;
+        overflow-wrap: anywhere;
+      }
+      aside {
+        margin: 0.6rem auto;
+        max-width: 58rem;
+      }
+      h1,
+      h2,
+      h3,
+      p,
+      blockquote,
+      dl,
+      fieldset {
+        margin: 0 0 0.65rem;
       }
       h1 {
-        font-size: 1.25rem;
-        margin: 0;
+        font-size: 1.36rem;
       }
       h2 {
-        font-size: 1.1rem;
-        margin: 0.8rem 0 0.25rem;
+        font-size: 1.15rem;
       }
-      label {
-        display: block;
-        margin: 0.35rem 0;
+      h3 {
+        font-size: 1rem;
+      }
+      p:last-child {
+        margin-bottom: 0;
+      }
+      strong,
+      dt,
+      summary {
+        font-weight: 650;
       }
       button,
-      input,
       select,
-      textarea {
-        font: inherit;
-        border: 1px solid #698591;
-        background: white;
-        color: inherit;
-        border-radius: 0.35rem;
-        padding: 0.35rem 0.55rem;
+      textarea,
+      input {
         max-width: 100%;
-      }
-      textarea {
-        width: 100%;
-        min-height: 4em;
+        font: inherit;
+        color: inherit;
       }
       button,
-      select {
+      select,
+      .choice {
+        border: 1px solid #7596a4;
+        border-radius: 0.38rem;
+        padding: 0.45rem 0.63rem;
+        background: white;
         cursor: pointer;
       }
-      button {
-        background: #11655c;
-        color: white;
-      }
-      button:disabled {
+      button:disabled,
+      fieldset:disabled .choice {
         opacity: 0.55;
-        cursor: auto;
+        cursor: default;
+      }
+      button:hover:enabled,
+      .choice:hover {
+        background: #e7f6f4;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      textarea:focus-visible,
+      input:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid #146eae;
+        outline-offset: 2px;
+      }
+      #save {
+        background: #006556;
+        color: white;
+        font-weight: 650;
       }
       #list {
-        max-width: 65vw;
+        flex: 1;
+        min-width: 10rem;
+      }
+      #location,
+      #why,
+      #msg,
+      #lead {
+        font-size: 0.95rem;
+        margin: 0.45rem 0;
+      }
+      #lead {
+        font-size: 1.2rem;
+        font-weight: 650;
       }
       #source {
+        height: clamp(220px, 53vh, 780px);
         overflow: auto;
-        max-height: 72vh;
-        background: #eee;
+        border: 1px solid #9fb6c3;
+        margin: 0.56rem 0;
+        position: relative;
+        background: #eef4f6;
       }
       #sheet {
         position: relative;
-        width: 100%;
+        min-width: 100%;
       }
-      img {
+      #pdf {
         display: block;
         width: 100%;
       }
       #region {
         position: absolute;
-        outline: 3px solid #b64007;
-        background: #ee88231a;
+        outline: 3px solid #c45200;
+        background: #ffdf5f33;
         pointer-events: none;
       }
-      p {
-        margin: 0.4rem 0;
-        overflow-wrap: anywhere;
-        white-space: pre-line;
+      #original {
+        position: sticky;
+        top: 0;
       }
-      #why {
-        background: #fff3d8;
-        color: #784010;
-        padding: 0.45rem;
+      #citations button {
+        font-size: 0.95rem;
+        margin: 0.15rem;
       }
-      details {
-        margin: 0.5rem 0;
-      }
-      summary {
-        cursor: pointer;
-        color: #075e70;
+      blockquote {
+        padding: 0.42rem 0.65rem;
+        background: #fdf5e7;
+        border-left: 4px solid #c45200;
+        white-space: pre-wrap;
       }
       fieldset {
-        margin: 0.6rem 0;
-        border: 1px solid #cedbe0;
+        border: 0;
+        padding: 0;
+        min-width: 0;
       }
-      #evidence button {
-        margin: 0.2rem 0.4rem 0.2rem 0;
+      legend {
+        font-weight: 650;
+        margin-bottom: 0.45rem;
       }
-      #msg {
-        color: #9a3000;
+      .choice {
+        display: block;
+        margin: 0.24rem 0;
+      }
+      .choice:has(input:checked) {
+        background: #e2f6ef;
+        border-color: #006556;
+      }
+      #actions .choice {
+        flex: 1 1 43%;
+      }
+      #actions input,
+      .choice input {
+        accent-color: #006556;
+        width: 1rem;
+        height: 1rem;
+        vertical-align: middle;
+      }
+      label {
+        display: block;
         font-weight: 600;
+        margin: 0.5rem 0;
       }
-      footer {
-        border-top: 1px solid #cddce0;
-        margin-top: 1rem;
+      textarea {
+        display: block;
+        font-weight: 400;
+        width: 100%;
+        border: 1px solid #7094a3;
+        border-radius: 0.38rem;
+        padding: 0.44rem;
+        resize: vertical;
       }
-      footer input {
-        max-width: 14rem;
+      dl {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2.15fr);
+        gap: 0.3rem;
+      }
+      dd {
+        margin: 0;
+        white-space: pre-line;
+      }
+      summary {
+        color: #115374;
+        cursor: pointer;
+      }
+      details {
+        border-top: 1px solid #d3e1e6;
+        padding: 0.5rem 0;
+      }
+      #compare,
+      #impact {
+        padding: 0.75rem;
+        margin: 0.6rem 0;
+        border-radius: 0.4rem;
+        background: #e9f5f3;
+      }
+      #compare:empty,
+      #impact:empty {
+        display: none;
+      }
+      #msg,
+      #problem {
+        font-weight: 650;
+        color: #8e3703;
+      }
+      #msg[data-saved] {
+        color: #006556;
+      }
+      #savebar {
+        position: sticky;
+        bottom: 0;
+        padding: 0.55rem 0;
+        background: white;
+        border-top: 1px solid #b9cfd3;
+      }
+      #sourceError {
+        background: #fff2db;
+        padding: 0.7rem;
+      }
+      #sourceError button {
+        margin: 0.5rem;
       }
       @media (max-width: 850px) {
         main {
-          grid-template-columns: 1fr;
+          display: flex;
+          flex-direction: column;
+          padding: 0.45rem;
+          gap: 0.5rem;
+        }
+        #original,
+        article {
+          width: 100%;
+        }
+        #original {
+          position: static;
         }
         #source {
-          max-height: 48vh;
+          height: 42vh;
+        }
+        section,
+        article {
+          padding: 0.75rem;
+        }
+      }
+      @media (max-height: 600px) {
+        #source {
+          height: 39vh;
+        }
+        #savebar {
+          position: static;
+        }
+        #original {
+          max-height: 97vh;
+          overflow: auto;
         }
       }
     </style>
   </head>
   <body>
-    <header>
-      <strong>Reference evidence review</strong><span>Research only · No product approval</span
-      ><span id="progress"></span>
-    </header>
-    <nav>
-      <button id="prev">Previous</button
-      ><select aria-label="Review item" id="list"></select
-      ><button id="next">Next</button>
-    </nav>
-    <main>
-      <section>
-        <h1 id="model"></h1>
-        <p id="position"></p>
-        <button id="smaller">Zoom out</button> <button id="larger">Zoom in</button>
-        <select id="page" aria-label="Original page"></select>
-        <div id="source">
-          <div id="sheet">
-            <img id="pdf" alt="Full original page" />
-            <div id="region"></div>
+    <aside id="problem" role="alert">
+      This file alone cannot open a review. Return to the paired study and reopen the saved work. If
+      the study is unavailable, reconnect before making any decisions.
+    </aside>
+    <div id="workspace" hidden>
+      <header><strong>Check the original specification</strong><span id="progress"></span></header>
+      <nav aria-label="Find a specification">
+        <button id="prev">Previous</button
+        ><select id="list" aria-label="Review item"></select
+        ><button id="next">Next</button>
+      </nav>
+      <main>
+        <section id="original" aria-label="Original evidence">
+          <h2 id="model"></h2>
+          <p id="position"></p>
+          <div class="row">
+            <select id="page" aria-label="Original page"></select
+            ><button id="fit">Fit width</button><button id="larger">Zoom in</button
+            ><button id="smaller">Zoom out</button><button id="full">Full page</button>
           </div>
-        </div>
-        <p id="location"></p>
-      </section>
-      <article>
-        <p id="why"></p>
-        <div id="choices"></div>
-        <div id="claim"></div>
-        <div id="evidence"></div>
-        <div id="others"></div>
-        <fieldset id="actions"><legend>Owner determination</legend></fieldset>
-        <div id="editor"></div>
-        <label>Reason or specific question<textarea id="reason"></textarea></label>
-        <button id="save">Record locally</button>
-        <p id="msg" role="alert"></p>
-      </article>
-    </main>
-    <footer>
-      <label>Reviewer <input id="who" /></label
-      ><label>Measured seconds <input type="number" min="0" id="seconds" /></label
-      ><label
-        >Measured cost in USD (up to six decimals) <input inputmode="decimal" id="cost" /></label
-      ><label>Measurement basis <input id="basis" placeholder="Unknown if blank" /></label>
-      <label>Resume this queue <input type="file" id="resume" accept=".json" /></label
-      ><button id="export">Export research decisions</button>
-      <details id="sampled"><summary id="counts"></summary></details>
-      <p>Nothing is sent. Export before closing. Unmeasured values remain unknown.</p>
-    </footer>
+          <div id="sourceError" role="alert" hidden>
+            <span></span><button id="retry">Reload evidence</button>
+          </div>
+          <div id="source" tabindex="0" aria-label="Scrollable original page">
+            <div id="sheet">
+              <img id="pdf" alt="Original manufacturer page" hidden />
+              <div id="region" hidden></div>
+            </div>
+          </div>
+          <div id="location"></div>
+          <div id="citations"></div>
+        </section>
+        <article>
+          <h1 id="question"></h1>
+          <div id="why"></div>
+          <div id="choices"></div>
+          <div id="claim"></div>
+          <div id="compare"></div>
+          <fieldset id="decisions" disabled>
+            <legend>Your assessment</legend>
+            <div id="actions" class="row"></div>
+            <div id="editor"></div>
+            <label
+              >Clarification or question (optional)<textarea id="reason" rows="2"></textarea>
+            </label>
+            <div id="impact" aria-live="polite"></div>
+          </fieldset>
+          <div id="savebar">
+            <button id="save" disabled>Save decision</button>
+            <div role="status" id="msg"></div>
+          </div>
+          <div id="others"></div>
+          <div id="past"></div>
+        </article>
+      </main>
+      <details id="audit"><summary id="counts"></summary></details>
+    </div>
+    <script type="application/json" id="payload">
+      __RESEARCH_DATA__
+    </script>
     <script>
-      const data = __RESEARCH_DATA__;
-      const rows = data.queue.rows,
-        actions = {},
-        keys = Object.keys(rows).filter((k) => rows[k].reasons.length);
+      'use strict';
       const el = (id) => document.getElementById(id);
-      function add(parent, tag, content = '') {
-        const t = document.createElement(tag);
-        t.textContent = content;
-        parent.appendChild(t);
-        return t;
+      function add(parent, tag, text = '') {
+        const node = document.createElement(tag);
+        node.textContent = text;
+        parent.append(node);
+        return node;
       }
-      let index = 0,
-        zoom = 1,
-        edit = null;
-      const current = () => rows[keys[index]];
-      function show(page, box) {
-        const im = el('pdf'),
-          r = el('region');
-        el('save').disabled = true;
-        im.onload = () => {
-          el('save').disabled = false;
-        };
-        im.onerror = () => {
-          el('msg').textContent = 'Missing rendered page. Reopen the sealed evidence.';
-        };
-        const nextPage = './' + current().publication + '-' + page + '.png';
-        if (im.getAttribute('src') === nextPage && im.naturalWidth) el('save').disabled = false;
-        else im.src = nextPage;
-        el('page').value = String(page);
-        r.hidden = !box;
-        if (box)
-          [r.style.left, r.style.top, r.style.width, r.style.height] = box.map(
-            (x) => x * 100 + '%',
-          );
-        if (box)
-          requestAnimationFrame(() => r.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
-        el('location').textContent = box ? 'Highlighted area on page ' + page : 'Full page ' + page;
-      }
-      function details(parent, summary) {
+      function details(parent, title) {
         const d = add(parent, 'details');
-        add(d, 'summary', summary);
+        add(d, 'summary', title);
         return d;
       }
-      function reading(parent, c, auditPublication) {
-        add(parent, 'h2', c.concept + ' · ' + c.subject);
-        for (const [key, x] of Object.entries(c)) {
-          if (['concept', 'evidence', 'subject'].includes(key)) continue;
-          add(parent, 'p', key + ' · ' + (Array.isArray(x) ? x.join(' · ') : x || '—'));
-        }
-        for (const e of c.evidence) {
-          const b = add(parent, 'button', 'Page ' + e.page + ' · ' + e.locator);
-          if (auditPublication) {
-            b.textContent += ' · Open full sheet';
-            b.onclick = () =>
-              window.open(
-                './' + auditPublication + '-' + e.page + '.png',
-                '_blank',
-                'noopener,noreferrer',
-              );
-          } else b.onclick = () => show(e.page, e.box);
-          add(parent, 'p', e.passage);
-        }
+      function ensure(value) {
+        if (!value) throw Error('Unavailable review evidence');
       }
-      function editing(c) {
-        const root = el('editor');
-        root.replaceChildren();
-        edit = structuredClone(c);
-        if (!edit) return;
-        function field(obj, key, label = key) {
-          const f = add(add(root, 'label', label), 'textarea');
-          const a = Array.isArray(obj[key]);
-          f.value = a ? obj[key].join('\n') : obj[key];
-          f.oninput = () => {
-            obj[key] = a ? f.value.split('\n').filter(Boolean) : f.value;
+      function start() {
+        if (
+          window.parent === window ||
+          (location.protocol !== 'http:' && location.protocol !== 'https:')
+        )
+          return;
+        const { queue, digest } = JSON.parse(el('payload').textContent);
+        ensure(queue.decision_contract === 'maintainer.v1' && /^[a-f0-9]{64}$/.test(digest));
+        const rows = queue.rows,
+          keys = Object.keys(rows).filter((k) => rows[k].reasons.length);
+        const labels = {
+          confirm: 'Confirm',
+          correct: 'Correct',
+          reject: 'Reject',
+          insufficient: 'Unable to determine',
+        };
+        const fields = {
+          concept: 'Specification',
+          subject: 'Part or variant',
+          literal: 'Printed value including its unit',
+          unit: 'Unit',
+          meaning: 'What this value means',
+          scope: 'Direction, circuit and mode',
+          conditions: 'When it applies',
+          restrictions: 'Limits and exceptions',
+          uncertainty: 'What remains unclear',
+        };
+        const actions = {},
+          history = [];
+        const send = (type, more = {}) =>
+          window.parent.postMessage({ type, queue: digest, ...more }, location.origin);
+        const current = () => rows[keys[index]];
+        let index = 0,
+          revision = 0,
+          ready = false,
+          dirty = false,
+          saving = false,
+          active = false,
+          edit = null,
+          sequence = 0,
+          zoom = 1,
+          focus,
+          attempted;
+        let visibleURL;
+        const selection = () => document.querySelector('[name=option]:checked')?.value ?? null;
+        const selected = () =>
+          current().alternatives ? current().alternatives[selection()] : current().claim;
+        const decision = () => document.querySelector('[name=action]:checked')?.value;
+        function message(text, saved = false) {
+          el('msg').textContent = text;
+          el('msg').toggleAttribute('data-saved', saved);
+        }
+        function title(c) {
+          return [c.subject, c.concept, c.literal, c.scope].join(' · ');
+        }
+        function print(x) {
+          return (Array.isArray(x) ? x.join('\n') : x) || 'Unspecified';
+        }
+        function reading(parent, c) {
+          add(parent, 'h3', title(c));
+          const list = add(parent, 'dl');
+          for (const [key, label] of Object.entries(fields)) {
+            if (key === 'concept' || key === 'subject' || key === 'literal') continue;
+            if (key === 'uncertainty' && !c[key]) continue;
+            add(list, 'dt', label);
+            add(list, 'dd', print(c[key]));
+          }
+        }
+        function progress() {
+          el('progress').textContent =
+            Object.keys(actions).length + ' of ' + keys.length + ' saved';
+          for (const [i, k] of keys.entries()) {
+            const r = rows[k];
+            el('list').options[i].textContent =
+              (actions[k] ? '✓ ' : '') +
+              (i + 1) +
+              ' · ' +
+              r.binding.identity.model +
+              ' · ' +
+              (r.claim?.concept ?? 'Section sample');
+          }
+        }
+        // Decode only hash-matched bytes. A late fetch may never replace a newer row.
+        async function fetchPage(name) {
+          const response = await fetch('./' + name, { cache: 'no-store', redirect: 'error' });
+          ensure(response.ok && response.headers.get('Content-Type') === 'image/png');
+          const body = await response.arrayBuffer();
+          const hash = Array.from(
+            new Uint8Array(await crypto.subtle.digest('SHA-256', body)),
+            (x) => x.toString(16).padStart(2, '0'),
+          ).join('');
+          ensure(hash === queue.rendered_pages[name]);
+          return new Blob([body], { type: 'image/png' });
+        }
+        function scale(z) {
+          zoom = Math.min(6, Math.max(1, z));
+          el('sheet').style.width = zoom * 100 + '%';
+          const r = el('region'),
+            p = el('source');
+          if (r.hidden) {
+            p.scrollTop = 0;
+            p.scrollLeft = 0;
+            return;
+          }
+          p.scrollTop = r.offsetTop - Math.max(20, (p.clientHeight - r.offsetHeight) / 2);
+          p.scrollLeft = r.offsetLeft - Math.max(10, (p.clientWidth - r.offsetWidth) / 2);
+        }
+        // A viewport or browser zoom change rescales the full page.
+        // Recenter its cited region without changing the person's zoom.
+        new ResizeObserver(() => {
+          if (active && ready) scale(zoom);
+        }).observe(el('source'));
+        function gate(ok) {
+          ready = ok;
+          el('save').disabled = el('decisions').disabled = el('full').disabled = !ok || saving;
+          for (const a of document.querySelectorAll('[name=option]')) a.disabled = !ok || saving;
+          send('research-ready', { ready: ok });
+        }
+        async function show(page, box, locator) {
+          focus = [page, box, locator];
+          const token = ++sequence;
+          gate(false);
+          const row = current(),
+            im = el('pdf'),
+            r = el('region'),
+            err = el('sourceError');
+          err.hidden = true;
+          im.hidden = r.hidden = true;
+          im.removeAttribute('src');
+          if (visibleURL) URL.revokeObjectURL(visibleURL);
+          visibleURL = undefined;
+          el('page').value = String(page);
+          el('location').textContent = 'Checking original pages…';
+          const name = (n) => row.publication + '-' + n + '.png';
+          try {
+            // All supporting pages must be present, including notes on other pages.
+            // Optional browsing never makes an unrelated page a claim prerequisite.
+            const linked = new Set([page]);
+            for (const c of row.alternatives ? Object.values(row.alternatives) : [row.claim])
+              for (const e of c?.evidence ?? []) linked.add(e.page);
+            let primary;
+            for (const p of linked) {
+              const blob = await fetchPage(name(p));
+              if (token !== sequence) return;
+              if (p === page) primary = blob;
+            }
+            ensure(primary);
+            visibleURL = URL.createObjectURL(primary);
+            im.src = visibleURL;
+            await im.decode();
+            if (token !== sequence) return;
+            ensure(im.naturalWidth && im.naturalHeight);
+            im.hidden = false;
+            r.hidden = !box;
+            if (box)
+              [r.style.left, r.style.top, r.style.width, r.style.height] = box.map(
+                (x) => 100 * x + '%',
+              );
+            el('location').textContent =
+              'Page ' +
+              page +
+              ' · ' +
+              (locator || 'Entire page') +
+              (box ? ' · Orange outline marks the cited area.' : '');
+            // The source remains scrollable, including the surrounding columns.
+            scale(box ? Math.max(1, Math.min(2.6, 920 / el('source').clientWidth)) : 1);
+            gate(true);
+          } catch {
+            if (token !== sequence) return;
+            err.hidden = false;
+            err.querySelector('span').textContent =
+              'Cannot verify these original pages. Reconnect or restore the matching evidence. Your saved work is unchanged.';
+            el('location').textContent = 'Assessment unavailable.';
+            gate(false);
+          }
+        }
+        function citations(c) {
+          for (const e of c.evidence) {
+            const button = add(el('citations'), 'button', 'Page ' + e.page + ' · ' + e.locator);
+            button.onclick = () => show(e.page, e.box, e.locator);
+            add(el('citations'), 'blockquote', e.passage);
+          }
+        }
+        function preview() {
+          const p = el('impact'),
+            row = current(),
+            value = decision(),
+            c = selected();
+          p.replaceChildren();
+          if (!value) return;
+          const model = row.binding.identity.model;
+          add(p, 'strong', 'Before saving · ' + model);
+          const consequence = !row.claim
+            ? value === 'confirm'
+              ? 'Record this section as inspected. No specification is added.'
+              : 'Keep this section open for follow-up. No specification is added.'
+            : {
+                confirm: 'Use this reading once in the research comparison after final review.',
+                correct:
+                  'Use the corrected reading in the comparison. Keep the original and every saved revision.',
+                reject:
+                  'Exclude only this reading from the comparison. Other readings receive no automatic credit.',
+                insufficient: 'Keep the question open without counting an assertion.',
+              }[value];
+          add(p, 'p', consequence);
+          if (value === 'correct' && edit && c) {
+            const changed = [...Object.keys(fields), 'kind'].filter(
+              (k) => JSON.stringify(c[k]) !== JSON.stringify(edit[k]),
+            );
+            if (!changed.length) add(p, 'p', 'Change the interpretation to match the original.');
+            for (const k of changed)
+              add(
+                p,
+                'p',
+                (fields[k] ?? 'Statement type') + ' · ' + print(c[k]) + ' → ' + print(edit[k]),
+              );
+          }
+          const related = new Set();
+          if (c)
+            for (const [k, v] of Object.entries(rows)) {
+              if (k === keys[index] || v.publication !== row.publication || !v.claim) continue;
+              if (
+                row.related.includes(v.id) ||
+                v.claim.evidence.some((e) =>
+                  c.evidence.some((x) => JSON.stringify(x) === JSON.stringify(e)),
+                )
+              )
+                related.add(v.claim.subject + ' · ' + v.claim.concept);
+            }
+          if (related.size)
+            add(p, 'p', 'Related evidence stays separate · ' + [...related].join(', '));
+          add(
+            p,
+            'p',
+            'Editable draft only. No other part, product rating or engineering decision changes.',
+          );
+        }
+        function editing(c) {
+          const root = el('editor');
+          root.replaceChildren();
+          edit = c ? structuredClone(c) : null;
+          if (!edit) return;
+          add(root, 'h2', 'Correct the reading');
+          add(
+            root,
+            'p',
+            'Keep the original quotation and page intact. Use one line per condition or exception. Leave unknowns unresolved.',
+          );
+          for (const [key, label] of Object.entries(fields)) {
+            const a = Array.isArray(c[key]),
+              f = add(add(root, 'label', label), 'textarea');
+            f.rows = a ? 2 : 1;
+            f.value = a ? c[key].join('\n') : c[key];
+            f.id = 'edit-' + key;
+            f.oninput = () => {
+              edit[key] = a
+                ? f.value
+                    .split('\n')
+                    .map((x) => x.trim())
+                    .filter(Boolean)
+                : f.value;
+              preview();
+            };
+          }
+          const kind = add(add(root, 'label', 'Statement type'), 'select');
+          for (const k of [
+            'rating',
+            'restriction',
+            'relationship',
+            'instruction',
+            'warning',
+            'option',
+            'description',
+            'identification',
+            'unavailable',
+          ])
+            add(kind, 'option', k).value = k;
+          kind.value = c.kind;
+          kind.onchange = () => {
+            edit.kind = kind.value;
+            preview();
           };
         }
-        for (const k of Object.keys(edit)) if (k !== 'evidence') field(edit, k);
-        for (const e of edit.evidence) {
-          add(root, 'strong', 'Evidence · page ' + e.page);
-          field(e, 'locator');
-          field(e, 'passage');
+
+        function previous() {
+          const past = el('past');
+          past.replaceChildren();
+          const entries = history.filter((e) => e.key === keys[index]);
+          if (!entries.length) return;
+          const block = details(past, 'Review history · ' + entries.length + ' saved');
+          for (const entry of [...entries].reverse()) {
+            const a = entry.action;
+            add(block, 'h3', 'Revision ' + entry.revision + ' · ' + labels[a.action]);
+            if (a.reason) add(block, 'p', a.reason);
+            const v = a.correction ?? current().alternatives?.[a.selection];
+            if (v) reading(block, v);
+          }
         }
-      }
-      function progress() {
-        el('progress').textContent =
-          Object.keys(actions).length + ' of ' + keys.length + ' recorded';
-        for (const [i, k] of keys.entries()) {
-          const row = rows[k];
-          el('list').options[i].textContent =
-            (actions[k] ? '✓ ' : '') +
-            (i + 1) +
-            ' · ' +
-            row.binding.identity.model +
-            ' · ' +
-            (row.claim?.concept ?? 'Section sample');
-        }
-      }
-      function selection() {
-        return document.querySelector('input[name=option]:checked')?.value ?? null;
-      }
-      function selectedClaim() {
-        const r = current();
-        return r.alternatives ? r.alternatives[selection()] : r.claim;
-      }
-      function openRow(i) {
-        index = i;
-        el('prev').disabled = !i;
-        el('next').disabled = i + 1 === keys.length;
-        el('list').selectedIndex = i;
-        const r = current(),
-          c = r.claim,
-          prior = actions[keys[i]];
-        el('msg').textContent = '';
-        el('reason').value = prior?.reason ?? '';
-        el('model').textContent =
-          r.binding.identity.manufacturer + ' · ' + r.binding.identity.model;
-        el('position').textContent = 'Original PDF · ' + r.binding.pages + ' pages';
-        el('why').textContent = r.reasons.join(' · ');
-        for (const k of ['choices', 'claim', 'others', 'editor', 'page']) el(k).replaceChildren();
-        for (let j = 1; j <= r.binding.pages; j++) add(el('page'), 'option', 'Page ' + j).value = j;
-        if (c) {
-          if (r.alternatives) {
-            add(
-              el('choices'),
-              'strong',
-              'Disputed evidence · select one reading or hold the whole question',
-            );
-            for (const [key, candidate] of Object.entries(r.alternatives)) {
-              const label = add(el('choices'), 'label');
-              const f = add(label, 'input');
-              f.type = 'radio';
-              f.name = 'option';
-              f.value = key;
-              f.checked = prior?.selection === key;
-              label.append('Use this interpretation');
-              reading(el('choices'), candidate);
-              f.onchange = () => {
-                editing(null);
-                for (const a of document.querySelectorAll('[name=action]')) a.checked = false;
-                el('reason').value = '';
-                el('msg').textContent = '';
-                show(candidate.evidence[0].page, candidate.evidence[0].box);
-              };
+        function openRow(i) {
+          index = i;
+          dirty = false;
+          gate(false);
+          message('');
+          el('prev').disabled = i === 0;
+          el('next').disabled = i === keys.length - 1;
+          el('list').selectedIndex = i;
+          const r = current(),
+            prior = actions[keys[i]],
+            person = r.binding.identity;
+          for (const k of [
+            'choices',
+            'claim',
+            'citations',
+            'editor',
+            'compare',
+            'others',
+            'page',
+            'impact',
+          ])
+            el(k).replaceChildren();
+          el('model').textContent =
+            person.manufacturer + ' · ' + person.model + (person.part ? ' · ' + person.part : '');
+          el('position').textContent =
+            'Original · ' + r.binding.pages + ' pages. Inspect the model heading and any notes.';
+          el('question').textContent = r.claim
+            ? 'Does this apply to ' + person.model + '?'
+            : 'Is anything missing for ' + person.model + '?';
+          el('reason').value = prior?.reason ?? '';
+          el('why').textContent = r.reasons
+            .map((t) =>
+              t === 'Engineering exception or interpretation outside routine scope'
+                ? 'Check the meaning and limits'
+                : t === 'Check alternative, contradiction or lost qualification'
+                  ? 'Compare the other readings'
+                  : t,
+            )
+            .join(' · ');
+          for (let j = 1; j <= r.binding.pages; j++)
+            add(el('page'), 'option', 'Page ' + j).value = j;
+          if (r.claim) {
+            if (r.alternatives) {
+              add(
+                el('choices'),
+                'p',
+                'Choose the reading you are assessing. Reject excludes only that reading. Leave the question unresolved if the original cannot distinguish them.',
+              );
+              for (const [key, c] of Object.entries(r.alternatives)) {
+                const card = add(el('choices'), 'div'),
+                  label = add(card, 'label');
+                label.className = 'choice';
+                const choice = add(label, 'input');
+                choice.type = 'radio';
+                choice.name = 'option';
+                choice.value = key;
+                label.append(' Assess ' + title(c));
+                reading(card, c);
+                choice.checked = prior?.selection === key;
+                choice.onchange = () => {
+                  for (const item of document.querySelectorAll('[name=action]'))
+                    item.checked = false;
+                  editing(null);
+                  preview();
+                  message('');
+                  const e = c.evidence[0];
+                  show(e.page, e.box, e.locator);
+                };
+                citations(c);
+              }
+            } else {
+              reading(el('claim'), r.claim);
+              citations(r.claim);
             }
-          } else reading(el('claim'), c);
-          const d = details(el('others'), 'Reader evidence and challenge');
-          for (const [name, x] of Object.entries(r.readings)) {
-            add(d, 'strong', name);
-            reading(d, x);
-          }
-          for (const x of r.challenge) add(el('others'), 'p', x.category + ' · ' + x.reason);
-          for (const peer of r.related)
-            reading(
-              details(el('others'), 'Compare related reading'),
-              rows[r.publication + '-' + peer].claim,
+            for (const k of r.related) {
+              const other = rows[r.publication + '-' + k];
+              if (other?.claim) {
+                add(el('compare'), 'strong', 'Also printed or disputed');
+                reading(el('compare'), other.claim);
+                citations(other.claim);
+              }
+            }
+            const d = details(el('others'), 'Original interpretations and evidence');
+            for (const [name, c] of Object.entries(r.readings)) {
+              add(d, 'strong', name);
+              reading(d, c);
+              for (const e of c.evidence)
+                add(d, 'p', 'Page ' + e.page + ' · ' + e.locator + ' · ' + e.passage);
+            }
+            for (const c of r.challenge) add(el('compare'), 'p', c.reason);
+            const e = (selected() ?? r.claim).evidence[0];
+            show(e.page, e.box, e.locator);
+          } else {
+            add(
+              el('claim'),
+              'p',
+              'Check the highlighted section for missed information. Confirm only if no follow-up is needed. Reject a claim of absence or leave it unresolved to flag a gap.',
             );
-          const focus = selectedClaim() ?? c;
-          show(focus.evidence[0].page, focus.evidence[0].box);
-        } else {
-          add(
-            el('claim'),
-            'p',
-            'Inspect the highlighted area for omitted statements. Confirm only if the sample needs no follow-up. Request clarification for a missed assertion.',
-          );
-          for (const [side, items] of Object.entries(r.absences)) {
-            for (const item of items)
-              add(el('claim'), 'p', side + ' · ' + item.locator + ' · ' + item.reason);
+            for (const items of Object.values(r.absences))
+              for (const item of items) add(el('claim'), 'p', item.locator + ' · ' + item.reason);
+            show(r.page, r.box, 'Check for an omission');
           }
-          show(r.page, r.box);
+          for (const radio of document.querySelectorAll('[name=action]')) {
+            radio.checked = prior?.action === radio.value;
+            radio.disabled = !r.claim && radio.value === 'correct';
+          }
+          editing(prior?.correction);
+          if (prior)
+            message('Saved · ' + labels[prior.action] + '. You may revise this decision.', true);
+          progress();
+          preview();
+          previous();
         }
-        for (const radio of document.querySelectorAll('input[name=action]')) {
-          radio.checked = prior?.action === radio.value;
-          radio.disabled = !c && radio.value === 'correct';
+        for (const [value, label] of Object.entries(labels)) {
+          const l = add(el('actions'), 'label');
+          l.className = 'choice';
+          const f = add(l, 'input');
+          f.type = 'radio';
+          f.name = 'action';
+          f.value = value;
+          l.append(' ' + label);
+          f.onchange = () => {
+            if (current().alternatives && value !== 'insufficient' && !selection()) {
+              f.checked = false;
+              message('Select a reading first or leave the question unresolved.');
+              return;
+            }
+            if (value === 'insufficient')
+              for (const c of document.querySelectorAll('[name=option]')) c.checked = false;
+            editing(
+              value === 'correct'
+                ? actions[keys[index]]?.correction &&
+                  (actions[keys[index]].selection ?? null) === selection()
+                  ? actions[keys[index]].correction
+                  : selected()
+                : null,
+            );
+            message('Unsaved changes');
+            preview();
+          };
         }
-        editing(prior?.correction);
-        progress();
-      }
-      for (const k of keys) add(el('list'), 'option');
-      for (const [value, label] of Object.entries({
-        confirm: 'Confirm',
-        correct: 'Correct',
-        insufficient: 'Insufficient evidence',
-        clarification: 'Request clarification',
-      })) {
-        const l = add(el('actions'), 'label');
-        const f = add(l, 'input');
-        f.type = 'radio';
-        f.name = 'action';
-        f.value = value;
-        l.append(' ' + label);
-        f.onchange = () => {
-          if (current().alternatives && ['confirm', 'correct'].includes(value) && !selection()) {
-            f.checked = false;
-            el('msg').textContent = 'Select a reading first or hold the question.';
+        function move(to) {
+          if (
+            saving ||
+            !active ||
+            to < 0 ||
+            to >= keys.length ||
+            (dirty && !confirm('Discard unsaved changes to this specification?'))
+          ) {
+            el('list').selectedIndex = index;
             return;
           }
-          if (['clarification', 'insufficient'].includes(value)) {
-            for (const choice of document.querySelectorAll('[name=option]')) choice.checked = false;
-          }
-          editing(value === 'correct' ? selectedClaim() : null);
-        };
-      }
-      el('page').onchange = () => show(Number(el('page').value));
-      let dirty = false,
-        saving = false;
-      const move = (i) => {
-        if (saving || (dirty && !confirm('Discard the unsaved changes on this finding?'))) {
-          el('list').selectedIndex = index;
-          return;
+          send('research-discard');
+          openRow(to);
+          window.scrollTo(0, 0);
         }
-        dirty = false;
-        if (window.parent !== window)
-          window.parent.postMessage(
-            { type: 'research-discard', queue: data.digest },
-            location.origin,
-          );
-        openRow(i);
-      };
-      document.addEventListener('input', (event) => {
-        if (['list', 'page'].includes(event.target.id)) return;
-        dirty = true;
-        if (window.parent !== window)
-          window.parent.postMessage(
-            { type: 'research-dirty', queue: data.digest },
-            location.origin,
-          );
-      });
-      el('prev').onclick = () => move(index - 1);
-      el('next').onclick = () => move(index + 1);
-      el('list').onchange = () => move(el('list').selectedIndex);
-      function scale(x) {
-        zoom = Math.max(1, Math.min(5, x));
-        el('sheet').style.width = zoom * 100 + '%';
-      }
-      el('larger').onclick = () => scale(zoom + 0.5);
-      el('smaller').onclick = () => scale(zoom - 0.5);
-      el('save').onclick = () => {
-        const r = current(),
-          action = document.querySelector('input[name=action]:checked')?.value,
-          reason = el('reason').value.trim();
-        const warn = (x) => {
-          el('msg').textContent = x;
+        document.addEventListener('input', (event) => {
+          if (['list', 'page'].includes(event.target.id) || saving) return;
+          dirty = true;
+          message('Unsaved changes');
+          send('research-dirty');
+        });
+        el('prev').onclick = () => move(index - 1);
+        el('next').onclick = () => move(index + 1);
+        el('list').onchange = () => move(el('list').selectedIndex);
+        el('smaller').onclick = () => scale(zoom - 0.35);
+        el('larger').onclick = () => scale(zoom + 0.35);
+        el('fit').onclick = () => scale(1);
+        el('full').onclick = () => {
+          if (ready && visibleURL) window.open(visibleURL, '_blank', 'noopener,noreferrer');
         };
-        if (action === 'confirm' && r.contradiction && !r.alternatives)
-          return warn('Printed endpoint conflicts with the proposed owner. Correct it or hold.');
-        if (!action) return warn('Choose an action.');
-        if (
-          (action !== 'confirm' || r.alternatives || r.related?.length || r.challenge?.length) &&
-          !reason
-        )
-          return warn('Explain the judgment or question.');
-        const c = edit ?? selectedClaim();
-        if (r.alternatives && ['confirm', 'correct'].includes(action) && !selection())
-          return warn('Select a reading.');
-        if (action === 'correct' && JSON.stringify(edit) === JSON.stringify(selectedClaim()))
-          return warn('Enter the actual correction.');
-        if (
-          ['confirm', 'correct'].includes(action) &&
-          c &&
-          (c.subject !== r.binding.identity.model ||
-            c.uncertainty.trim() ||
-            c.kind === 'unavailable')
-        )
-          return warn(
-            'Hold uncertain or out-of-scope evidence, or correct the interpretation with evidence.',
-          );
-        dirty = false;
-        actions[keys[index]] = {
-          action,
-          reason,
-          correction: structuredClone(edit),
-          ...(r.alternatives ? { selection: selection() } : {}),
-        };
-        progress();
-        if (window.parent !== window) {
-          el('save').disabled = true;
+        el('page').onchange = () => show(Number(el('page').value));
+        el('retry').onclick = () => show(...focus);
+        el('save').onclick = () => {
+          const r = current(),
+            a = decision();
+          if (!ready || !active || saving) return;
+          if (!a) return message('Choose how to assess this specification.');
+          const c = selected();
+          if (r.alternatives && a !== 'insufficient' && !c)
+            return message('Select the reading you are assessing.');
+          if (a === 'confirm' && r.contradiction && !r.alternatives)
+            return message(
+              'Printed endpoint conflicts with this reading. Correct it, reject it or leave it unresolved.',
+            );
+          const interpreted = a === 'correct' ? edit : c;
+          if (a === 'correct') {
+            if (c?.kind === 'unavailable')
+              return message('A gap cannot supply a new assertion. Reject or leave unresolved.');
+            if (!edit || JSON.stringify(edit) === JSON.stringify(c))
+              return message('Enter a correction first.');
+            if (['subject', 'concept', 'scope', 'literal', 'meaning'].some((k) => !edit[k].trim()))
+              return message('Complete the interpretation or leave it unresolved.');
+          }
+          if (
+            (a === 'confirm' || a === 'correct') &&
+            interpreted &&
+            (interpreted.subject !== r.binding.identity.model ||
+              interpreted.uncertainty.trim() ||
+              interpreted.kind === 'unavailable')
+          )
+            return message(
+              'Check the exact variant and unresolved conditions. Correct, reject or leave unresolved.',
+            );
+          attempted = {
+            action: a,
+            reason: el('reason').value.trim(),
+            correction: a === 'correct' ? structuredClone(edit) : null,
+            ...(r.alternatives ? { selection: selection() } : {}),
+          };
+          if (JSON.stringify(attempted) === JSON.stringify(actions[keys[index]])) {
+            dirty = false;
+            send('research-discard');
+            message('Already saved.');
+            return;
+          }
           saving = true;
           document.body.inert = true;
-          window.parent.postMessage(
-            { type: 'research-draft', queue: data.digest, actions },
-            location.origin,
-          );
-          warn('Saving this decision…');
-        } else warn('Recorded for export.');
-      };
-      el('resume').onchange = async () => {
-        try {
-          const file = el('resume').files[0],
-            saved = JSON.parse(await file.text());
-          if (
-            saved.queue !== data.digest ||
-            Object.keys(actions).length ||
-            !confirm('Load this matching work file for review?')
-          )
-            throw Error();
-          for (const [k, x] of Object.entries(saved.actions))
-            if (
-              !keys.includes(k) ||
-              !['confirm', 'correct', 'insufficient', 'clarification'].includes(x.action) ||
-              (rows[k].alternatives &&
-                ['confirm', 'correct'].includes(x.action) &&
-                !Object.hasOwn(rows[k].alternatives, x.selection)) ||
-              typeof x.reason !== 'string'
-            )
-              throw Error();
-          Object.assign(actions, saved.actions);
-          el('seconds').value = saved.effort?.seconds ?? '';
-          el('cost').value =
-            saved.effort?.micro_usd == null ? '' : (saved.effort.micro_usd / 1e6).toFixed(6);
-          el('basis').value = saved.effort?.basis ?? '';
-          openRow(
-            Math.max(
-              0,
-              keys.findIndex((k) => !actions[k]),
-            ),
-          );
-        } catch {
-          el('msg').textContent = 'Use a matching export in a fresh queue.';
-        }
-      };
-      el('export').onclick = () => {
-        const reviewer = el('who').value.trim(),
-          get = (id) => (el(id).value === '' ? null : Number(el(id).value));
-        if (!reviewer) {
-          el('msg').textContent = 'Enter the reviewer identity.';
-          return;
-        }
-        const money = el('cost').value;
-        if (money && !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,6})?$/.test(money)) {
-          el('msg').textContent = 'Check USD amount. Use up to six decimals.';
-          return;
-        }
-        const [whole, fraction = ''] = money.split('.');
-        const effort = {
-          seconds: get('seconds'),
-          micro_usd: money ? Number(whole + fraction.padEnd(6, '0')) : null,
-          basis: el('basis').value.trim() || 'unmeasured',
+          message('Checking evidence and saving…');
+          send('research-draft', {
+            revision,
+            key: keys[index],
+            actions: { ...actions, [keys[index]]: attempted },
+          });
         };
-        const doc = { reviewer, effort, actions, queue: data.digest };
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([JSON.stringify(doc)], { type: 'application/json' }));
-        a.download = 'research-actions.json';
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      };
-      const routine = Object.values(rows).filter((r) => !r.reasons.length);
-      el('counts').textContent =
-        routine.length + ' independently corroborated outside the owner sample · audit only';
-      for (const r of routine) {
-        const item = details(
-          el('sampled'),
-          r.binding.identity.model + ' · ' + r.claim.concept + ' · ' + r.claim.literal,
-        );
-        for (const [side, c] of Object.entries(r.readings)) {
-          add(item, 'strong', side);
-          reading(item, c, r.publication);
+        function fail() {
+          sequence++;
+          active = false;
+          el('workspace').hidden = true;
+          el('problem').hidden = false;
+          el('problem').textContent =
+            'This review no longer matches the saved evidence. Reopen it from the paired study. No new decision is available here.';
+          send('research-ready', { ready: false });
         }
-      }
-      openRow(0);
-      if (window.parent !== window) {
-        for (const x of document.querySelectorAll('footer label,footer p,#export')) x.hidden = true;
-        el('save').textContent = 'Save decision';
         window.addEventListener('message', (e) => {
-          if (
-            e.origin !== location.origin ||
-            e.source !== window.parent ||
-            e.data?.queue !== data.digest
-          )
-            return;
-          if (e.data.type === 'restore' && !Object.keys(actions).length) {
-            Object.assign(actions, e.data.actions);
-            openRow(
-              Math.max(
-                0,
-                keys.findIndex((k) => !actions[k]),
-              ),
-            );
-          }
-          if (e.data.type === 'save-unknown' && saving) {
-            el('msg').textContent =
-              'Save unconfirmed. Keep this page for comparison. Reconnect and check the saved version before making another change.';
-          }
-          if (e.data.type === 'saved') {
-            saving = false;
-            document.body.inert = false;
-            el('save').disabled = false;
-            el('msg').textContent = 'Saved in this study.';
+          if (e.origin !== location.origin || e.source !== window.parent) return;
+          const m = e.data;
+          try {
+            if (!['restore', 'save-unknown', 'saved'].includes(m?.type)) return;
+            ensure(m.queue === digest);
+            if (m.type === 'restore' && !active) {
+              ensure(
+                keys.length &&
+                  keys.length === m.pending &&
+                  Number.isInteger(m.revision) &&
+                  m.history.length === m.revision,
+              );
+              ensure(Object.keys(m.actions).every((k) => keys.includes(k)));
+              for (const k of keys) add(el('list'), 'option');
+              revision = m.revision;
+              history.push(...m.history);
+              Object.assign(actions, m.actions);
+              const routine = Object.values(rows).filter((r) => !r.reasons.length);
+              el('counts').textContent =
+                routine.length + ' corroborated readings outside this sample';
+              for (const r of routine) {
+                const item = details(el('audit'), title(r.claim));
+                reading(item, r.claim);
+                for (const x of r.claim.evidence) {
+                  const link = add(item, 'a', 'Inspect page ' + x.page + ' · ' + x.locator);
+                  link.href = './' + r.publication + '-' + x.page + '.png';
+                  link.target = '_blank';
+                  link.rel = 'noopener noreferrer';
+                }
+              }
+              active = true;
+              el('problem').hidden = true;
+              el('workspace').hidden = false;
+              openRow(
+                Math.max(
+                  0,
+                  keys.findIndex((k) => !actions[k]),
+                ),
+              );
+            }
+            if (saving && m.type === 'save-unknown') {
+              message(
+                'Save unconfirmed. Keep this page for comparison. Reopen the saved study before editing again.',
+              );
+              gate(false);
+            }
+            if (saving && m.type === 'saved') {
+              ensure(
+                m.revision === revision + 1 &&
+                  m.key === keys[index] &&
+                  JSON.stringify(m.action) === JSON.stringify(attempted),
+              );
+              revision = m.revision;
+              history.push({ key: m.key, action: m.action, revision });
+              actions[m.key] = m.action;
+              saving = dirty = false;
+              document.body.inert = false;
+              message('Saved in this study.', true);
+              progress();
+              previous();
+            }
+          } catch {
+            fail();
           }
         });
+        el('problem').textContent =
+          'Opening the saved decisions. If this message remains, reconnect to the study.';
+      }
+      try {
+        start();
+      } catch {
+        el('problem').textContent =
+          'The evidence did not load. Reopen this review from the matching saved study.';
       }
     </script>
   </body>

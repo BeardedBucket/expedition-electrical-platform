@@ -1,6 +1,10 @@
 """Generate only invented product evidence. Run from signed repository."""
 from pathlib import Path
-import sys,json,base64
+import sys,json,base64,secrets
+# Practice gets fresh identifiers, ratings and row placement. The automated
+# rehearsal stays reproducible. Never reuse a completed person's answers.
+fresh=sys.argv[2] in ('guided','drill')
+models=['Q-'+secrets.token_hex(2).upper(),'W-'+secrets.token_hex(2).upper()] if fresh else ['T-Q','U-X']
 sys.path.insert(0,str(Path.cwd()/'scripts'))
 from reference_study import *
 from test_reference_inventory import claim
@@ -25,8 +29,11 @@ def generate(model,count):
   show(745,f'FICTIONAL EQUIPMENT   |   {model}   |   Page {n} of {count}')
   if n==1:
    show(705,'Model             Circuit            Rating')
-   show(668,'Sibling Z-T     Output 01       Rated current 45 A')
-   show(625,model)
+   sibling='Z-'+secrets.token_hex(2).upper() if fresh else 'Z-T'
+   other=str(secrets.choice([35,39,42,46,50]) if fresh else 45)+' A'
+   y_other,y_ours=(625,668) if fresh and secrets.randbelow(2) else (668,625)
+   genuine=show(y_other,sibling+'             Output 01       Rated current '+other)
+   show(y_ours,model+'             Output 01       See ratings below')
    line=show(595,'Output 01     Rated current 5 A     Rated voltage 12 V')
    for quantity,val,unit in [('current','5 A','A'),('voltage','12 V','V')]:
     row(n,'Output 01 '+quantity,val,unit,595,line,'Output 01')
@@ -37,7 +44,11 @@ def generate(model,count):
    row(n,'Output 02 current','6 A','A',370,show(370,'Output 02 Rated current 6 A - dry locations only'),'Output 02',restrictions=['dry locations only'])
    show(221,'Auxiliary circuit')
    row(n,'Output 03 power','36 W','W',180,show(180,'Output 03 Rated power 36 W'),'Output 03')
-   inspection.append(dict(page=n,visible=True,text=model+' outputs, Z-T separate, dry only on 02',visual='J to K, ratings table',concern=''))
+   scope=show(443,model+' and '+sibling+'    Shared supply    Input limit 18 A *')
+   note=show(418,'* 18 A at 20 C only. Reduce load at higher temperatures.')
+   disputed=show(320,'Reserve circuit: 2 A / 3 A. See option schedule.')
+   show(138,'Remote enable: see optional addendum, not included.')
+   inspection.append(dict(page=n,visible=True,text=model+' outputs, '+sibling+' separate, dry only on 02',visual='J to K, ratings table',concern=''))
   else:
    label=f'Output {n+2:02}'
    val=str(n+7)+' A'
@@ -46,6 +57,14 @@ def generate(model,count):
    inspection.append(dict(page=n,visible=True,text=label+' '+val,visual='One rating, no figures on page '+str(n),concern=''))
   if count==2 and n==1:
    row(1,'Output 04 current','9 A','A',280,show(280,'Output 04 Rated current 9 A'),'Output 04')
+  if n==1:
+   # One intact quotation is deliberately applied to the wrong product.
+   # A reader can verify the text but must still inspect the column owner.
+   row(n,'Output 01 current',other,'A',y_other,genuine,'Output 01 sibling row')
+   row(n,'Shared supply current','18 A','A',443,scope,'Shared supply',scope='input',meaning='18 A limit',conditions=['at 20 C'],restrictions=['Reduce load at higher temperatures'])
+   rows[-1]['evidence'].append(dict(page=n,locator='Supply footnote',passage=note,box=[.075,354/792,.85,.044]))
+   row(n,'Reserve current','2 A','A',320,disputed,'Reserve circuit',meaning='2 A option')
+   row(n,'Remote enable','not specified','',138,'Remote enable: see optional addendum, not included.','Remote enable',kind='unavailable',uncertainty='Addendum absent')
   if count==2 and n==2:
    lines=[];rows.pop()
    inspection[-1]=dict(page=2,visible=True,text='No text on second page',visual='Plain white page',concern='')
@@ -80,12 +99,18 @@ def generate(model,count):
    for c in claims[3:]:
     c['concept']=c['concept'].lower()
     c['evidence'][0]['locator']=c['evidence'][0]['locator'].lower()
-  if count==2:claims[-1]['concept']='Output 41 current'
+  claims=[c for c in claims if side=='A' or c['evidence'][0]['locator'].lower()!='output 01 sibling row']
+  for c in claims:
+   if side=='B' and c['concept'].lower()=='reserve current':
+    c.update(concept='Reserve current',literal='3 A',meaning='3 A option')
+    c['evidence'][0]['locator']='Reserve circuit'
+   if count==2 and c['concept'].lower()=='output 04 current':
+    c['concept']='Output 41 current'
   both[side]=dict(inspection=inspection,answer=dict(rendered_pages=list(range(1,count+1)),absences=([dict(page=2,locator="whole page",reason="Blank final page")] if count==2 else []),claims=claims))
- both['C']=dict(inspection=inspection,answer=dict(sealed_pair='',checks=dict(zip(ISSUES,['P1 auxiliary omitted','P1 5 A and 12 V','Z-T excluded','02 dry only','Different quantities','03 separate','Input J to K','No fitted observations'])),findings=[dict(category='omission',targets=[],proposal=rows[4],reason='Auxiliary circuit p1 absent from both lists')]))
+ both['C']=dict(inspection=inspection,answer=dict(sealed_pair='',checks=dict(zip(ISSUES,['P1 auxiliary omitted','P1 5 A and 12 V','Check sibling ownership','02 dry only','Different quantities','03 separate','Input J to K','No fitted observations'])),findings=[dict(category='omission',targets=[],proposal=rows[4],reason='Auxiliary circuit p1 absent from both lists')]))
  return pdf,both
 plans=[];selected=[];responses={}
-for k,model,count in [(1,'T-Q',2),(2,'U-X',40)]:
+for k,model,count in [(1,models[0],2),(2,models[1],40)]:
  pdf,responses[model]=generate(model,count)
  identity=dict(model=model,manufacturer='Fictional Research Fixtures',part=None)
  wire=compact(dict(input=[dict(content=[dict(text=compact(identity).decode()),dict(type='input_file',file_data='data:application/pdf;base64,'+base64.b64encode(pdf).decode())])]))

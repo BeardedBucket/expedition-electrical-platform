@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { VisualPage, VisualCase, VisualDecision } from '@expedition/ingestion';
-import { visualApi, type OperatorJobDetail } from './api.js';
+import { OperatorApiError, visualApi, type OperatorJobDetail } from './api.js';
+import { checkedPage, DecisionEffect, decisionName } from './SpecificationReview.js';
+import { quantityName } from './ConsumerEvidence.js';
 type Props = {
   job: string;
   items: VisualCase[];
@@ -13,6 +15,17 @@ const pageKey = (capture: string, page: number) => capture + '/' + page;
 // Full pages remain the coordinate space at every magnification. Never use
 // an isolated crop as the review surface or reuse a stamp across job versions.
 export function VisualEvidence({ job, items, version, onSaved, onInspection }: Props) {
+  if (!items.length)
+    return <p role="alert">No findings were loaded. Reopen the publication before reviewing.</p>;
+  // Reset inspection, local inputs and image ownership together on a new job.
+  return (
+    <VisualReview
+      key={JSON.stringify([job, version, items.map((i) => [i.id, i.history.at(-1)?.digest])])}
+      {...{ job, items, version, onSaved, onInspection }}
+    />
+  );
+}
+function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
   const [index, setIndex] = useState(() =>
       Math.max(
         0,
@@ -34,6 +47,7 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
   const [ack, setAck] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [action, setAction] = useState<VisualDecision['action'] | ''>('');
+  const [uncertain, setUncertain] = useState(false);
   const [reason, setReason] = useState(''),
     [busy, setBusy] = useState(false);
   const original = item.history.at(-1)?.correction ?? f;
@@ -44,22 +58,43 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
   const editable = !verify && !!onSaved && !!version;
   const required = [
     ...new Set(
-      (verify ? items.flatMap((t) => t.finding.visual.regions) : regions).map((r) =>
-        pageKey(r.capture, r.page),
+      (verify ? items.flatMap((t) => t.finding.visual.regions ?? []).filter(Boolean) : regions).map(
+        (r) => pageKey(r.capture, r.page),
       ),
     ),
   ];
   const all = required.length > 0 && required.every((k) => !!seen[k]);
   const inspecting = action === 'confirm' || action === 'correct';
+  const edited = {
+    literal,
+    unit,
+    conditions: conditions
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  };
+  const unchanged =
+    literal === f.literal &&
+    unit === f.unit &&
+    JSON.stringify(edited.conditions) === JSON.stringify(f.conditions);
+  const otherReadings = items.filter(
+    (other) => other.id !== item.id && other.finding.concept === f.concept,
+  );
   const visible = page?.capture === target.capture && page.page === target.page ? page : undefined;
   const reset = () => {
     setAck(false);
     onInspection?.([]);
   };
   const go = (capture: string, n: number) => {
+    if (busy || uncertain) return;
     setTarget({ capture, page: n });
     setPage(undefined);
     setLoaded(false);
+    setSeen((old) => {
+      const next = { ...old };
+      delete next[pageKey(capture, n)];
+      return next;
+    });
     reset();
   };
   useEffect(() => {
@@ -67,16 +102,20 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
     setError('');
     void visualApi
       .page(job, target.capture, target.page, verify)
+      .then((x) => checkedPage(x, target, target.capture === item.capture ? item : undefined))
       .then((x) => {
-        if (active && x.capture === target.capture && x.page === target.page) setPage(x);
+        if (active) setPage(x);
       })
       .catch(() => {
-        if (active) setError('The exact page is unavailable. Reload the job or hold the finding.');
+        if (active)
+          setError(
+            'The original page is missing or does not match this publication. Open it again or leave this reading unresolved.',
+          );
       });
     return () => {
       active = false;
     };
-  }, [target, job, verify]);
+  }, [target, job, verify, item.capture, item.digest, item.pages]);
   function choose(i: number) {
     const row = items[i]!;
     const a = row.finding;
@@ -100,25 +139,25 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
           action,
           id: item.id,
           expected_job_version: version,
-          rationale: reason,
+          rationale: reason.trim(),
           ...(inspecting ? { inspected: required.map((k) => seen[k]!) } : {}),
           ...(action === 'correct'
             ? {
-                correction: {
-                  literal,
-                  unit,
-                  conditions: conditions
-                    .split('\n')
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                },
+                correction: edited,
               }
             : {}),
         }),
       );
     } catch (e) {
       reset();
-      setError(e instanceof Error ? e.message : 'Review changed. Reload.');
+      const ambiguous = !(e instanceof OperatorApiError && e.status === 400);
+      setUncertain(ambiguous);
+      setError(
+        (e instanceof Error ? e.message : 'The save could not be confirmed.') +
+          (ambiguous
+            ? ' Reopen this job and check the saved history before making another change.'
+            : ' Review your edits and try again.'),
+      );
     } finally {
       setBusy(false);
     }
@@ -132,10 +171,16 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
         </div>
         <label>
           Finding
-          <select disabled={busy} value={index} onChange={(e) => choose(Number(e.target.value))}>
+          <select
+            disabled={busy || uncertain}
+            value={index}
+            onChange={(e) => choose(Number(e.target.value))}
+          >
             {items.map((row, i) => (
               <option key={row.id} value={i}>
-                {row.finding.concept.replaceAll('_', ' ')} · {row.history.at(-1)?.action ?? 'open'}
+                {quantityName(row.finding.concept)} · {row.finding.subject} · {row.finding.literal}{' '}
+                {row.finding.unit} ·{' '}
+                {row.history.length ? decisionName(row.history.at(-1)!.action) : 'open'}
               </option>
             ))}
           </select>
@@ -220,7 +265,18 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
                     f.concept +
                     ' with the adjacent evidence descriptions.'
                   }
-                  onLoad={() => {
+                  onLoad={(e) => {
+                    if (
+                      e.currentTarget.naturalWidth !== visible.width ||
+                      e.currentTarget.naturalHeight !== visible.height
+                    ) {
+                      setPage(undefined);
+                      reset();
+                      setError(
+                        'The image dimensions do not match this page. Open the original again.',
+                      );
+                      return;
+                    }
                     setLoaded(true);
                     setSeen((prev) => ({
                       ...prev,
@@ -229,6 +285,7 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
                   }}
                   onError={() => {
                     setLoaded(false);
+                    setPage(undefined);
                     reset();
                     setError('Page image failed to load.');
                   }}
@@ -255,8 +312,12 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
                       ),
                   )}
               </div>
+            ) : error ? (
+              <button type="button" onClick={() => go(target.capture, target.page)}>
+                Open original again
+              </button>
             ) : (
-              <p role="status">{error || 'Rendering the original page…'}</p>
+              <p role="status">Rendering the original page…</p>
             )}
           </div>
           <nav aria-label="Related visual evidence">
@@ -268,7 +329,7 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
             ))}
           </nav>
           <small>
-            Displayed {visible?.rotation ?? 0}° · {visible?.content ?? item.digest} ·{' '}
+            {target.capture === item.capture ? 'Original publication' : 'Companion publication'} ·{' '}
             {item.edition ?? 'Edition unresolved'}
           </small>
         </div>
@@ -277,15 +338,31 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
             {v.medium} · {v.nature} · {f.kind}
           </small>
           <h4>
-            {f.subject} · {f.concept.replaceAll('_', ' ')}
+            {f.subject} · {quantityName(f.concept)}
           </h4>
           <p>
-            Original nomination{' '}
+            Proposed reading{' '}
             <strong>
               {f.literal} {f.unit}
             </strong>
           </p>
           <p>{f.conditions.join(' · ') || 'No conditions proposed'}</p>
+          {otherReadings.length > 0 && (
+            <div>
+              <strong>Compare other readings before deciding</strong>
+              {otherReadings.map(({ id, finding: x, history }) => {
+                const current = history.at(-1);
+                const value = current?.correction ?? x;
+                return (
+                  <p key={id}>
+                    {x.subject} · {value.literal} {value.unit} · {x.visual.direction} ·{' '}
+                    {x.visual.mode} · {value.conditions.join(' · ') || 'No conditions proposed'} ·{' '}
+                    {current ? decisionName(current.action) : 'Open'}
+                  </p>
+                );
+              })}
+            </div>
+          )}
           <p>
             {v.basis} · {v.mode} · {v.direction} · {v.domain} · {v.measurement}
           </p>
@@ -306,7 +383,7 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
           {item.history.map((e, i) => (
             <p key={e.digest}>
               <strong>
-                {i + 1}. {e.action}{' '}
+                {i + 1}. {decisionName(e.action)}{' '}
                 {e.correction &&
                   [e.correction.literal, e.correction.unit, ...e.correction.conditions].join(' ')}
               </strong>{' '}
@@ -340,10 +417,10 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
                   }}
                 >
                   <option value="">Choose a decision</option>
-                  <option value="confirm">Confirm original nomination</option>
-                  <option value="correct">Correct interpretation</option>
-                  <option value="reject">Reject assignment</option>
-                  <option value="hold">Hold for clarification</option>
+                  <option value="confirm">Confirm</option>
+                  <option value="correct">Correct</option>
+                  <option value="reject">Reject</option>
+                  <option value="hold">Unable to determine</option>
                 </select>
               </label>
               {action === 'correct' && (
@@ -364,10 +441,23 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
                 </fieldset>
               )}
               {action && (
-                <label>
-                  {action === 'hold' ? 'Specific question' : 'Reason and supporting detail'}
-                  <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
-                </label>
+                <>
+                  <DecisionEffect choice={action} quantity={f.concept} model={item.model} />
+                  {action === 'correct' && (
+                    <p>
+                      Proposed change · {f.literal} {f.unit} →{' '}
+                      <strong>
+                        {literal} {unit}
+                      </strong>{' '}
+                      · {edited.conditions.join(' · ') || 'No conditions'}.{' '}
+                      {unchanged && 'Change the reading or choose Confirm.'}
+                    </p>
+                  )}
+                  <label>
+                    Clarification (optional)
+                    <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
+                  </label>
+                </>
               )}
             </>
           )}
@@ -393,8 +483,10 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
               disabled={
                 !version ||
                 !action ||
-                !reason.trim() ||
                 busy ||
+                uncertain ||
+                (action !== 'hold' && (!visible || !loaded || !all)) ||
+                (action === 'correct' && (!literal.trim() || unchanged)) ||
                 (inspecting && (!ack || !all || !!item.problem))
               }
               onClick={() => void submit()}
@@ -407,7 +499,11 @@ export function VisualEvidence({ job, items, version, onSaved, onInspection }: P
             When the indicated model, region or figure is wrong, reject or hold it for a new
             nomination. A correction changes the reading only.
           </p>
-          <p>Evidence review alone grants no product approval or engineering verification.</p>
+          <p>
+            Save before switching findings. Reopen this job to review or revise saved readings.
+            Product approval is a later, separate decision. The software checks the admitted content
+            against that exact approval.
+          </p>
         </aside>
       </div>
     </section>

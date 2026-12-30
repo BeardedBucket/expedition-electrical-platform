@@ -416,6 +416,17 @@ export const obligations = {
   counting,
   research,
   study,
+  maintainer: {
+    review: {
+      changed: 'output',
+      lost: false,
+      unrelated: false,
+      stale: false,
+      reopened: 'reject',
+      inferred: 'UNVERIFIED',
+      leaked: false,
+    },
+  },
   assetgap,
   publication,
   automatic,

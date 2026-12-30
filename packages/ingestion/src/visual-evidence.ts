@@ -36,6 +36,7 @@ export interface VisualDecision {
   expected_job_version: string;
   id: string;
   action: 'confirm' | 'correct' | 'reject' | 'hold';
+  /** An empty string records that the reviewer supplied no clarification. */
   rationale: string;
   // The original geometry, model and publication are never editable in place.
   correction?: { literal: string; unit: string; conditions: string[] };
@@ -161,7 +162,8 @@ export function validateVisualDecision(x: VisualDecision) {
       ...(x.inspected ? ['inspected'] : []),
       ...(x.correction ? ['correction'] : []),
     ]) ||
-    ![x.id, x.expected_job_version, x.rationale].every(text) ||
+    ![x.id, x.expected_job_version].every(text) ||
+    typeof x.rationale !== 'string' ||
     !['confirm', 'correct', 'reject', 'hold'].includes(x.action) ||
     (x.action === 'correct') !== !!x.correction ||
     (x.correction &&
@@ -173,7 +175,7 @@ export function validateVisualDecision(x: VisualDecision) {
     (x.inspected && (!Array.isArray(x.inspected) || !x.inspected.every(text))) ||
     (['confirm', 'correct'].includes(x.action) && !x.inspected?.length)
   )
-    throw Error('Specify a scoped decision, evidence and reason');
+    throw Error('Specify a scoped decision and inspect the required evidence');
 }
 export function validateVisualHistory(history: readonly VisualEvent[]) {
   let previous = artifactDigest([]);

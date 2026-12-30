@@ -1,3 +1,5 @@
+import { journal, channel } from './reference-observer.mjs';
+import { readdirSync } from 'node:fs';
 import { observer, guide } from './reference-practice.mjs';
 // Test-only dependency injection. No credentials, external service, old inventory or real journal.
 import { spawn } from 'node:child_process';
@@ -29,11 +31,17 @@ const put = (p, obj) => write(join(root, p), JSON.stringify(obj, null, 2), { fla
 const pause = (n) => new Promise((r) => setTimeout(r, n));
 const hash = (x) => createHash('sha256').update(x).digest('hex');
 const replies = get('fixture/replies.json');
-assert.deepEqual(Object.keys(replies), ['T-Q', 'U-X']);
-const order = ['T-Q-A', 'U-X-A', 'T-Q-B', 'U-X-B', 'T-Q-C', 'U-X-C'],
-  sent = [],
-  records = {},
-  checks = [];
+const guided = ['guided', 'drill'].includes(mode);
+const resume = guided && process.argv[5] === 'reopen';
+const models = Object.keys(replies);
+if (!guided) assert.deepEqual(models, ['T-Q', 'U-X']);
+else assert.match(root, /practice-[a-f0-9]{32}-(guided|drill)$/);
+const checkpoint = readdirSync(root).filter((n) => /^mock-\d+.json$/.test(n)).length;
+const previousRun = resume && checkpoint ? get('mock-' + checkpoint + '.json') : {};
+const order = ['A', 'B', 'C'].flatMap((side) => models.map((model) => model + '-' + side)),
+  sent = previousRun.sent ?? [],
+  records = previousRun.records ?? {},
+  checks = previousRun.checks ?? [];
 
 const { mkdirSync } = await import('node:fs'),
   { basename } = await import('node:path');
@@ -42,27 +50,34 @@ const { prepareWindowsExecution } = await load(
 );
 const { researchOperator } = await load('apps/ingestion-admin/dist/server/research.js');
 const pool = root + '-intercept';
-assert(
-  !existsSync(join(root, 'study-grant.json')) && !existsSync(join(root, 'study-1-A-raw.json')),
-);
-mkdirSync(pool);
+if (!resume)
+  assert(
+    !existsSync(join(root, 'study-grant.json')) && !existsSync(join(root, 'study-1-A-raw.json')),
+  );
+if (!resume) mkdirSync(pool);
+else {
+  assert.equal(realpathSync.native(pool), pool);
+  await prepare(process.cwd(), pool);
+}
 const ledger = fileResearchLedger(join(pool, 'research-v3'), 'intercepted');
 const initial = await ledger.accounting();
 const owner = 'Fictional operator';
-const spec = {
-  mode: 'intercepted',
-  operator: owner,
-  project: 'proj_intercepted_Fiction',
-  tariff: 'research.standard.2026-12-28.v2',
-  policy: mode === 'strict' ? 'strict' : 'provider-counted.30m.v1',
-  paddingPercent: 10,
-  run: basename(root),
-  pin: get('fixture/pin.json').pin,
-  expires: new Date(Date.now() + 3600_000).toISOString(),
-  accounting: historicalBinding(initial),
-};
+const spec = resume
+  ? JSON.parse(read(join(pool, 'installation.json')))
+  : {
+      mode: 'intercepted',
+      operator: owner,
+      project: 'proj_intercepted_Fiction',
+      tariff: 'research.standard.2026-12-28.v2',
+      policy: mode === 'strict' ? 'strict' : 'provider-counted.30m.v1',
+      paddingPercent: 10,
+      run: basename(root),
+      pin: get('fixture/pin.json').pin,
+      expires: new Date(Date.now() + 3600_000).toISOString(),
+      accounting: historicalBinding(initial),
+    };
 const setting = JSON.stringify(spec);
-write(join(pool, 'installation.json'), setting, { flag: 'wx' });
+if (!resume) write(join(pool, 'installation.json'), setting, { flag: 'wx' });
 function observationFixture(inspection, answer, model) {
   function row(c) {
     const v = [
@@ -93,7 +108,7 @@ function observationFixture(inspection, answer, model) {
 }
 let shift = 0;
 const gates = {},
-  starts = [];
+  starts = previousRun.starts ?? [];
 const control = observer((state) => {
   if (mode === 'practice') console.log('Held', state.waiting, '· next, play or help');
 });
@@ -132,6 +147,10 @@ async function adjust(fault) {
 let selectedFault;
 const intercept = {
   afterReceipt: async () => {
+    // Preserve only the intercepted transport's fictional continuation.
+    // Windows still reconciles dispatch and settlement from its own receipts.
+    if (guided)
+      put('mock-' + starts.length + '.json', { sent, records, counts, countCalls, starts, checks });
     during = false;
     if (['short', 'lapse'].includes(selectedFault)) await adjust(selectedFault);
     selectedFault = undefined;
@@ -144,7 +163,13 @@ const intercept = {
   respond: async (raw, stage) => {
     starts.push(stage);
     during = true;
-    if (mode === 'practice' || mode === 'active' || mode === 'lapse' || mode === 'short') {
+    if (
+      guided ||
+      mode === 'practice' ||
+      mode === 'active' ||
+      mode === 'lapse' ||
+      mode === 'short'
+    ) {
       selectedFault = await control.gate(stage);
     }
     if (
@@ -181,69 +206,88 @@ const release = {
   expires: Date.parse(spec.expires),
   build: await studyBuild(process.cwd()),
 };
-const inspected = Date.now();
-const proofs = Object.fromEntries(
-  releaseChecks.map((c) => {
-    const source = JSON.stringify({
-      check: c,
-      binding: hash(JSON.stringify(release)),
-      decision: 'pass',
-      observed: inspected,
-      expires: release.expires,
-      evidence: 'Simulated ' + c + ' exercise only',
-    });
-    write(join(pool, 'assessment-' + c + '.json'), source, { flag: 'wx' });
-    return [c, hash(source)];
-  }),
-);
-const readiness = JSON.stringify({
-  version: 'offline.release.v1',
-  release,
-  inspected,
-  proofs,
-});
-assert.equal(Object.keys(proofs).length, 9);
-intercept.release = hash(readiness);
-await assert.rejects(windowsExecution(process.cwd(), digest, intercept));
-write(join(pool, 'readiness.json'), readiness, { flag: 'wx' });
-const heldProof = join(pool, 'assessment-operatorExercise.json');
-renameSync(heldProof, heldProof + '.held');
-try {
+const log = journal(root, release.build, mode !== 'guided');
+let privateDisplay;
+if (mode === 'browser')
+  intercept.presentLocally = (value) => {
+    privateDisplay = value;
+  };
+intercept.practiceEvent = log.effect;
+if (resume) {
+  const raw = read(join(pool, 'readiness.json'), 'utf8');
+  assert.deepEqual(JSON.parse(raw).release, release);
+  intercept.release = hash(raw);
+} else {
+  const inspected = Date.now();
+  const proofs = Object.fromEntries(
+    releaseChecks.map((c) => {
+      const source = JSON.stringify({
+        check: c,
+        binding: hash(JSON.stringify(release)),
+        decision: 'pass',
+        observed: inspected,
+        expires: release.expires,
+        evidence: 'Simulated ' + c + ' exercise only',
+      });
+      write(join(pool, 'assessment-' + c + '.json'), source, { flag: 'wx' });
+      return [c, hash(source)];
+    }),
+  );
+  const readiness = JSON.stringify({
+    version: 'offline.release.v1',
+    release,
+    inspected,
+    proofs,
+  });
+  assert.equal(Object.keys(proofs).length, 9);
+  intercept.release = hash(readiness);
   await assert.rejects(windowsExecution(process.cwd(), digest, intercept));
-} finally {
-  renameSync(heldProof + '.held', heldProof);
+  write(join(pool, 'readiness.json'), readiness, { flag: 'wx' });
+  const heldProof = join(pool, 'assessment-operatorExercise.json');
+  renameSync(heldProof, heldProof + '.held');
+  try {
+    await assert.rejects(windowsExecution(process.cwd(), digest, intercept));
+  } finally {
+    renameSync(heldProof + '.held', heldProof);
+  }
+  await assert.rejects(
+    windowsExecution(process.cwd(), digest, { ...intercept, release: hash('other') }),
+  );
 }
-await assert.rejects(
-  windowsExecution(process.cwd(), digest, { ...intercept, release: hash('other') }),
-);
-const allocated = {
-  mode: spec.mode,
-  operator: owner,
-  scope: digest,
-  configuration: hash(setting),
-  project: spec.project,
-  tariff: spec.tariff,
-  modelsEnabled: true,
-  processingPermitted: true,
-  countNoCharge: true,
-  prefix: spec.accounting,
-  observed: Date.now(),
-  starts: Date.now() - 1e5,
-  ends: Date.now() + 4e6,
-  expires: Date.now() + 3600000,
-  exclusive: true,
-  includedOnly: true,
-  paidOverflowBlocked: true,
-  period: 'fictional-research',
-  available: mode === 'under' ? 1 : 25000000,
-};
-write(join(pool, 'allocation.json'), JSON.stringify(allocated), { flag: 'wx' });
+const allocated = resume
+  ? JSON.parse(read(join(pool, 'initial-allocation.json')))
+  : {
+      mode: spec.mode,
+      operator: owner,
+      scope: digest,
+      configuration: hash(setting),
+      project: spec.project,
+      tariff: spec.tariff,
+      modelsEnabled: true,
+      processingPermitted: true,
+      countNoCharge: true,
+      prefix: spec.accounting,
+      observed: Date.now(),
+      starts: Date.now() - 1e5,
+      ends: Date.now() + 4e6,
+      expires: Date.now() + 3600000,
+      exclusive: true,
+      includedOnly: true,
+      paidOverflowBlocked: true,
+      period: 'fictional-research',
+      available: mode === 'under' ? 1 : 25000000,
+    };
+if (!resume) {
+  write(join(pool, 'allocation.json'), JSON.stringify(allocated), { flag: 'wx' });
+  if (guided)
+    write(join(pool, 'initial-allocation.json'), JSON.stringify(allocated), { flag: 'wx' });
+}
 const reopen = () => windowsExecution(process.cwd(), digest, intercept);
 await assert.rejects(windowsExecution(process.cwd(), hash('foreign'), intercept));
 await assert.rejects(createStudy(opts, { ledger }));
 
-const counts = [],
-  countCalls = [];
+const counts = previousRun.counts ?? [],
+  countCalls = previousRun.countCalls ?? [];
 const modeled = [24366, 296744, 24366, 296744, 77683, 374637];
 async function simulateCount(raw) {
   const wire = JSON.parse(raw);
@@ -259,7 +303,7 @@ async function simulateCount(raw) {
   const id = order[sent.length];
   assert.equal(id.slice(0, -2), model);
   assert(!countCalls.includes(id));
-  const pages = model === 'T-Q' ? 2 : 40;
+  const pages = model === models[0] ? 2 : 40;
   const challenge = wire.input.length > 1;
   assert.equal(wire.input[0].content[1].detail, 'high');
   if (challenge) {
@@ -300,7 +344,7 @@ async function send(payload) {
   assert.equal(counts.at(-1).digest, hash(JSON.stringify(projected)));
   const side = id.slice(-1);
   assert.equal(id, model + '-' + side);
-  const key = model === 'T-Q' ? 1 : 2;
+  const key = model === models[0] ? 1 : 2;
   const brief = side === 'C' ? JSON.parse(w.input.at(-1).content) : null;
   assert.equal(w.input.length, brief ? 7 : 1);
   assert.equal(w.store, false);
@@ -452,7 +496,66 @@ async function summarize(t) {
     count: sent.length,
   };
 }
-if (mode === 'practice') {
+if (guided) {
+  // No display is ever opened by preparation. Even a local code requires
+  // an explicit same-origin request from the person's private tab.
+  intercept.presentLocally = (value) => {
+    assert(mode === 'guided' && /^[a-f0-9]{32}$/.test(value));
+    const display = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "Add-Type -AssemblyName System.Windows.Forms; $code=[Console]::ReadLine(); [void][Windows.Forms.MessageBox]::Show(('Private code for fictional practice. Type it in your local tab. Do not share.'+[Environment]::NewLine+$code),'Fictional practice')",
+      ],
+      { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] },
+    );
+    display.stdin.on('error', () => {});
+    display.stdin.end(value + '\n');
+  };
+  const start = () => researchOperator(process.cwd(), digest, intercept);
+  let host = await start();
+  const status = () => ({
+    session: basename(root),
+    operator: host.origin + '/pair',
+    stage: phase(),
+    barrier: control.status(),
+    dispatched: starts.length,
+    simulated: mode === 'drill',
+  });
+  let close;
+  async function manage(verb) {
+    if (verb === 'session') {
+      shift += 9 * 3600_000;
+      return;
+    }
+    if (['restart', 'invoice', 'interrupt', 'fund', 'shutdown'].includes(verb)) {
+      assert(!control.status().waiting && !during && phase() !== 'reading');
+      if (verb === 'fund') {
+        assert.equal(phase(), 'paused');
+        return adjust('fund');
+      }
+      if (verb === 'interrupt' || verb === 'invoice') {
+        assert(phase() === 'paused' && existsSync(join(root, 'study-1-A-settled.json')));
+        if (verb === 'interrupt') {
+          assert(!existsSync(join(root, 'interrupted-copy.json')));
+          interrupt();
+        } else await invoiceMismatch();
+      }
+      host.server.closeAllConnections();
+      await new Promise((r) => host.server.close(r));
+      if (verb === 'shutdown') {
+        close();
+        return;
+      }
+      host = await start();
+      return;
+    }
+    control.command(verb);
+  }
+  close = channel(root, log, status, manage);
+} else if (mode === 'practice') {
   let host = await researchOperator(process.cwd(), digest, intercept);
   const show = () => console.log(guide, host.origin + '/pair');
   show();
@@ -545,7 +648,7 @@ if (mode === 'practice') {
   if (mode === 'strict') counts.length = 0;
   assert.equal(countCalls.length, ['under', 'strict'].includes(mode) ? 0 : 1);
   assert.equal(sent.length, mode === 'under' || mode.startsWith('count') ? 0 : 1);
-  put('test.json', { mode, first, second, sent, checks, counts });
+  put('test.json', { observations: log.report(), mode, first, second, sent, checks, counts });
 } else await browser();
 async function browser() {
   const site = resolve('apps/ingestion-admin/dist/browser');
@@ -656,11 +759,22 @@ async function browser() {
     shift += 24 * 3600_000;
     async function pair(bad = false) {
       await rpc('Page.navigate', { url: base + '/pair' });
-      const code = issuePairing();
-      if (bad) shift += 301000;
       await wait('d.querySelector("[name=code]")');
+      if (mode === 'browser') {
+        privateDisplay = undefined;
+        await js('d.forms[0].querySelector("button").click()');
+        for (let i = 0; i < 100 && !privateDisplay; i++) await pause(100);
+        await wait('d.querySelector("[name=code]")');
+        assert(privateDisplay);
+      }
+      const code = mode === 'browser' ? privateDisplay : issuePairing();
+      if (bad) shift += 301000;
       if (bad) await capture('00-pair');
-      await js('d.querySelector("[name=code]").value="' + code + '";d.forms[0].submit()');
+      await js(
+        'd.querySelector("[name=code]").value="' +
+          code +
+          '";d.querySelector("[name=code]").form.submit()',
+      );
       if (bad) {
         await wait('d.body.innerText.includes("Code expired")');
         await capture('00-expired');
@@ -786,7 +900,14 @@ async function browser() {
         control.command('next');
         await wait(see('Cancelled permanently'));
       }
-      put('test.json', { mode, starts, paused, sent, activeClosure: true });
+      put('test.json', {
+        observations: log.report(),
+        mode,
+        starts,
+        paused,
+        sent,
+        activeClosure: true,
+      });
       return;
     }
     if (mode === 'browser' || mode === 'cancel' || mode === 'changed') {
@@ -804,7 +925,7 @@ async function browser() {
         );
         assert.deepEqual(initial, second.accounting);
         await capture('09-cancel');
-        put('test.json', { mode, states, starts, second });
+        put('test.json', { observations: log.report(), mode, states, starts, second });
         return;
       }
       if (mode === 'changed') {
@@ -816,7 +937,7 @@ async function browser() {
         await assert.rejects(reopen());
         assert.deepEqual(initial, await ledger.accounting());
         await capture('09-changed');
-        put('test.json', { mode, states, starts, refused: true });
+        put('test.json', { observations: log.report(), mode, states, starts, refused: true });
         return;
       }
       // A closed monitor and lost browser session must not consume a grant.
@@ -922,7 +1043,7 @@ async function browser() {
         assert.deepEqual(starts, ['count', 'generate']);
         states.push({ matched, disputed });
       }
-      put('test.json', { mode, states, starts, first, second });
+      put('test.json', { observations: log.report(), mode, states, starts, first, second });
       return;
     }
     await wait(
@@ -973,7 +1094,15 @@ async function browser() {
       assert.equal(sent.length, 4);
       assert.equal(counts.length, 4);
       assert.deepEqual(first, second.accounting);
-      put('test.json', { mode, states, starts, first, second, priorSeals });
+      put('test.json', {
+        observations: log.report(),
+        mode,
+        states,
+        starts,
+        first,
+        second,
+        priorSeals,
+      });
       return;
     }
     await wait('!b("Confirm coverage and continue").disabled');
@@ -981,45 +1110,189 @@ async function browser() {
     await js('b("Confirm coverage and continue").click()');
     await wait('g("list")?.options.length>1 && g("pdf")?.naturalWidth');
     const count = await js('return g("list").options.length');
-    const events = [];
-    for (let i = 0; i < count; i++) {
-      await js(
-        'g("list").selectedIndex=' +
-          i +
-          ';g("list").dispatchEvent(new Event("change"));d.querySelector("iframe").scrollIntoView()',
+    const events = [{ pairing: 'same-origin request and isolated test display', human: false }];
+    const screen = async (width, height, deviceScaleFactor) => {
+      await rpc('Emulation.setDeviceMetricsOverride', {
+        width,
+        height,
+        mobile: false,
+        deviceScaleFactor,
+      });
+      events.push({ cssViewport: [width, height], deviceScaleFactor });
+      await pause(220);
+    };
+    // Click at the actual hit-tested position. Hidden labels, disabled
+    // fields, sticky bars covering the editor and clipped frames must fail.
+    async function hit(expr, execute = true) {
+      const point = await js(
+        'const n=' +
+          expr +
+          '; if(!n||n.disabled) return false; n.scrollIntoView({block:"center",inline:"nearest"});const r=n.getBoundingClientRect(),fr=d.querySelector("iframe"),inFrame=n.ownerDocument!==d,p=inFrame?fr.getBoundingClientRect():null;const a=r.left+r.width/2,v=r.top+r.height/2,x=a+(p?p.left+fr.clientLeft:0),y=v+(p?p.top+fr.clientTop:0);return {x,y,ok:(!inFrame||d.elementFromPoint(x,y)===fr)&&n.contains(n.ownerDocument.elementFromPoint(a,v))}',
       );
-      await wait('g("save")&&!g("save").disabled&&g("pdf").naturalWidth>0');
+      assert(point?.ok, expr + ' inaccessible ' + JSON.stringify(point));
+      const { x, y } = point;
+      if (execute)
+        for (const type of ['mousePressed', 'mouseReleased'])
+          await rpc('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    }
+    async function type(field, value) {
+      await hit('g("' + field + '")');
+      await rpc('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        key: 'a',
+        code: 'KeyA',
+        windowsVirtualKeyCode: 65,
+        modifiers: 2,
+      });
+      await rpc('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key: 'a',
+        code: 'KeyA',
+        windowsVirtualKeyCode: 65,
+        modifiers: 2,
+      });
+      await rpc('Input.insertText', { text: value });
+      assert.equal(await js('return g("' + field + '").value'), value);
+    }
+    const choice = (a) => hit('f.querySelector("[name=action][value=' + a + ']")');
+    const ready = 'g("save")&&!g("save").disabled&&g("pdf").naturalWidth>0';
+    const saved = 'g("msg")?.textContent==="Saved in this study."';
+    const align = () =>
+      js('d.querySelector("iframe").scrollIntoView({block:"start"}); f.defaultView.scrollTo(0,0)');
+    await screen(1366, 768, 1);
+    await wait(ready);
+    await align();
+    await capture('02-queue');
+    await hit('g("larger")');
+    await hit('g("fit")');
+    const critical = Object.keys(get('pages.json'))[0];
+    // Withhold the current checked page in this fresh fictional store.
+    const current =
+      (await js('return g("model").textContent.includes("T-Q")?1:2')) +
+      '-' +
+      (await js('return g("page").value')) +
+      '.png';
+    assert(Object.hasOwn(get('pages.json'), current) && critical);
+    const path = join(root, current);
+    renameSync(path, path + '.held');
+    try {
+      await rpc('Page.reload');
+      await wait('g("sourceError")&&!g("sourceError").hidden');
+      assert(
+        await js(
+          'return g("decisions").disabled&&g("save").disabled&&b("Finish evidence review").disabled',
+        ),
+      );
+      await capture('15-missing');
+    } finally {
+      renameSync(path + '.held', path);
+    }
+    await hit('g("retry")');
+    await wait(ready);
+    events.push({ missingRejected: true, restored: current });
+    let revision = 0;
+    for (let i = 0; i < count; i++) {
+      await wait(ready + '&&g("list").selectedIndex===' + i);
       const title = await js('return g("list").selectedOptions[0].text');
       const edit = title.includes('T-Q') && title.includes('Output 41');
-      if (i === 0) await capture('02-queue');
+      const sibling = await js(
+        'return g("citations").querySelector("button")?.textContent.includes("sibling row")??false',
+      );
+      const dispute = await js('return !!f.querySelector("[name=option]")');
+      const shared = /Shared supply/i.test(title);
+      if (shared) {
+        assert(dispute);
+        // Only the fictional test driver knows the expected heading. The
+        // operator offers both unselected readings and requires a choice.
+        assert(await js('return !f.querySelector("[name=option]:checked")'));
+        await hit(
+          '[...f.querySelectorAll("[name=option]")].find(n=>n.parentNode.textContent.includes("Shared supply current"))',
+        );
+        await wait(ready);
+      }
+      const held = (dispute && !shared) || /Remote enable/i.test(title);
+      const action = edit ? 'correct' : sibling ? 'reject' : held ? 'insufficient' : 'confirm';
+      if (title.includes('Output 01 current') && !sibling)
+        assert((await js('return g("claim").innerText')).includes('5 A'));
+      if (sibling || dispute || /Shared supply/i.test(title)) {
+        await align();
+        await capture('16-context-' + i);
+      }
       if (edit) {
-        await js('f.querySelector("[value=confirm]").click();g("save").click()');
+        await choice('confirm');
+        await hit('g("save")');
         assert.match(await js('return g("msg").textContent'), /Printed endpoint/);
-        await js(
-          'f.querySelector("[value=correct]").click();const field=g("editor").querySelector("textarea");field.value="Output 04 current";field.dispatchEvent(new Event("input"))',
+        await screen(1093, 614, 1.25);
+        await choice('correct');
+        await type('edit-concept', 'Output 04 current');
+        assert(
+          await js(
+            'const box=g("region").getBoundingClientRect(),p=g("source").getBoundingClientRect();return box.top>=p.top&&box.bottom<=p.bottom&&box.height>0',
+          ),
         );
         await capture('03-correct');
-      } else {
-        await js('f.querySelector("[value=confirm]").click()');
-      }
-      await js(
-        'g("reason").value="Fictional inspection of highlighted region on original page"+g("page").value;g("save").click()',
-      );
-      await wait('g("msg")?.textContent==="Saved in this study."');
-      events.push({ title, edit, saved: i + 1 });
+        await hit('g("impact")', false);
+        await capture('03-impact');
+      } else await choice(action);
       if (i === 0) {
+        // Drop only the acknowledgment in the page. The server must
+        // retain the append. No automatic resubmission is permitted.
         await js(
-          'g("reason").value="unsaved edit";g("reason").dispatchEvent(new Event("input",{bubbles:true}))',
+          'const send=window.fetch;window.fetch=async(...a)=>{const r=await send(...a);if(a[1]?.method==="POST"){window.fetch=send;throw Error("lost reply")}return r}',
         );
+      }
+      await hit('g("save")');
+      revision++;
+      if (i === 0) {
+        await wait('g("msg")?.textContent.includes("Save unconfirmed")');
+        assert(await js('return g("save").disabled&&b("Finish evidence review").disabled'));
+        await capture('14-interrupt');
+        await rpc('Page.navigate', { url: 'about:blank' });
+        await pause(200);
+        await go();
+        await wait('g("progress")?.textContent.startsWith("1 of ")&&' + ready);
+        await hit('g("prev")');
+        await wait(ready);
+        assert(await js('return g("past").innerText.includes("1 saved")'));
+        await type('reason', 'unsaved edit');
         await wait(see('Unsaved changes'));
         await capture('14-unsaved');
         await rpc('Page.navigate', { url: 'about:blank' });
-        await pause(300);
+        await pause(200);
         await go();
-        await wait('g("progress")?.textContent.startsWith("1 of ")');
-        assert.equal(await js('return g("reason").value==="unsaved edit"'), false);
+        await wait('g("progress")?.textContent.startsWith("1 of ")&&' + ready);
+        await hit('g("prev")');
+        await wait(ready);
+        assert.equal(await js('return g("reason").value'), '');
+      } else await wait(saved);
+      if (edit) {
+        await type('reason', 'Fictional revision after checking the printed channel.');
+        await hit('g("save")');
+        await wait(saved);
+        revision++;
+        await hit('g("past").querySelector("summary")');
+        assert(await js('return g("past").innerText.includes("2 saved")'));
+        await capture('03-history');
+        await screen(1024, 768, 1);
       }
+      const durable = get('study-draft-' + revision + '.json');
+      assert.equal(Object.keys(durable.actions).length, i + 1);
+      events.push({ title, action, revision, saved: i + 1, edit, sibling, dispute });
+      if (i + 1 < count) await hit('g("next")');
     }
+    for (const name of ['confirm', 'correct', 'reject', 'insufficient'])
+      assert(
+        events.some((e) => e.action === name),
+        name,
+      );
+    assert(events.some((e) => e.dispute) && events.some((e) => e.sibling));
+    await js(
+      'window.stale=0; (async()=>{const x=await(await fetch("/api/ingestion/research")).json();const r=await fetch("/api/ingestion/research",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({intent:"save",digest:x.plan.digest,revision:0,work:x.draft})});window.stale=r.status})()',
+    );
+    await wait('window.stale===409');
+    assert(!existsSync(join(root, 'study-draft-' + (revision + 1) + '.json')));
+    events.push({ staleRejected: true, interruptionRecovered: true });
+    await screen(1366, 880, 1);
     await wait('!b("Finish evidence review").disabled');
     // An authenticated stale client may submit an internally valid but
     // unsaved judgment. Reject it without changing the final denominator.
@@ -1029,11 +1302,11 @@ async function browser() {
     await wait('window.forged>=400');
     assert(!existsSync(join(root, 'study-resolved.json')));
     events.push({ unsavedFinishRejected: await js('return window.forged') });
-    await js('b("Finish evidence review").click()');
+    await hit('b("Finish evidence review")');
     await wait('b("Accept research inventory")');
     await js('b("Accept research inventory").scrollIntoView({block:"center"})');
     await capture('04-resolved');
-    await js('b("Accept research inventory").click()');
+    await hit('b("Accept research inventory")');
     await wait('d.body.innerText.includes("Research inventory accepted")');
     await js(
       'd.querySelector(".reference-work h2:last-of-type")?.scrollIntoView({block:"center"});window.scrollTo(0,d.body.scrollHeight)',
@@ -1050,6 +1323,13 @@ async function browser() {
     const second = await summarize(await reopen());
     assert.equal(second.phase, 'accepted');
     assert.deepEqual(first, second);
+    assert.equal(first.summary.rejected, 2);
+    assert.equal(first.summary.held, 4);
+    assert.equal(first.summary.assertions, 52);
+    assert.equal(
+      first.summary.dispositions && Object.keys(first.summary.dispositions).length,
+      count,
+    );
     assert.deepEqual(sent, order);
     assert.equal(get('reference.json').challenge_outcomes.confirmed_shared_omissions, 2);
     assert.equal(first.accounting.held_micro_usd, 0);
@@ -1060,6 +1340,7 @@ async function browser() {
     assert.equal(sent.length, 6);
     assert.deepEqual(countCalls, order);
     put('test.json', {
+      observations: log.report(),
       mode,
       starts,
       delayedPairing: true,
@@ -1085,13 +1366,15 @@ async function browser() {
       'Browser',
       count,
       second.phase,
-      JSON.stringify(second.summary),
+      JSON.stringify(second.summary.groups),
       first.accounting.recognized_micro_usd,
     );
   } catch (e) {
     if (evalUi)
       console.error(
-        await evalUi('return [d.body.innerText.slice(-260),g("msg")?.textContent]').catch(() => ''),
+        await evalUi(
+          'return [d.body.innerText.slice(-260),g("msg")?.textContent,f?.body.innerText.slice(0,240)]',
+        ).catch(() => ''),
       );
     throw e;
   } finally {

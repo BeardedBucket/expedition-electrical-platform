@@ -1,10 +1,24 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, it, expect, vi } from 'vitest';
+import { createHash, webcrypto } from 'node:crypto';
 import { ReviewedScope } from './ReviewedScope.js';
 import { AuthoredFactReview } from './AuthoredFactReview.js';
 import { OperatorApiError, type OperatorApi, type OperatorJobDetail } from './api.js';
-afterEach(cleanup);
+const originalPublication =
+  '<h1>Invented manual</h1><table><tr><th>Invented</th><th>Other variant</th></tr><tr><td>20 V</td><td>30 V</td></tr></table><p>At the printed test point only</p><script>Never activate</script>';
+const digest = 'sha256:' + createHash('sha256').update(originalPublication).digest('hex');
+beforeEach(() => {
+  vi.stubGlobal('crypto', webcrypto);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(originalPublication)),
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 it('previews exact authored holds, never preselects consent and discards stale scope', async () => {
   const { job } = fixture(),
     onUpdate = vi.fn();
@@ -77,6 +91,7 @@ function fixture() {
     quantity: 'pv_voc',
     source_id: 'source',
     locator: 'Invented table',
+    context_digest: digest,
     original: { value: '20', unit: 'V', presentation: 'source_literal' },
     normalized: { value: 20, unit: 'V' },
     normalization: 'identity',
@@ -93,7 +108,7 @@ function fixture() {
       {
         id: 'source',
         model: 'Invented',
-        content_digest: 'sha256:invented',
+        content_digest: digest,
         url: 'https://example.test/source',
         document_revision: null,
       },
@@ -120,6 +135,14 @@ function fixture() {
       role_interpretation_count: 0,
       history: [],
       draft,
+      originals: [
+        {
+          source_id: 'source',
+          content_digest: digest,
+          media_type: 'text/html',
+          capture: 'fictional',
+        },
+      ],
       facts: [
         {
           fact,
@@ -146,17 +169,16 @@ it('shows zero automatic and actual authored counts, no automatic approval, then
   );
   const save = screen.getByRole('button', { name: 'Save selected source decisions' });
   expect(save).toBeDisabled();
-  fireEvent.click(screen.getByLabelText('Select invented.fact'));
-  fireEvent.change(screen.getByLabelText('Actual reviewer label'), {
-    target: { value: 'Synthetic human' },
-  });
+  fireEvent.click(screen.getByLabelText('Select Open-circuit voltage · Invented table'));
+  await screen.findByText(/Invented manual/);
+  expect(screen.queryByLabelText('Actual reviewer label')).toBeNull();
   fireEvent.change(screen.getByLabelText('Source-meaning decision'), {
     target: { value: 'accept' },
   });
   fireEvent.change(screen.getByLabelText('Applicability decision'), {
     target: { value: 'conditional' },
   });
-  fireEvent.change(screen.getByLabelText('Reason / correction explanation'), {
+  fireEvent.change(screen.getByLabelText('Clarification (optional)'), {
     target: { value: 'Inspected invented source context' },
   });
   fireEvent.click(screen.getByLabelText(/I inspected the selected source meanings/));
@@ -165,9 +187,9 @@ it('shows zero automatic and actual authored counts, no automatic approval, then
   expect(vi.mocked(f.client.authoredFactReview).mock.calls[0][1]).toMatchObject({
     expected_job_version: 'version',
     proposal_digest: 'sha256:proposal',
-    actor_label: 'Synthetic human',
     decisions: [{ fact_id: 'invented.fact', outcome: 'accept' }],
   });
+  expect(vi.mocked(f.client.authoredFactReview).mock.calls[0][1]).not.toHaveProperty('actor_label');
   await waitFor(() => expect(updated).toHaveBeenCalledWith(f.job));
 });
 it('shows a stale save failure, retains non-decisions and requires reloading current evidence', async () => {
@@ -176,11 +198,8 @@ it('shows a stale save failure, retains non-decisions and requires reloading cur
     new OperatorApiError(409, 'Changed source review snapshot'),
   );
   render(<AuthoredFactReview {...f} onUpdate={vi.fn()} />);
-  fireEvent.click(screen.getByLabelText('Select invented.fact'));
-  fireEvent.change(screen.getByLabelText('Actual reviewer label'), {
-    target: { value: 'Synthetic human' },
-  });
-  fireEvent.change(screen.getByLabelText('Reason / correction explanation'), {
+  fireEvent.click(screen.getByLabelText('Select Open-circuit voltage · Invented table'));
+  fireEvent.change(screen.getByLabelText('Clarification (optional)'), {
     target: { value: 'Explicit defer' },
   });
   expect(screen.getByLabelText('Source-meaning decision')).toHaveValue('');
@@ -191,7 +210,7 @@ it('shows a stale save failure, retains non-decisions and requires reloading cur
   fireEvent.change(screen.getByLabelText('Applicability decision'), {
     target: { value: 'ambiguous' },
   });
-  fireEvent.click(screen.getByLabelText(/I inspected the selected source meanings/));
+  fireEvent.click(screen.getByLabelText(/I want to leave the selected/));
   fireEvent.click(screen.getByRole('button', { name: 'Save selected source decisions' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Changed source review snapshot');
   expect(screen.getByRole('button', { name: 'Save selected source decisions' })).toBeDisabled();
@@ -204,7 +223,7 @@ it('explicit product grouping excludes material exceptions, roles and prior deci
   const original = f.job.authored_review!.facts[0]!;
   f.job.authored_review!.facts.push({
     ...original,
-    fact: { ...original.fact, id: 'held' },
+    fact: { ...original.fact, id: 'held', quantity: 'pv_pmax' },
     effective_fact: {
       ...original.effective_fact,
       id: 'held',
@@ -213,7 +232,7 @@ it('explicit product grouping excludes material exceptions, roles and prior deci
   });
   f.job.authored_review!.facts.push({
     ...original,
-    fact: { ...original.fact, id: 'role' },
+    fact: { ...original.fact, id: 'role', quantity: 'function' },
     effective_fact: { ...original.effective_fact, id: 'role' },
     representation: { ...original.representation, kind: 'role_interpretation' },
   });
@@ -221,25 +240,25 @@ it('explicit product grouping excludes material exceptions, roles and prior deci
   fireEvent.click(
     screen.getByRole('button', { name: 'Select prepared non-exception source facts (1)' }),
   );
-  expect(screen.getByLabelText('Select invented.fact')).toBeChecked();
-  expect(screen.getByLabelText('Select held')).not.toBeChecked();
-  expect(screen.getByLabelText('Select role')).not.toBeChecked();
+  expect(screen.getByLabelText('Select Open-circuit voltage · Invented table')).toBeChecked();
+  expect(screen.getByLabelText('Select Maximum power · Invented table')).not.toBeChecked();
+  expect(screen.getByLabelText('Select function · Invented table')).not.toBeChecked();
   expect(screen.getByRole('button', { name: 'Save selected source decisions' })).toBeDisabled();
   expect(f.client.authoredFactReview).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Clear source-fact selection' }));
-  expect(screen.getByLabelText('Select invented.fact')).not.toBeChecked();
+  expect(screen.getByLabelText('Select Open-circuit voltage · Invented table')).not.toBeChecked();
 });
 
 it('narrows a fictional assertion without retyping a literal and forces a fresh acknowledgement on change', async () => {
   const f = fixture();
   render(<AuthoredFactReview {...f} onUpdate={vi.fn()} />);
-  fireEvent.click(screen.getByLabelText('Select invented.fact'));
+  fireEvent.click(screen.getByLabelText('Select Open-circuit voltage · Invented table'));
+  await screen.findByText(/Invented manual/);
   const set = (label: string, value: string) =>
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
-  set('Actual reviewer label', 'Fixture');
   set('Source-meaning decision', 'correct');
   set('Applicability decision', 'conditional');
-  set('Reason / correction explanation', 'Further conditions needed');
+  set('Clarification (optional)', 'Further conditions needed');
   const confirm = screen.getByLabelText(/I inspected/);
   fireEvent.click(confirm);
   set('Add an unresolved condition to this meaning', 'Confirm module temperature');
@@ -259,6 +278,67 @@ it('narrows a fictional assertion without retyping a literal and forces a fresh 
   });
 });
 
+it('checks the original, previews a correction in ordinary fields, and never treats a blank note as approval', async () => {
+  const f = fixture();
+  f.job.authored_review!.facts[0].fact.normalized.value = 30;
+  f.job.authored_review!.facts[0].fact.original.value = '30';
+  render(<AuthoredFactReview {...f} onUpdate={vi.fn()} />);
+  const text = await screen.findByText(/Invented manual/);
+  expect(text.parentElement).toHaveTextContent(/Other variant.*20 V.*30 V.*printed test point/);
+  expect(screen.queryByText(/Never activate/)).toBeNull();
+  expect(screen.queryByText(/JSON|Export saved/)).toBeNull();
+  fireEvent.click(screen.getByLabelText('Select Open-circuit voltage · Invented table'));
+  const set = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  set('Source-meaning decision', 'correct');
+  set('Applicability decision', 'exact_model');
+  set('Corrected value', '20');
+  expect(screen.getByText('After correction')).toBeVisible();
+  expect(screen.getByText(/next review/)).toBeVisible();
+  const save = screen.getByRole('button', { name: 'Save selected source decisions' });
+  expect(save).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/I inspected/));
+  fireEvent.click(save);
+  await waitFor(() => expect(f.client.authoredFactReview).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(f.client.authoredFactReview).mock.calls[0][1]).toMatchObject({
+    decisions: [
+      {
+        outcome: 'correct',
+        rationale: '',
+        corrected_fact: {
+          locator: 'Invented table',
+          context_digest: digest,
+          normalized: { value: 20, unit: 'V' },
+        },
+      },
+    ],
+  });
+  expect(f.job.authored_review!.facts[0].fact.normalized.value).toBe(30);
+});
+it('withholds decisions on substituted bytes then reopens the exact original without losing edits', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(new Response('other model'));
+  const f = fixture();
+  render(<AuthoredFactReview {...f} onUpdate={vi.fn()} />);
+  await screen.findByText(/retained original is missing/);
+  fireEvent.click(screen.getByLabelText('Select Open-circuit voltage · Invented table'));
+  const set = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  set('Source-meaning decision', 'reject');
+  set('Applicability decision', 'not_applicable');
+  fireEvent.click(screen.getByLabelText(/I inspected/));
+  const save = screen.getByRole('button', { name: 'Save selected source decisions' });
+  expect(save).toBeDisabled();
+  fireEvent.click(screen.getByText('Open original again'));
+  await screen.findByText(/Invented manual/);
+  expect(screen.getByLabelText('Applicability decision')).toHaveValue('not_applicable');
+  expect(save).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/I inspected/));
+  fireEvent.click(save);
+  await waitFor(() => expect(f.client.authoredFactReview).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(f.client.authoredFactReview).mock.calls[0][1]).toMatchObject({
+    decisions: [{ outcome: 'reject', rationale: '', fact_id: 'invented.fact' }],
+  });
+});
 it('keeps rated and regulated charge separate with explicit, reversible gap acknowledgments', async () => {
   const { job } = fixture();
   const view = {

@@ -18,7 +18,7 @@ async function contact(data?: object): Promise<Snapshot> {
   if (!res.ok)
     throw Error(
       res.status === 403
-        ? 'Session expired or access refused. Reconnect from this study’s private console. Check the saved state before acting again.'
+        ? 'Session expired or access refused. Reconnect to this study. Check the saved state before acting again.'
         : res.status === 404
           ? 'No study configured. Deterministic ingestion remains available.'
           : 'Study unavailable or action refused. Reopen to check scope and saved decisions.',
@@ -130,6 +130,7 @@ export function ReferenceStudies() {
   const [risk, acceptRisk] = useState(false);
   const [counts, allowCounts] = useState(false);
   const [badDate, invalidDate] = useState(false);
+  const [ready, showReady] = useState(false);
   const [dirty, markDirty] = useState(false);
   const [clock, tick] = useState(Date.now);
   useEffect(() => {
@@ -195,7 +196,7 @@ export function ReferenceStudies() {
       if (intent === 'save') markDirty(false);
       if (intent === 'save')
         frame.current?.contentWindow?.postMessage(
-          { type: 'saved', queue: value.queue?.queue },
+          { type: 'saved', queue: value.queue?.queue, ...value.history.at(-1) },
           location.origin,
         );
     } catch (e) {
@@ -217,6 +218,14 @@ export function ReferenceStudies() {
   useEffect(() => {
     const listen = (e: MessageEvent) => {
       if (
+        e.origin !== location.origin ||
+        !frame.current ||
+        e.source !== frame.current.contentWindow
+      )
+        return;
+      if (e.data?.type === 'research-ready')
+        showReady(e.data.queue === s?.queue?.queue && e.data.ready === true);
+      if (
         e.origin === location.origin &&
         e.source === frame.current?.contentWindow &&
         e.data?.queue === s?.queue?.queue &&
@@ -236,6 +245,15 @@ export function ReferenceStudies() {
         e.data?.type === 'research-draft' &&
         s?.queue?.queue === e.data.queue
       ) {
+        if (!ready || e.data.revision !== s?.revision || pending) {
+          frame.current.contentWindow?.postMessage(
+            { type: 'save-unknown', queue: s?.queue?.queue },
+            location.origin,
+          );
+          showReady(false);
+          message('Reopen the latest saved decisions before editing.');
+          return;
+        }
         void act('save', {
           queue: e.data.queue,
           actions: e.data.actions,
@@ -268,6 +286,70 @@ export function ReferenceStudies() {
   const position = s.liability ?? s.budget;
   const used = position?.committed ?? s.historical;
   const saved = Object.keys(s.draft?.actions ?? {}).length;
+  if (s.phase === 'review' && s.queue)
+    return (
+      <section className="reference-work">
+        <h1>
+          {scope.terms.mode !== 'included' ? 'Fictional practice · ' : ''}Check manufacturer
+          specifications
+        </h1>
+        <p>
+          Research only. Save each decision as an editable draft. Finishing locks all saved choices
+          for scoring. Research acceptance is separate. Neither step approves a product or
+          installation.
+        </p>
+        <div role="status">
+          <strong>
+            {saved} / {s.queue.pending} decisions saved.{' '}
+          </strong>
+          {dirty && 'Unsaved changes. '} {error}
+          {(!ready || error) && (
+            <>
+              {' '}
+              Check that the original and decisions loaded. If interrupted, keep this view for
+              comparison and{' '}
+              <a href={location.href} target="_blank" rel="noreferrer">
+                reopen the saved study
+              </a>{' '}
+              or <a href="/pair">reconnect</a>. Do not repeat a decision already saved.
+            </>
+          )}
+        </div>
+        <iframe
+          title="Consolidated research review"
+          ref={frame}
+          src={endpoint + '/review.html'}
+          onLoad={() => {
+            showReady(false);
+            const child = frame.current;
+            if (!child?.contentDocument?.getElementById('payload')) {
+              message(
+                'The saved evidence is unavailable or changed. Restore matching originals before continuing.',
+              );
+              return;
+            }
+            child.contentWindow?.postMessage(
+              {
+                type: 'restore',
+                queue: s.queue?.queue,
+                pending: s.queue?.pending,
+                revision: s.revision,
+                actions: s.draft?.actions ?? {},
+                history: s.history,
+              },
+              location.origin,
+            );
+          }}
+          style={{ width: '100%', height: '86vh', border: '1px solid #cedbe0' }}
+        />
+        <button
+          disabled={!ready || dirty || pending || !saved || saved !== s.queue.pending}
+          onClick={() => void act('review', s.draft)}
+        >
+          Finish evidence review
+        </button>
+      </section>
+    );
   return (
     <section className="reference-work">
       <h1>Independent reference studies</h1>
@@ -290,8 +372,8 @@ export function ReferenceStudies() {
       <section aria-label="Study controls explained">
         <h2>{s.phase === 'proposed' ? 'Before you authorize' : 'This study'}</h2>
         <p>
-          Closing the monitor leaves authorized work running. Keep the private console open. Pair
-          again after eight hours or a lost session. Pairing never changes permission.
+          Closing the monitor leaves authorized work running. Pair again after eight hours or a lost
+          session. Pairing never changes permission.
         </p>
         <p>
           One approval starts four independent full-document reads and then two challenges. A count
@@ -798,37 +880,6 @@ export function ReferenceStudies() {
         </p>
       )}
 
-      {s.phase === 'review' && s.queue && (
-        <>
-          <p>
-            {dirty && (
-              <strong>Unsaved changes. Save or reload the saved state before finishing. </strong>
-            )}
-            {saved} / {s.queue.pending} decisions saved. Inspect the original before confirming each
-            interpretation. Saving keeps an editable private draft. Leaving loses unsaved edits. If
-            saving fails, reload and compare the last saved finding before trying again. Save before
-            leaving. Finishing locks the saved decisions for scoring.
-          </p>
-          <iframe
-            title="Consolidated research review"
-            ref={frame}
-            src={endpoint + '/review.html'}
-            onLoad={() =>
-              frame.current?.contentWindow?.postMessage(
-                { type: 'restore', queue: s.queue?.queue, actions: s.draft?.actions ?? {} },
-                location.origin,
-              )
-            }
-            style={{ width: '100%', height: '76vh', border: '1px solid #cedbe0' }}
-          />
-          <button
-            disabled={dirty || pending || saved !== s.queue.pending}
-            onClick={() => void act('review', s.draft)}
-          >
-            Finish evidence review
-          </button>
-        </>
-      )}
       {s.summary && (
         <>
           <h2>
@@ -839,7 +890,7 @@ export function ReferenceStudies() {
           <p>
             {s.summary.assertions} distinct assertions · {s.summary.groups.human_confirmed ?? 0}{' '}
             human-confirmed · {s.summary.groups.independently_corroborated ?? 0} independently
-            corroborated · {s.summary.held} unresolved
+            corroborated · {s.summary.rejected} rejected · {s.summary.held} unresolved
           </p>
           <code>{s.summary.reference}</code>
           {s.phase === 'resolved' && (

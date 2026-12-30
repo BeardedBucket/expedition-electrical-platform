@@ -12,6 +12,8 @@ import {
   artifactDigest,
   authoredReviewSnapshot,
   authoredReviewProgress,
+  reconcileAuthoredEngineeringScope,
+  retainedAuthoredSource,
   type AuthoredFactReviewRequest,
   type AuthoredDraftProposal,
 } from '@expedition/ingestion';
@@ -266,12 +268,18 @@ describe('nonauthoritative direct source authoring', () => {
     try {
       const before = await (await fetch(base)).json();
       expect(before.authored_review.facts).toHaveLength(1);
+      expect(before.authored_review.originals).toMatchObject([
+        {
+          source_id: 'test.source',
+          media_type: 'text/html',
+          content_digest: f.proposal.draft.sources[0].content_digest,
+        },
+      ]);
       const intent = {
         version: 'authored-fact-review-request.v1',
         expected_job_version: before.authored_review.job_version,
         expected_snapshot: before.authored_review.snapshot,
         proposal_digest: before.authored_review.proposal_digest,
-        actor_label: 'Synthetic human API test',
         decisions: [
           {
             fact_id: 'test.voltage',
@@ -290,6 +298,9 @@ describe('nonauthoritative direct source authoring', () => {
       expect(saved.status).toBe(200);
       const after = await saved.json();
       expect(after.authored_review.history).toHaveLength(1);
+      expect(after.authored_review.history[0].request.actor_label).toBe(
+        'Synthetic trusted source reviewer',
+      );
       expect(after.authored_review.facts[0].review.decision.outcome).toBe('defer');
       expect(after.summary.state).toBe(before.summary.state);
       const stale = await fetch(base + '/authored-fact-review', {
@@ -303,6 +314,69 @@ describe('nonauthoritative direct source authoring', () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+  it('retains each disposition and withholds both rejected and unknown readings without requiring notes', async () => {
+    const f = await fixture();
+    f.proposal.draft.facts.push({ ...f.proposal.draft.facts[0]!, id: 'unrelated' });
+    await f.service.importAuthoredDraft(
+      f.job.id,
+      (await f.store.loadVersioned(f.job.id)).version,
+      f.proposal,
+    );
+    let prior: string | null = null;
+    for (const outcome of ['accept', 'correct', 'defer', 'reject', 'accept'] as const) {
+      const { version, job } = await f.store.loadVersioned(f.job.id);
+      const entry = job.authored_draft_imports!.at(-1)!;
+      const decision: AuthoredFactReviewRequest['decisions'][number] = {
+        fact_id: 'test.voltage',
+        outcome,
+        rationale: '',
+        applicability:
+          outcome === 'defer'
+            ? 'ambiguous'
+            : outcome === 'reject'
+              ? 'not_applicable'
+              : outcome === 'correct'
+                ? 'conditional'
+                : 'exact_model',
+        prior_decision_digest: prior,
+        ...(outcome === 'correct'
+          ? {
+              corrected_fact: {
+                ...entry.proposal.draft.facts[0],
+                unresolved_conditions: ['Operating limits still disputed'],
+              },
+            }
+          : {}),
+      };
+      const request: AuthoredFactReviewRequest = {
+        version: 'authored-fact-review-request.v1',
+        expected_job_version: version,
+        expected_snapshot: authoredReviewSnapshot(f.job.id, entry, job.authored_fact_reviews ?? []),
+        proposal_digest: entry.proposal_digest,
+        actor_label: 'Fictional reviewer',
+        decisions: [decision],
+      };
+      await f.make().reviewAuthoredFacts(f.job.id, request);
+      const reopened = await f.make().getJob(f.job.id);
+      const saved = reopened.authored_fact_reviews!;
+      const last = saved.at(-1)!.items[0];
+      expect(last.decision).toEqual(decision);
+      prior = last.decision_digest;
+      const scope = reconcileAuthoredEngineeringScope(entry, saved);
+      expect(scope.rows[1].pending_review).toBe(true);
+      if (outcome === 'defer' || outcome === 'reject') {
+        expect(scope.rows[0].engineering_use).toBe('withheld');
+        expect(scope.rows[0].reason).toMatch(outcome === 'defer' ? /unresolved/ : /Rejected/);
+      }
+      expect(reopened.approval).toBeUndefined();
+    }
+    const saved = await f.make().getJob(f.job.id);
+    expect(saved.authored_fact_reviews).toHaveLength(5);
+    const entry = saved.authored_draft_imports![0];
+    expect(retainedAuthoredSource(entry, 'test.source')).toBeDefined();
+    entry.supporting_preparations[0].acquisition.seed_capture.source!.body.bytes[0] ^= 1;
+    expect(retainedAuthoredSource(entry, 'test.source')).toBeUndefined();
   });
   it('persists explicit synthetic human meanings with CAS/restart/history while every other fact and product remains unapproved', async () => {
     const f = await fixture();

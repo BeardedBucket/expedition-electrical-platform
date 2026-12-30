@@ -1,13 +1,12 @@
 import { useState } from 'react';
 import type { AuthoredAdmissionRequest } from '@expedition/ingestion';
 import { scopeReview, type OperatorJobDetail, type ReviewedSelection } from './api.js';
+import { ReviewValue } from './ReviewValue.js';
+import { Amount } from './ConsumerEvidence.js';
 
 // The operator owns explicit judgment. The service owns the admissible
 // selection, holds, exact snapshot and principal. Remount on job version
 // change so no local consent or explanation can travel with a changed job.
-function literal(value: unknown) {
-  return value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
-}
 // A held evidence gap can be acknowledged. This never supplies a value,
 // adjudicates a disputed finding or bypasses a specific exclusion rationale.
 function explanation(check: string) {
@@ -169,12 +168,12 @@ export function ReviewedScope({
                     {fact && (
                       <>
                         <b>
-                          {literal(fact.normalized.value)} {fact.normalized.unit}
+                          <Amount value={fact.normalized.value} /> {fact.normalized.unit}
                         </b>{' '}
                         · {fact.basis} · {fact.mode} {fact.direction}
                         {fact.conditions.map((c, i) => (
                           <p key={i}>
-                            {c.key.replaceAll('_', ' ')} · {literal(c.value)} {c.unit}
+                            {c.key.replaceAll('_', ' ')} · <Amount value={c.value} /> {c.unit}
                           </p>
                         ))}
                       </>
@@ -191,7 +190,21 @@ export function ReviewedScope({
                   <details>
                     <summary>Evidence</summary>
                     <p>{row.locator}</p>
-                    <pre>{JSON.stringify(fact, null, 2)}</pre>
+                    {fact && (
+                      <>
+                        {fact.original.source_literal && (
+                          <p>
+                            <mark>{fact.original.source_literal}</mark>
+                          </p>
+                        )}
+                        {fact.unresolved_conditions.map((condition, i) => (
+                          <p key={i}>{condition}</p>
+                        ))}
+                        {fact.scope?.restrictions.map((restriction, i) => (
+                          <p key={i}>{restriction.detail}</p>
+                        ))}
+                      </>
+                    )}
                   </details>
                 </li>
               );
@@ -250,10 +263,10 @@ export function ReviewedScope({
               Held · {check} · {rationale}
             </p>
           ))}
-          {current.issues.length > 0 && <pre>{JSON.stringify(current.issues, null, 2)}</pre>}
+          {current.issues.length > 0 && <ReviewValue value={current.issues} />}
           <details>
             <summary>Exact proposed record, evidence and scope</summary>
-            <pre>{JSON.stringify(shown, null, 2)}</pre>
+            <ReviewValue value={shown?.view.proposal} />
           </details>
           {ready && (
             <>

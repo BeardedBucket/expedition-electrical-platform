@@ -31,6 +31,7 @@ import {
 } from '@expedition/ingestion';
 import {
   validateAuthoredDraftProposal,
+  retainedAuthoredSource,
   authoredDraftCoverage,
   authoredSourceInventory,
   authoredScopeBasis,
@@ -514,6 +515,14 @@ export class IngestionJobService {
   async visualEvidencePage(id: string, capture: string, page: number) {
     const job = await this.dependencies.store.load(id);
     if (!job.preparation) throw Error('Missing preparation');
+    // A second publication can belong to the active authored product. Its
+    // capture must be an exact member, not just a matching page or file name.
+    const entry = job.authored_draft_imports?.at(-1);
+    if (entry)
+      for (const source of entry.proposal.draft.sources) {
+        const retained = retainedAuthoredSource(entry, source.id);
+        if (retained?.capture === capture) return visualPage(retained.prep, capture, page);
+      }
     return visualPage(job.preparation, capture, page);
   }
   async reviewVisual(id: string, raw: unknown, actor: string) {
@@ -744,9 +753,17 @@ export class IngestionJobService {
         // The human may correct the interpretation of a retained passage.
         // Replacing the passage itself requires new evidence, never an edit to
         // the interpretation under its old capture and locator.
-        for (const { fact_id, corrected_fact } of request.decisions) {
-          if (!corrected_fact) continue;
+        const inspected = new Set<string>();
+        for (const { fact_id, corrected_fact, outcome } of request.decisions) {
           const original = entry.proposal.draft.facts.find((fact) => fact.id === fact_id);
+          if (original && outcome !== 'defer' && !inspected.has(original.source_id)) {
+            if (!retainedAuthoredSource(entry, original.source_id))
+              throw Error(
+                'Original publication unavailable or changed. Reopen the source before deciding.',
+              );
+            inspected.add(original.source_id);
+          }
+          if (!corrected_fact) continue;
           if (
             original?.locator.startsWith('visual.v1/') ||
             corrected_fact.locator?.startsWith('visual.v1/')
@@ -783,26 +800,14 @@ export class IngestionJobService {
   async authoredSourceBytes(id: string, proposalDigest: string, sourceId: string) {
     const job = await this.dependencies.store.load(id);
     const entry = job.authored_draft_imports?.find((i) => i.proposal_digest === proposalDigest);
-    const source = entry?.proposal.draft.sources.find((s) => s.id === sourceId);
-    const capture =
-      source &&
-      entry?.supporting_preparations
-        .flatMap((p) => [
-          p.acquisition.seed_capture,
-          ...p.acquisition.candidates.flatMap((c) => (c.capture ? [c.capture] : [])),
-        ])
-        .find(
-          (c) =>
-            c.artifact.content_digest === source.content_digest &&
-            c.artifact.final_uri === source.url,
-        );
-    if (!source || !capture?.source) throw Error('Exact retained authored source unavailable');
+    const retained = entry && retainedAuthoredSource(entry, sourceId);
+    if (!retained) throw Error('Exact retained authored source unavailable');
     // Owned bytes from sealed private snapshots; never fetch a live URL or open
     // a browser-selected path. Local review access grants no redistribution right.
     return {
-      source,
-      media_type: capture.source.media_type,
-      bytes: new Uint8Array(capture.source.body.bytes),
+      source: retained.source,
+      media_type: retained.body.media_type,
+      bytes: new Uint8Array(retained.body.body.bytes),
     };
   }
   /** Source preparation and authoring snapshots are distinct. Any source review

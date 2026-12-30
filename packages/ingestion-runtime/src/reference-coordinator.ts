@@ -69,9 +69,25 @@ type Summary = {
   reference: string;
   groups: Record<string, number>;
   held: number;
+  rejected: number;
+  dispositions: Record<string, { action: string; status: string; remaining: number }>;
   assertions: number;
 };
 type Draft = { queue: string; actions: Record<string, unknown>; effort: unknown };
+// A retry cannot silently add a second decision or remove unrelated work.
+export function referenceDraftChange(draft: Draft | undefined, next: Draft, saved: number) {
+  check(!draft || draft.queue === next.queue, 'Wrong evidence');
+  const prior = draft?.actions ?? {};
+  const changed = Object.keys(next.actions).filter(
+    (k) => !Object.hasOwn(prior, k) || hash(prior[k]) !== hash(next.actions[k]),
+  );
+  check(
+    changed.length === 1 && Object.keys(prior).every((k) => Object.hasOwn(next.actions, k)),
+    'Save one change without losing other decisions',
+  );
+  const key = changed[0]!;
+  return { key, revision: saved + 1, action: next.actions[key] };
+}
 type Connection = {
   simulateCount?: (body: string) => Promise<string>;
   principal?: string;
@@ -334,6 +350,16 @@ async function coordinate(
   let busy = false;
   let draft: Draft | undefined;
   let saved = 0;
+  // Each append edits one judgment. Keep previous revisions inspectable
+  // without treating a correction as a second specification.
+  const history: { key: string; revision: number; action: unknown }[] = [];
+  async function validateDraft(review: Draft) {
+    const result = await bridge<{ queue: string; saved: number }>(config, 'draft', { review });
+    check(
+      result.queue === review.queue && result.saved === Object.keys(review.actions).length,
+      'Saved evidence changed',
+    );
+  }
   const expires = Date.parse(terms.expires);
   async function statement() {
     const s = await ledger.accounting();
@@ -1047,9 +1073,11 @@ async function coordinate(
           (next as Draft & { reviewer?: string }).reviewer === r.owner,
         'Saved research work changed scope',
       );
+      history.push(referenceDraftChange(draft, next, saved));
       draft = next;
       saved++;
     }
+    if (draft) await validateDraft(draft);
     if (reviewed) {
       check(
         draft && hash(reviewed.review) === hash(draft),
@@ -1309,7 +1337,19 @@ async function coordinate(
           reviewer: owner,
         };
         if (input.intent === 'save') {
-          draft = await preserve(file('draft-' + (saved + 1)), review);
+          const change = referenceDraftChange(draft, review, saved);
+          if (draft)
+            check(
+              hash(await existing(file('draft-' + saved))) === hash(draft),
+              'Reopen saved decisions',
+            );
+          await validateDraft(review);
+          const path = file('draft-' + (saved + 1));
+          await preserve(path, review);
+          const reopened = await existing<Draft>(path);
+          check(reopened && hash(reopened) === hash(review), 'Saved work could not be confirmed');
+          draft = reopened;
+          history.push(change);
           saved++;
         } else {
           // A caller cannot finalize edits that are absent from the copy
@@ -1369,6 +1409,7 @@ async function coordinate(
         ...state,
         steps: state.steps.map((step) => ({ ...step, state: step.seal ? 'sealed' : step.state })),
         draft,
+        history,
         revision: saved,
       }),
     async view(name: string) {

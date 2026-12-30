@@ -20,6 +20,7 @@ import {
   artifactDigest,
   authoredReviewSnapshot,
   authoredReviewProgress,
+  retainedAuthoredSource,
   preparedProtectionRevisions,
   authoredFactRepresentation,
   projectAuthoredComponent,
@@ -832,6 +833,19 @@ export const jobDetail = (
               !!job.preparation &&
               artifactDigest(job.preparation) === entry.preparation_digest,
             draft: entry.proposal.draft,
+            originals: entry.proposal.draft.sources.flatMap((source) => {
+              const retained = retainedAuthoredSource(entry, source.id);
+              return retained
+                ? [
+                    {
+                      source_id: source.id,
+                      capture: retained.capture,
+                      media_type: retained.body.media_type,
+                      content_digest: source.content_digest,
+                    },
+                  ]
+                : [];
+            }),
             history: job.authored_fact_reviews ?? [],
             facts: facts.map((f) => {
               const source = entry.proposal.draft.sources.find((s) => s.id === f.fact.source_id)!;

@@ -2,12 +2,14 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from reference_inventory import (ISSUES, assessment, compact, decisions,
                                  hash_of, meaning, reconcile, validate_original)
+from reference_service import execute
 from reference_study import (adjudicated, challenge_brief, compile_queue, coverage, digest, first_pair,
-                             initialize, pack, receipt, reopen, successor, validate_plan)
+                             get, initialize, pack, present, receipt, reopen, successor, validate_plan)
 
 
 def claim(concept='output', literal='47 A', **changes):
@@ -175,17 +177,169 @@ class ReferenceInventoryTest(unittest.TestCase):
     def test_stale_owner_review_and_targeted_resolution(self):
         q,review=self.filled()
         key=next(k for k,row in q['rows'].items() if row['claim'])
-        for action in ('insufficient','clarification'):
-            review['actions'][key]=dict(action=action,reason='unclear',correction=None)
-            self.assertEqual(decisions(q,review)[key]['status'],'unresolved')
+        legacy=dict(q)
+        del legacy['decision_contract']
+        review['actions'][key]=dict(action='clarification',reason='unclear',correction=None)
+        self.assertEqual(decisions(legacy,dict(review,queue=hash_of(legacy)))[key]['status'],'unresolved')
+        with self.assertRaisesRegex(ValueError,'Invalid action'):
+            decisions(q,review)
+        review['actions'][key]=dict(action='insufficient',correction=None)
+        self.assertEqual(decisions(q,review)[key]['status'],'unresolved')
         review['actions'][key]=dict(action='correct',reason='p1 scope',correction=claim(scope='DC'))
         self.assertEqual(decisions(q,review)[key]['value']['scope'],'DC')
         review['actions'][key]['reason']=''
-        with self.assertRaises(ValueError):
-            decisions(q,review)
+        self.assertEqual(decisions(q,review)[key]['value']['scope'],'DC')
+        with self.assertRaisesRegex(ValueError,'Explain'):
+            decisions(legacy,dict(review,queue=hash_of(legacy)))
+        with self.assertRaisesRegex(ValueError,'Invalid action'):
+            decisions(legacy,dict(review,queue=hash_of(legacy),actions={
+                **review['actions'],key:dict(action='reject',correction=None,reason='inspected')}))
+        other=dict(q,decision_contract='unsupported')
+        with self.assertRaisesRegex(ValueError,'contract'):
+            decisions(other,dict(review,queue=hash_of(other)))
         q['rows'][key]['reasons'].append('dispute')
         with self.assertRaisesRegex(ValueError,'Stale'):
             decisions(q,review)
+
+    def test_draft_excludes_automatic_credit_and_foreign_actions(self):
+        q,review=self.filled()
+        key=next(k for k,row in q['rows'].items() if row['claim'])
+        single=dict(review,actions={key:dict(action='insufficient',reason='',correction=None)})
+        held=decisions(q,single,draft=True)
+        self.assertEqual(set(held),{key})
+        self.assertEqual(held[key]['status'],'unresolved')
+        self.assertEqual(held[key]['remaining'],1)
+        for actions in [{},{'foreign':single['actions'][key]},review['actions'] | {'x':{}}]:
+            with self.assertRaisesRegex(ValueError,'foreign'):
+                decisions(q,dict(single,actions=actions),draft=True)
+        with self.assertRaisesRegex(ValueError,'Incomplete'):
+            adjudicated(q,single)
+        with self.assertRaisesRegex(ValueError,'Stale'):
+            decisions(q,dict(single,queue=hash_of({})),draft=True)
+        for change in [dict(passage='987 A'),dict(locator='sibling row'),dict(box=[0,0,1,1])]:
+            foreign=claim(scope='DC',evidence=[dict(claim()['evidence'][0],**change)])
+            single['actions'][key].update(action='correct',correction=foreign)
+            for draft in (False,True):
+                with self.assertRaisesRegex(ValueError,'original evidence'):
+                    decisions(q,dict(review,actions=review['actions']|single['actions']),draft=draft)
+        single['actions'][key]['correction']=claim()
+        with self.assertRaisesRegex(ValueError,'Unchanged'):
+            decisions(q,single,draft=True)
+        single['actions'][key]['correction']=claim(conditions=['low range','test bench'])
+        edit=decisions(q,single,draft=True)[key]
+        self.assertEqual(edit['value']['conditions'],['low range','test bench'])
+        self.assertEqual(q['rows'][key]['claim'],claim())
+
+    def test_unavailable_evidence_cannot_be_promoted_by_editing_its_kind(self):
+        absent=claim(kind='unavailable',uncertainty='No model attribution on the page')
+        for side in ('A','B'):
+            self.add(side,original(claim(concept='input'),absent))
+        pair=first_pair(self.root,self.study,'1')
+        self.add('C',challenge(pair),pair)
+        q=compile_queue(self.root,self.study)
+        key=next(k for k,row in q['rows'].items() if row['claim']==absent)
+        action=dict(action='correct',correction=claim())
+        draft=dict(queue=hash_of(q),reviewer='fictional',actions={key:action},
+                   effort=meta(b'',self.binding,'a')['effort'])
+        with self.assertRaisesRegex(ValueError,'unavailable evidence'):
+            decisions(q,draft,draft=True)
+        action.update(action='reject',correction=None)
+        self.assertEqual(decisions(q,draft,draft=True)[key]['remaining'],1)
+
+    def test_reject_is_targeted_and_disputed_absence_is_never_credit(self):
+        true=claim()
+        sibling=dict(true,subject='QY')
+        separate=claim(concept='input',literal='9 A',scope='input')
+        self.add('A',original(true,separate))
+        self.add('B',original(sibling,separate))
+        pair=first_pair(self.root,self.study,'1')
+        self.add('C',challenge(pair),pair)
+        q=compile_queue(self.root,self.study)
+        actions={k:dict(action='confirm',reason='',correction=None) for k in q['rows']}
+        review=dict(queue=hash_of(q),reviewer='fictional',actions=actions,
+                    effort=meta(b'',self.binding,'a')['effort'])
+        disputed,=[k for k,r in q['rows'].items() if r.get('alternatives')]
+        absence=next(k for k,r in q['rows'].items() if r['claim'] is None)
+        actions[disputed]['selection']=meaning(sibling)
+        with self.assertRaisesRegex(ValueError,'wrong-subject'):
+            adjudicated(q,review)
+        actions[disputed].update(action='reject',selection=None)
+        with self.assertRaisesRegex(ValueError,'Select'):
+            adjudicated(q,review)
+        actions[disputed]['selection']=meaning(sibling)
+        actions[absence]['action']='reject'
+        final=adjudicated(q,review)
+        self.assertEqual(set(final['rejected']),{absence,disputed})
+        self.assertEqual(set(final['unresolved']),{absence,disputed})
+        row=final['decisions'][disputed]
+        self.assertEqual(row['status'],'rejected')
+        self.assertEqual(row['value'],sibling)
+        self.assertEqual(row['unselected'],[meaning(true)])
+        self.assertEqual(row['remaining'],1)
+        self.assertEqual([v['value'] for v in final['assertions'].values()],[separate])
+        self.assertEqual(final['denominators'],{'human_confirmed':1})
+        actions[absence].update(action='correct',correction=claim())
+        with self.assertRaisesRegex(ValueError,'empty region'):
+            adjudicated(q,review)
+        actions[absence].update(action='confirm',correction=None)
+        actions[disputed].update(action='insufficient',selection=None)
+        held=adjudicated(q,review)
+        self.assertEqual(held['decisions'][disputed]['remaining'],2)
+        self.assertEqual(held['decisions'][absence]['status'],'sample_inspected')
+        self.assertEqual(held['assertions'],final['assertions'])
+        self.assertFalse(held['rejected'])
+        actions[disputed].update(action='confirm',selection=meaning(true))
+        restored=adjudicated(q,review)
+        self.assertEqual(restored['denominators'],{'human_confirmed':2})
+        self.assertEqual(restored['unresolved'],[])
+        self.assertEqual(restored['rejected'],[])
+        self.assertEqual(q['rows'][disputed]['readings']['B0'],sibling)
+
+    def test_service_binds_exact_pages_reopens_final_and_rejects_damaged_evidence(self):
+        q,review=self.filled()
+        png=b'\x89PNG\r\n\x1a\nfixture'
+        with self.assertRaisesRegex(ValueError,'publication'):
+            present(self.root,q,{'1':b'other'})
+        with patch('reference_study.subprocess.run') as run:
+            run.return_value.stdout=png
+            display=execute(self.root,self.pin,'queue',{})
+        queue=get(self.root/'queue.json')
+        self.assertEqual(display['queue'],hash_of(queue))
+        self.assertEqual(queue['rendered_pages'],{'1-1.png':digest(png)})
+        self.assertEqual(queue['rendered'],hash_of(queue['rendered_pages']))
+        html=(self.root/'review.html').read_bytes()
+        self.assertIn(digest(png).encode(),html)
+        self.assertEqual(display['view'],digest(html))
+        self.assertNotIn(b'__RESEARCH_DATA__',html)
+        key=next(k for k,row in queue['rows'].items() if row['claim'])
+        single=dict(queue=hash_of(queue),actions={key:dict(action='reject',reason='',correction=None)},
+                    reviewer='fictional',effort=review['effort'])
+        saved=execute(self.root,self.pin,'draft',dict(review=single))
+        self.assertEqual(saved,dict(queue=hash_of(queue),saved=1,
+                         dispositions={key:dict(action='reject',status='rejected',remaining=0)}))
+        self.assertFalse((self.root/'actions.json').exists())
+        self.assertFalse((self.root/'reference.json').exists())
+        for member,data in [('1-1.png',png),('review.html',html)]:
+            path=self.root/member
+            path.write_bytes(data+b'changed')
+            with self.assertRaisesRegex(ValueError,'Changed rendered|Stale evidence'):
+                execute(self.root,self.pin,'draft',dict(review=single))
+            path.write_bytes(data)
+            self.assertEqual(execute(self.root,self.pin,'draft',dict(review=single)),saved)
+        review.update(queue=hash_of(queue))
+        review['actions'].update(single['actions'])
+        rejected=execute(self.root,self.pin,'review',dict(review=review))
+        self.assertEqual((rejected['held'],rejected['rejected'],rejected['assertions']),(0,1,0))
+        review['actions'][key]=dict(action='correct',reason='',correction=claim(scope='DC output'))
+        with self.assertRaisesRegex(ValueError,'Stale review'):
+            execute(self.root,self.pin,'accept',dict(review=review,reference=rejected['reference']))
+        preview=execute(self.root,self.pin,'review',dict(review=review))
+        accepted=execute(self.root,self.pin,'accept',dict(review=review,reference=preview['reference']))
+        self.assertEqual(accepted,preview)
+        self.assertEqual((accepted['held'],accepted['rejected'],accepted['assertions']),(0,0,1))
+        self.assertEqual(accepted['dispositions'][key],dict(action='correct',status='human_confirmed',remaining=0))
+        self.assertEqual(get(self.root/'reference.json'),adjudicated(queue,get(self.root/'actions.json')))
+        self.assertEqual(get(self.root/'queue.json'),queue)
 
     def test_successor_rejects_stale_seal_and_preserves_individual_plans(self):
         q,review=self.filled()
@@ -253,7 +407,8 @@ class ReferenceInventoryTest(unittest.TestCase):
 
     def test_conflicting_readings_need_real_resolution(self):
         self.add('A',original(claim()))
-        self.add('B',original(claim(literal='74 A')))
+        wrong=claim(literal='74 A',evidence=[dict(claim()['evidence'][0],passage='Output 47 A')])
+        self.add('B',original(wrong))
         pair=first_pair(self.root,self.study,'1')
         self.add('C',challenge(pair,[dict(category='quantity',reason='transposed',targets=['B0'],
                                          proposal=claim())]),pair)
@@ -268,19 +423,24 @@ class ReferenceInventoryTest(unittest.TestCase):
         final=adjudicated(q,review)
         self.assertEqual(final['unresolved'],[target])
         self.assertEqual(final['denominators'],{'human_confirmed':1})
-        review['actions'][target].update(action='correct',correction=claim())
+        review['actions'][target].update(action='correct',correction=claim(evidence=wrong['evidence']))
         self.assertEqual(len(adjudicated(q,review)['assertions']),1)
+        first=next(k for k,row in q['rows'].items() if 'A0' in row.get('readings',{}))
+        review['actions'][first].update(action='reject')
+        with self.assertRaisesRegex(ValueError,'both confirmed and rejected'):
+            adjudicated(q,review)
 
     def test_quantity_dispute_does_not_duplicate_restriction_loss(self):
         self.add('A',original(claim()))
-        self.add('B',original(claim(literal='74 A')))
+        self.add('B',original(claim(literal='74 A',evidence=[dict(claim()['evidence'][0],
+                                                                  passage='Output 47 A')])))
         pair=first_pair(self.root,self.study,'1')
         self.add('C',challenge(pair),pair)
         q=compile_queue(self.root,self.study)
         actions={k:dict(action='confirm',reason='p1',correction=None) for k in q['rows']}
         for k,row in q['rows'].items():
             if 'B0' in row.get('readings',{}):
-                actions[k].update(action='correct',correction=claim())
+                actions[k].update(action='correct',correction=claim(evidence=row['claim']['evidence']))
         review=dict(actions=actions,queue=hash_of(q),reviewer='fictional',
                     effort=meta(b'',self.binding,'a')['effort'])
         report=adjudicated(q,review)
@@ -476,6 +636,37 @@ class ReferenceInventoryTest(unittest.TestCase):
         for i in range(2):
             actions[meaning(a[i])].update(action='correct',correction=self.worksheet()[i])
         self.assertEqual(len(adjudicated(q,review)['assertions']),24)
+
+    def test_single_printed_heading_cannot_count_twice(self):
+        from reference_inventory import heading_witness
+        a=claim('Auxiliary feed current',meaning='47 A limit')
+        a['evidence'][0].update(locator='Auxiliary feed',passage='Auxiliary feed 47 A')
+        b=dict(a,concept='auxiliary feed current',
+               evidence=[dict(a['evidence'][0],locator='auxiliary feed')])
+        self.assertNotEqual(meaning(a),meaning(b))
+        self.assertEqual(heading_witness(a),heading_witness(b))
+        self.assertIsNone(heading_witness(dict(b,evidence=[dict(b['evidence'][0],
+                          passage='Auxiliary feed 47 A and auxiliary feed 47 A')])))
+        for change in [dict(subject='QX-1'),dict(conditions=['other']),dict(scope='input'),
+                       dict(unit='mA'),dict(restrictions=[]),
+                       dict(evidence=[dict(b['evidence'][0],box=[.4,.2,.4,.1])])]:
+            self.assertNotEqual(heading_witness(a),heading_witness(dict(b,**change)))
+        self.add('A',original(a))
+        self.add('B',original(b))
+        pair=first_pair(self.root,self.study,'1')
+        self.add('C',challenge(pair,[]),pair)
+        q=compile_queue(self.root,self.study)
+        [(key,row)]=[(k,r) for k,r in q['rows'].items() if r['claim']]
+        self.assertEqual(set(row['alternatives']),{meaning(a),meaning(b)})
+        self.assertTrue(row['reasons'])
+        review=dict(queue=hash_of(q),reviewer='test',effort=meta(b'',self.binding,'A')['effort'],
+                    actions={key:dict(action='confirm',selection=meaning(a),correction=None)})
+        for sample,other in q['rows'].items():
+            if not other['claim']:
+                review['actions'][sample]=dict(action='confirm',correction=None)
+        self.assertEqual(len(adjudicated(q,review)['assertions']),1)
+        review['actions'][key].update(action='insufficient',selection=None)
+        self.assertFalse(adjudicated(q,review)['assertions'])
 
     def test_same_printed_line_can_support_two_independent_measurements(self):
         a=self.worksheet()[0]

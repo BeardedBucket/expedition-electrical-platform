@@ -154,3 +154,7 @@ Apply [operator readiness](docs/OPERATOR_READINESS.md) to all interfaces. Record
 ## Assisted readers and operator interventions
 
 Follow [observation construction](docs/OBSERVATION_CONSTRUCTION.md) and [operator readiness](docs/OPERATOR_READINESS.md). Exercise the built operator on fresh fictional fixtures. Review behavior changes before updating the LF-normalized surface manifest. Never treat a matching file hash as a human acceptance result. Preserve strict offline gates, historical cases, original receipts and independent authority.
+
+### Maintainer review regression
+
+Follow [operator readiness](docs/OPERATOR_READINESS.md). Update the screen and implementation inventories. Include the maintainer architecture proof and Python reference tests. Run the built native Edge rehearsal on isolated fictional stores, including withheld evidence and an interrupted save. Volunteer work requires no console, bookkeeping or exports. Separate technical rehearsal from independent owner practice and human acceptance. Never attach private practice outputs to a public PR.

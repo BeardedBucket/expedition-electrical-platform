@@ -72,6 +72,20 @@ export async function researchOperator(
         api.call(server, req, res);
         return;
       }
+      // A person requests display on the local desktop. The observer has
+      // no endpoint for reading the code or impersonating the paired tab.
+      const display = interception.presentLocally;
+      if (
+        req.method === 'POST' &&
+        name === '/private-display' &&
+        display &&
+        req.headers.origin === origin
+      ) {
+        display(issuePairing());
+        res.writeHead(303, { Location: '/pair' });
+        res.end();
+        return;
+      }
       if (req.method === 'POST' && name === '/pair' && req.headers.origin === origin) {
         let body = '';
         for await (const chunk of req) {
@@ -81,11 +95,12 @@ export async function researchOperator(
         if (!code || now() >= deadline || !timingSafeEqual(key(body), key('code=' + code))) {
           res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(
-            '<p>Code expired, incorrect or already used. No study decision changed. Press Enter in the private console for another code. <a href="/pair">Return to pairing</a></p>',
+            '<p>Code expired, incorrect or already used. No study decision changed. Request a new code when ready. <a href="/pair">Return to pairing</a></p>',
           );
           return;
         }
         code = undefined;
+        interception.practiceEvent?.('connect', 'paired', 0);
         const secret = randomBytes(32).toString('hex');
         access.sessionDigest = key(secret).toString('hex');
         access.sessionExpires = now() + 8 * 3600_000;
@@ -104,7 +119,11 @@ export async function researchOperator(
           'Content-Security-Policy': "default-src 'none'; form-action 'self'",
         });
         res.end(
-          '<title>Research operator</title><h1>Connect to your local study</h1><p>Paste the console address directly into a private window. Press Enter in that console when ready. Each code works once for five minutes. Request a new one anytime. Never share it.</p><p>Pairing opens an eight-hour monitor and replaces earlier browser access. It grants no study permission. Already authorized work continues if you leave. Return here to reconnect.</p><form method="post" action="/pair"><label>Local pairing code <input name="code" autocomplete="off" required></label><button>Open study</button></form>',
+          '<title>Research operator</title><h1>Connect to your local study</h1>' +
+            (display
+              ? '<p>Fictional practice only. Request a code when ready. It appears privately on this computer. Keep it out of chat, screenshots and reports.</p><form action="/private-display" method="post"><button>Show a private code on this computer</button></form>'
+              : '<p>Paste the console address directly into a private window. Press Enter in that console when ready.</p>') +
+            '<p>Each code works once for five minutes. Request a new one anytime. Never share it.</p><p>Pairing opens an eight-hour monitor and replaces earlier browser access. It grants no study permission. Already authorized work continues if you leave. Return here to reconnect.</p><form method="post" action="/pair"><label>Local pairing code <input name="code" type="password" autocomplete="off" required></label><button>Open study</button></form>',
         );
         return;
       }

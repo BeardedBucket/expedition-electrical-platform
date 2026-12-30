@@ -74,6 +74,37 @@ const closed = (raw: unknown, keys: string[]) => {
 const bytesDigest = (bytes: Uint8Array) =>
   'sha256:' + createHash('sha256').update(bytes).digest('hex');
 
+/** Reopen the exact private capture for display and on each new decision.
+ * A matching URL or a second retrieval of the same publication does not
+ * establish which bytes the reviewer inspected. Keep bodies out of job DTOs. */
+export function retainedAuthoredSource(entry: AuthoredDraftImport, sourceId: string) {
+  const source = entry.proposal.draft.sources.find((s) => s.id === sourceId);
+  if (!source || artifactDigest(entry.proposal) !== entry.proposal_digest) return;
+  for (const prep of entry.supporting_preparations) {
+    const capture = [
+      prep.acquisition.seed_capture,
+      ...prep.acquisition.candidates.flatMap((candidate) =>
+        candidate.capture ? [candidate.capture] : [],
+      ),
+    ].find(
+      ({ artifact }) =>
+        artifact.content_digest === source.content_digest &&
+        artifact.final_uri === source.url &&
+        artifact.retrieved_at === source.retrieved_at,
+    );
+    if (!capture) continue;
+    if (
+      !capture.source ||
+      !capture.artifact.snapshot ||
+      capture.disposition !== 'authoritative' ||
+      capture.artifact.retention_status !== 'retained' ||
+      bytesDigest(capture.source.body.bytes) !== source.content_digest
+    )
+      return;
+    return { source, prep, capture: artifactDigest(capture.artifact), body: capture.source };
+  }
+}
+
 /** Bind proposals to original acquisition bytes, even when zero facts were
  * extracted. A byte hash proves source/context identity, not the correctness of
  * the author's model-column interpretation. Whole PDF context is intentionally
