@@ -3,6 +3,7 @@
 // reconnect, failed redaction and the limits of what the journal can infer.
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { journal, request, goals } from '../../../scripts/reference-observer.mjs';
@@ -34,6 +35,18 @@ describe('one operator, separate observer', () => {
       reopened.command('goal', 'return');
       reopened.effect('connect', 'paired', 0);
       const report = journal(root, 'fiction', true).report();
+      const unscoped = journal(root, 'fiction', true);
+      unscoped.command('close');
+      unscoped.command('goal', 'coverage');
+      unscoped.command('close');
+      unscoped.effect('coverage', 'reading', 0);
+      const missing = unscoped.report();
+      const decision = { scope: 'isolated', resolution: { reason: canary } };
+      const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
+      writeFileSync(join(root, 'study-coverage-decision.json'), JSON.stringify(decision));
+      unscoped.effect('coverage', 'reading', 0);
+      unscoped.effect('coverage', 'refused', 0);
+      const observed = journal(root, 'fiction', true).report();
       const retained = { action: 'confirm' };
       const before = { queue: 'pages', actions: { supply: retained }, effort: null };
       const after = { ...before, actions: { ...before.actions, output: { action: 'reject' } } };
@@ -55,13 +68,16 @@ describe('one operator, separate observer', () => {
         stale: allowed({ ...after, queue: 'other' }),
         reopened: report[0].actualAction,
         inferred: report[0].outcome,
-        leaked: JSON.stringify(report).includes(canary),
+        leaked: JSON.stringify(observed).includes(canary),
+        linked: observed.at(-2).savedState.receipt === hash(decision),
+        borrowed: observed.at(-1).savedState.receipt !== null,
+        late: missing[2].firstChoice !== null || missing[3].goal !== null,
       };
       const rows = Object.entries(results).map(([id, result]) => ({
         scenario: 'review',
         id,
         result,
-        evidence: [report[0].savedState.draftDigest, id],
+        evidence: [report[0].savedState.draftDigest, observed.at(-2).savedState.receipt, id],
       }));
       expect(() => verifyObservations('maintainer', rows.slice(1))).toThrow();
       expect(() =>
@@ -87,6 +103,34 @@ describe('one operator, separate observer', () => {
       const name = join(root, 'observation-1.json');
       writeFileSync(name, readFileSync(name, 'utf8').replace('volunteer', 'access'));
       expect(() => journal(root, 'fiction', true)).toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  it('binds the submitted transition even when a later pause or derived receipt exists', () => {
+    const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'private-practice-'));
+    try {
+      const log = journal(root, 'fiction', true);
+      const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
+      const prior = hash('previous');
+      const row = { previous: prior, change: { kind: 'resume' } };
+      const stop = { previous: hash(row), change: { kind: 'pause', reason: 'owner_pause' } };
+      for (const [i, entry] of [row, stop].entries())
+        writeFileSync(
+          join(root, 'workload-' + (i + 1) + '.json'),
+          JSON.stringify({ row: entry, digest: hash(entry) }),
+        );
+      log.effect('resume', 'reading', 0, prior);
+      log.effect('pause', 'reading', 0, hash(row));
+      log.effect('cancel', 'paused', 0, hash(row));
+      writeFileSync(join(root, 'reference.json'), '{}');
+      log.effect('accept', 'refused', 0);
+      const accepted = { reference: hash({}) };
+      writeFileSync(join(root, 'study-accepted.json'), JSON.stringify(accepted));
+      log.effect('accept', 'accepted', 0);
+      expect(
+        log.report().map((e: { savedState: { receipt: string | null } }) => e.savedState.receipt),
+      ).toEqual([hash(row), hash(stop), null, null, hash(accepted)]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

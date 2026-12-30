@@ -342,7 +342,7 @@ export function createOperatorApi(
   accounting?: () => Promise<import('@expedition/ingestion-runtime').AccountingReport>,
   research?: {
     study: import('@expedition/ingestion-runtime').ReferenceStudy;
-    practiceEvent?: (choice: string, effect: string, revision: number) => void;
+    practiceEvent?: (choice: string, effect: string, revision: number, prior?: string) => void;
     resolveOwner: (req: IncomingMessage) => string | undefined | Promise<string | undefined>;
   },
 ) {
@@ -434,7 +434,18 @@ export function createOperatorApi(
                     : 'unknown';
                 const last = view.history.at(-1)?.action as { action?: string } | undefined;
                 const choice = safe === 'save' && completed ? (last?.action ?? safe) : safe;
-                research.practiceEvent(choice, completed ? view.phase : 'refused', view.revision);
+                // A launch can move the snapshot before observation. Bind only
+                // a completed transition to the revision the service checked.
+                research.practiceEvent(
+                  choice,
+                  completed ? view.phase : 'refused',
+                  view.revision,
+                  completed &&
+                    typeof work.control === 'string' &&
+                    /^[0-9a-f]{64}$/.test(work.control)
+                    ? work.control
+                    : undefined,
+                );
               }
             }
           } else if (req.method !== 'GET') return send(res, 405, { error: 'Invalid operation.' });

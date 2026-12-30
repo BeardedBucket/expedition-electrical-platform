@@ -98,7 +98,8 @@ export function journal(root, build, simulated = false) {
   );
   const current = () => events.findLast((e) => e.type === 'goal' || e.type === 'closed');
   const open = () => current()?.type === 'goal';
-  const group = () => events.filter((e) => e.attempt === current()?.attempt);
+  const group = () =>
+    events.filter((e) => e.attempt === current()?.attempt && e.inAttempt !== false);
   const append = (type, data = {}) => {
     const number = events.length + 1;
     const e = {
@@ -169,8 +170,14 @@ export function journal(root, build, simulated = false) {
       assert(!simulated || value === uncertain);
       if (value.startsWith('PASS')) {
         const all = group();
+        const submitted = all.find((e) => e.type === 'effect');
         assert(
-          all.some((e) => e.type === 'prediction' && e.value !== 'unknown') &&
+          submitted &&
+            (submitted.choice === 'connect' ||
+              (['correct', 'confirm', 'insufficient', 'reject'].includes(submitted.choice)
+                ? submitted.durable
+                : submitted.receipt)) &&
+            all.some((e) => e.type === 'prediction' && e.value !== 'unknown') &&
             all.some((e) => e.type === 'exposure' && e.value !== 'unknown') &&
             all.filter((e) => e.type === 'effect').length === 1 &&
             !all.some(
@@ -183,20 +190,43 @@ export function journal(root, build, simulated = false) {
     }
     throw Error('Unknown record');
   }
-  function effect(choice, actual, revision) {
+  function controlReceipt(choice, prior) {
+    if (!prior || !['pause', 'cancel', 'resume', 'successor'].includes(choice)) return null;
+    // Never guess from the latest file. Additional work, including a
+    // funding stop, may already have followed the authenticated transition.
+    const records = readdirSync(root)
+      .filter((n) => /^workload-\d+\.json$/.test(n))
+      .map((n) => read(join(root, n)))
+      .filter(({ row }) => row.previous === prior);
+    if (records.length !== 1) return null;
+    const [{ row, digest }] = records;
+    const change = row.change;
+    const matches =
+      choice === 'pause' || choice === 'cancel'
+        ? change.kind === 'pause' &&
+          change.reason === (choice === 'cancel' ? 'cancelled' : 'owner_pause')
+        : change.kind === choice;
+    return matches && digest === hash(row) ? digest : null;
+  }
+  function effect(choice, actual, revision, prior) {
     assert(effects.includes(choice) && /^[a-z_]+$/.test(actual) && Number.isSafeInteger(revision));
     const path = revision ? join(root, 'study-draft-' + revision + '.json') : null;
     const durable = path && existsSync(path) ? hash(read(path)) : null;
-    // Bind the server result to the available corresponding durable record.
-    // A pending transition remains pending. Do not promote it on observation.
+    // Bind the authenticated decision itself. The derived Python copy
+    // can lag coverage or precede acceptance. A prior successful decision
+    // cannot stand in for a refused attempt.
     const marker = {
       authorize: 'study-grant.json',
-      coverage: 'coverage-resolution.json',
+      coverage: 'study-coverage-decision.json',
       review: 'study-resolved.json',
-      accept: 'reference.json',
+      accept: 'study-accepted.json',
     }[choice];
     const receipt =
-      marker && existsSync(join(root, marker)) ? hash(read(join(root, marker))) : null;
+      actual === 'refused'
+        ? null
+        : marker && existsSync(join(root, marker))
+          ? hash(read(join(root, marker)))
+          : controlReceipt(choice, prior);
     append('effect', { choice, actual, revision, durable, receipt, inAttempt: open() });
   }
   function report() {
@@ -208,7 +238,8 @@ export function journal(root, build, simulated = false) {
           !events.some((v) => v.type === 'effect' && v.inAttempt && v.attempt === e.attempt)),
     )) {
       const same = events.filter(
-        (a) => a.attempt === e.attempt && (e.inAttempt !== false || a === e),
+        (a) =>
+          a === e || (e.inAttempt !== false && a.inAttempt !== false && a.attempt === e.attempt),
       );
       const value = (type) => same.findLast((a) => a.type === type)?.value ?? null;
       const first = same.find((a) => a.type === 'effect');

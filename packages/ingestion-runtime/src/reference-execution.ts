@@ -31,7 +31,7 @@ export type Interception = {
   // Only a read-only status callback crosses to the isolated observer.
   // Intercepted practice only. No raw request, note, credential, session
   // handle or executable capability may cross into the observation channel.
-  practiceEvent?: (choice: string, effect: string, revision: number) => void;
+  practiceEvent?: (choice: string, effect: string, revision: number, prior?: string) => void;
   presentLocally?: (oneUse: string) => void;
   observe?: (phase: () => string) => void;
   release?: string;
