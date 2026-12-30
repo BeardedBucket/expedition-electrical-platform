@@ -1,8 +1,8 @@
 # The only writable targets are newly generated private fictional runs.
 # No path, project, grant, endpoint or credential can be supplied here.
 [CmdletBinding()]
-param([ValidateSet('guided','drill','practice','browser','active','short','lapse','truncated','uncertain','cancel','expired','changed','pagehold')][string]$Scenario='guided',
- [ValidatePattern('^practice-[0-9a-f]{32}-(guided|drill)$')][string]$Reopen)
+param([ValidateSet('guided','drill','desktop','practice','browser','active','short','lapse','truncated','uncertain','cancel','expired','changed','pagehold')][string]$Scenario='guided',
+ [ValidatePattern('^practice-[0-9a-f]{32}-(guided|drill|desktop)$')][string]$Reopen)
 $ErrorActionPreference='Stop'
 Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 try {
@@ -27,16 +27,19 @@ try {
     python -B -X utf8 scripts/reference_fixture.py $base $Scenario
     if ($LASTEXITCODE) {throw 'Fixture creation failed'}
     }
-    if($Scenario -in @('guided','drill')){
+    if($Scenario -in @('guided','drill','desktop')){
       $session=$id+'-'+$Scenario
       $folder=$base+'-'+$Scenario
       $n=@(Get-ChildItem -LiteralPath $folder -Filter 'instance-*.json' -File).Count+1
       $launch=@('scripts/reference-browser.mjs',$base,$Scenario,$Scenario)
       if($Reopen){$launch+='reopen'}
-      # This worker owns the simulation across Codex turns. Nothing opens
-      # on the desktop. The user asks for the private display in their tab.
+      # The supervised worker owns the simulation across Codex turns.
+      # Only a person can request their display. The separate "desktop"
+      # regression uses an isolated, never-activated Windows desktop.
       Write-Output "Intercepted practice $session"
       $worker=Start-Process -FilePath (Get-Command node.exe).Source -WorkingDirectory (Get-Location).Path -WindowStyle Hidden -ArgumentList $launch -PassThru
+      # Two minutes is a local readiness diagnostic for a slow process
+      # launch and integrity scan. Pairing does not start here.
       for($i=0;$i -lt 240;$i++){
         if($worker.HasExited){throw 'Practice refused. Preserve the existing receipts.'}
         if(Test-Path -LiteralPath "$folder/instance-$n.json"){

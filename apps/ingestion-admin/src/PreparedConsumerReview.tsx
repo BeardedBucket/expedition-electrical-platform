@@ -404,6 +404,45 @@ export function PreparedConsumerReview(props: Props) {
       onSaved={props.onUpdated}
     />
   ) : null;
+  const evidence = review.evidence_reconciliation;
+  const conflicts = evidence?.decisions
+    .filter((row) => row.disposition === 'withheld')
+    .map((row) => {
+      const voltage = row.members[0]?.nominal_v;
+      return (
+        <section className="scope-audit" key={row.id} aria-label="Withheld rating">
+          <h3>
+            {evidence.product.model} · {words(row.quantity)}
+            {voltage !== undefined ? ' at ' + voltage + ' V nominal' : ''} withheld
+          </h3>
+          <p>
+            {row.reasons.map(words).join(' · ')}. Check the original publications and their
+            applicability. Choosing a preferred value cannot release this rating. Other supported
+            ratings remain available.
+          </p>
+          {[...row.members, ...row.issues].map((item, i) => {
+            const publication = evidence.publications.find((p) => p.capture === item.capture);
+            const dependency =
+              'dependency' in item &&
+              evidence.publications.find((p) => p.capture === item.dependency);
+            return (
+              <div key={i}>
+                {'value' in item && (
+                  <strong>
+                    {item.value} {item.unit} · {words(item.basis)} · {words(item.mode)}
+                  </strong>
+                )}
+                <blockquote>{item.quote}</blockquote>
+                <small>
+                  {publication?.url} · {publication?.edition ?? 'Edition unknown'} · {item.locator}
+                </small>
+                {dependency && <p>Check the referenced publication · {dependency.url}</p>}
+              </div>
+            );
+          })}
+        </section>
+      );
+    });
   const trace =
     review.passage_audit?.length || review.document_coverage?.length ? (
       <details className="scope-audit">
@@ -411,8 +450,9 @@ export function PreparedConsumerReview(props: Props) {
         <p>These suggestions carry no approval or verification.</p>
         {review.document_coverage?.map((packet) => (
           <p key={packet.id}>
-            <strong>{packet.status}</strong> · {packet.capture.slice(7, 19)} · pages {packet.start}–
-            {packet.end} · {packet.superseded.length} superseded {packet.omissions.join(' · ')}
+            <strong>{packet.status}</strong> · {packet.capture.slice(7, 19)}{' '}
+            {packet.start > 0 && '· pages ' + packet.start + '–' + packet.end} ·{' '}
+            {packet.superseded.length} superseded {packet.omissions.join(' · ')}
           </p>
         ))}
         {review.passage_audit?.map((row) => (
@@ -446,6 +486,7 @@ export function PreparedConsumerReview(props: Props) {
   if (!review.groups.length)
     return (
       <>
+        {conflicts}
         {visuals}
         {publications}
         {trace}
@@ -471,9 +512,10 @@ export function PreparedConsumerReview(props: Props) {
     );
   return (
     <>
+      {conflicts}
       {visuals}
       <DraftScope
-        key={JSON.stringify([props.job.summary.id, review.job_version])}
+        key={JSON.stringify([props.job.summary.id, review.job_version, evidence?.digest])}
         {...props}
         review={review}
       />

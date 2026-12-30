@@ -32,6 +32,7 @@ export async function researchOperator(
     INGESTION_CANONICAL_ROOT: join(options.root, 'isolated-canonical'),
   });
   let code: string | undefined;
+  let displaying = false;
   let deadline = 0;
   // Clock injection is restricted to a fictional intercepted session.
   const now = interception.sessionTime ?? Date.now;
@@ -81,7 +82,29 @@ export async function researchOperator(
         display &&
         req.headers.origin === origin
       ) {
-        display(issuePairing());
+        // One display at a time. Only the local person can request a
+        // replacement. Failed presentation voids the unobservable value
+        // while preserving the existing session and saved decisions.
+        if (displaying) {
+          res.writeHead(409, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end('<p>A private display is opening. <a href="/pair">Return to pairing</a></p>');
+          return;
+        }
+        displaying = true;
+        try {
+          const value = issuePairing();
+          await display(value);
+          if (code !== value || now() >= deadline) throw Error();
+        } catch {
+          code = undefined;
+          res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(
+            '<p>Private display unavailable. The code is invalid. Saved work and study permissions are unchanged. Check the local desktop, then <a href="/pair">return to pairing</a> to request a new code.</p>',
+          );
+          return;
+        } finally {
+          displaying = false;
+        }
         res.writeHead(303, { Location: '/pair' });
         res.end();
         return;
@@ -92,7 +115,12 @@ export async function researchOperator(
           body += String(chunk);
           if (body.length > 64) throw Error();
         }
-        if (!code || now() >= deadline || !timingSafeEqual(key(body), key('code=' + code))) {
+        if (
+          displaying ||
+          !code ||
+          now() >= deadline ||
+          !timingSafeEqual(key(body), key('code=' + code))
+        ) {
           res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(
             '<p>Code expired, incorrect or already used. No study decision changed. Request a new code when ready. <a href="/pair">Return to pairing</a></p>',
@@ -120,10 +148,11 @@ export async function researchOperator(
         });
         res.end(
           '<title>Research operator</title><h1>Connect to your local study</h1>' +
+            '<p>Each code works once for five minutes from request. A new one replaces it. Pairing opens an eight-hour monitor and replaces earlier browser access. It grants no study permission. Already authorized work continues if you leave. Return here to reconnect.</p>' +
             (display
               ? '<p>Fictional practice only. Request a code when ready. It appears privately on this computer. Keep it out of chat, screenshots and reports.</p><form action="/private-display" method="post"><button>Show a private code on this computer</button></form>'
               : '<p>Paste the console address directly into a private window. Press Enter in that console when ready.</p>') +
-            '<p>Each code works once for five minutes. Request a new one anytime. Never share it.</p><p>Pairing opens an eight-hour monitor and replaces earlier browser access. It grants no study permission. Already authorized work continues if you leave. Return here to reconnect.</p><form method="post" action="/pair"><label>Local pairing code <input name="code" type="password" autocomplete="off" required></label><button>Open study</button></form>',
+            '<form method="post" action="/pair"><label>Local pairing code <input name="code" type="password" autocomplete="off" required></label><button>Open study</button></form>',
         );
         return;
       }

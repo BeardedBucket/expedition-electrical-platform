@@ -1,6 +1,6 @@
 import { journal, channel } from './reference-observer.mjs';
 import { readdirSync } from 'node:fs';
-import { observer, guide } from './reference-practice.mjs';
+import { observer, guide, practiceValidity, privatePresenter } from './reference-practice.mjs';
 // Test-only dependency injection. No credentials, external service, old inventory or real journal.
 import { spawn } from 'node:child_process';
 import { renameSync } from 'node:fs';
@@ -31,11 +31,25 @@ const put = (p, obj) => write(join(root, p), JSON.stringify(obj, null, 2), { fla
 const pause = (n) => new Promise((r) => setTimeout(r, n));
 const hash = (x) => createHash('sha256').update(x).digest('hex');
 const replies = get('fixture/replies.json');
-const guided = ['guided', 'drill'].includes(mode);
+const desktop = mode === 'desktop';
+const guided = ['guided', 'drill', 'desktop'].includes(mode);
 const resume = guided && process.argv[5] === 'reopen';
 const models = Object.keys(replies);
 if (!guided) assert.deepEqual(models, ['T-Q', 'U-X']);
-else assert.match(root, /practice-[a-f0-9]{32}-(guided|drill)$/);
+else {
+  assert.match(root, /practice-[a-f0-9]{32}-(guided|drill|desktop)$/);
+  assert.equal(process.argv[3], mode);
+}
+// Deliberately exceed the former one-hour installation limit. Only the
+// automated rehearsal's own isolated host advances, never Windows or a
+// person's browser. No dispatch runs during either break.
+const breakMs = 2 * 3600_000;
+function exerciseBreak() {
+  assert(desktop || mode === 'browser');
+  const now = Date.now;
+  Date.now = () => now() + breakMs;
+}
+if (desktop && resume) exerciseBreak();
 const checkpoint = readdirSync(root).filter((n) => /^mock-\d+.json$/.test(n)).length;
 const previousRun = resume && checkpoint ? get('mock-' + checkpoint + '.json') : {};
 const order = ['A', 'B', 'C'].flatMap((side) => models.map((model) => model + '-' + side)),
@@ -62,6 +76,7 @@ else {
 const ledger = fileResearchLedger(join(pool, 'research-v3'), 'intercepted');
 const initial = await ledger.accounting();
 const owner = 'Fictional operator';
+const validity = practiceValidity(Date.now());
 const spec = resume
   ? JSON.parse(read(join(pool, 'installation.json')))
   : {
@@ -73,7 +88,7 @@ const spec = resume
       paddingPercent: 10,
       run: basename(root),
       pin: get('fixture/pin.json').pin,
-      expires: new Date(Date.now() + 3600_000).toISOString(),
+      expires: new Date(validity.expires).toISOString(),
       accounting: historicalBinding(initial),
     };
 const setting = JSON.stringify(spec);
@@ -268,9 +283,7 @@ const allocated = resume
       countNoCharge: true,
       prefix: spec.accounting,
       observed: Date.now(),
-      starts: Date.now() - 1e5,
-      ends: Date.now() + 4e6,
-      expires: Date.now() + 3600000,
+      ...validity,
       exclusive: true,
       includedOnly: true,
       paidOverflowBlocked: true,
@@ -499,20 +512,23 @@ async function summarize(t) {
 if (guided) {
   // No display is ever opened by preparation. Even a local code requires
   // an explicit same-origin request from the person's private tab.
-  intercept.presentLocally = (value) => {
-    assert(mode === 'guided' && /^[a-f0-9]{32}$/.test(value));
-    const display = spawn(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        "Add-Type -AssemblyName System.Windows.Forms; $code=[Console]::ReadLine(); [void][Windows.Forms.MessageBox]::Show(('Private code for fictional practice. Type it in your local tab. Do not share.'+[Environment]::NewLine+$code),'Fictional practice')",
-      ],
-      { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] },
-    );
-    display.stdin.on('error', () => {});
-    display.stdin.end(value + '\n');
+  const display = privatePresenter(desktop);
+  let failOnce = desktop;
+  const displayed = [];
+  intercept.presentLocally = async (value) => {
+    if (mode === 'drill') throw Error('Display disabled in observer drills');
+    if (failOnce) {
+      failOnce = false;
+      privateDisplay = value;
+      throw Error('Simulated display fault');
+    }
+    const info = await display.show(value);
+    if (desktop) {
+      // Disposable pairing only. No channel back to the observer,
+      // no desktop screenshot and no retained value.
+      displayed.push(info);
+      privateDisplay = value;
+    }
   };
   const start = () => researchOperator(process.cwd(), digest, intercept);
   let host = await start();
@@ -522,7 +538,7 @@ if (guided) {
     stage: phase(),
     barrier: control.status(),
     dispatched: starts.length,
-    simulated: mode === 'drill',
+    simulated: mode !== 'guided',
   });
   let close;
   async function manage(verb) {
@@ -543,6 +559,7 @@ if (guided) {
           interrupt();
         } else await invoiceMismatch();
       }
+      display.dismiss();
       host.server.closeAllConnections();
       await new Promise((r) => host.server.close(r));
       if (verb === 'shutdown') {
@@ -555,7 +572,19 @@ if (guided) {
     control.command(verb);
   }
   close = channel(root, log, status, manage);
+  if (desktop) {
+    try {
+      await browser(host, displayed);
+    } finally {
+      display.dismiss();
+      close();
+    }
+  }
 } else if (mode === 'practice') {
+  const display = privatePresenter(false);
+  intercept.presentLocally = async (value) => {
+    await display.show(value);
+  };
   let host = await researchOperator(process.cwd(), digest, intercept);
   const show = () => console.log(guide, host.origin + '/pair');
   show();
@@ -564,14 +593,16 @@ if (guided) {
   for await (const line of terminal) {
     const command = line.trim().toLowerCase();
     try {
-      if (command === '') console.log('Pair within five minutes', host.issuePairing());
+      if (command === '') console.log('Request pairing privately in the operator when ready.');
       else if (command === 'status')
         console.log(phase(), control.status(), starts, host.origin + '/pair');
       else if (command === 'help') show();
       else if (command === 'code' || command === 'session') {
         shift += command === 'code' ? 301000 : 9 * 3600000;
-        console.log('Fictional access clock advanced. Press Enter to reconnect.');
+        display.dismiss();
+        console.log('Fictional access clock advanced. Reconnect through the operator.');
       } else if (command === 'quit' || command === 'reset') {
+        display.dismiss();
         host.server.closeAllConnections();
         host.server.close();
         process.exit(command === 'quit' ? 0 : 22);
@@ -593,6 +624,7 @@ if (guided) {
         }
         if (command === 'interrupt') interrupt();
         if (command === 'invoice') await invoiceMismatch();
+        display.dismiss();
         host.server.closeAllConnections();
         host.server.close();
         host = await researchOperator(process.cwd(), digest, intercept);
@@ -650,13 +682,13 @@ if (guided) {
   assert.equal(sent.length, mode === 'under' || mode.startsWith('count') ? 0 : 1);
   put('test.json', { observations: log.report(), mode, first, second, sent, checks, counts });
 } else await browser();
-async function browser() {
+async function browser(existingHost, displayed) {
   const site = resolve('apps/ingestion-admin/dist/browser');
   let {
     server,
     origin: base,
     issuePairing,
-  } = await researchOperator(process.cwd(), digest, intercept);
+  } = existingHost ?? (await researchOperator(process.cwd(), digest, intercept));
   assert.equal((await fetch(base + '/api/ingestion/research')).status, 403);
   assert.equal(
     (
@@ -667,7 +699,7 @@ async function browser() {
     403,
   );
   assert.equal((await fetch(base + '/api/ingestion/jobs')).status, 403);
-  const profile = join(root, 'isolated-test-profile');
+  const profile = join(root, resume ? 'reopened-test-profile' : 'isolated-test-profile');
   const edge = spawn(
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     [
@@ -757,30 +789,112 @@ async function browser() {
       await wait('d.querySelector(".reference-work")');
     };
     shift += 24 * 3600_000;
+    async function submitPairing(value) {
+      // Keep the value out of evaluated JavaScript, diagnostic error
+      // text, screenshots and assertion diffs. The observer has no RPC.
+      await js('d.querySelector("[name=code]").focus()');
+      await rpc('Input.insertText', { text: value });
+      await js('d.querySelector("[name=code]").form.requestSubmit()');
+    }
+    async function localDisplay() {
+      privateDisplay = undefined;
+      await js('d.body.dataset.requested="yes";d.forms[0].querySelector("button").click()');
+      await wait('!d.body.dataset.requested && d.querySelector("[name=code]")');
+      assert(privateDisplay);
+    }
     async function pair(bad = false) {
       await rpc('Page.navigate', { url: base + '/pair' });
       await wait('d.querySelector("[name=code]")');
-      if (mode === 'browser') {
-        privateDisplay = undefined;
-        await js('d.forms[0].querySelector("button").click()');
-        for (let i = 0; i < 100 && !privateDisplay; i++) await pause(100);
-        await wait('d.querySelector("[name=code]")');
-        assert(privateDisplay);
-      }
-      const code = mode === 'browser' ? privateDisplay : issuePairing();
+      if (mode === 'browser' || desktop) await localDisplay();
+      const code = mode === 'browser' || desktop ? privateDisplay : issuePairing();
+      privateDisplay = undefined;
       if (bad) shift += 301000;
       if (bad) await capture('00-pair');
-      await js(
-        'd.querySelector("[name=code]").value="' +
-          code +
-          '";d.querySelector("[name=code]").form.submit()',
-      );
+      await submitPairing(code);
       if (bad) {
         await wait('d.body.innerText.includes("Code expired")');
         await capture('00-expired');
         return;
       }
       await wait('d.querySelector(".reference-work")');
+    }
+    if (desktop) {
+      const runNumber = resume ? 2 : 1;
+      if (resume) {
+        assert.equal(log.progress().open, 'return');
+        assert.equal(log.progress().latest.prediction, 'access-only');
+        assert.equal(get('desktop-1.json').scope, digest);
+      } else {
+        log.command('goal', 'access');
+        log.command('exposure', 'fresh-example');
+        log.command('prediction', 'access-only');
+      }
+      // This mode uses the actual supervised desktop launcher. The
+      // browser remains headless and the isolated display is never
+      // switched to the user's input desktop.
+      await rpc('Emulation.setDeviceMetricsOverride', {
+        width: 1093,
+        height: 614,
+        mobile: false,
+        deviceScaleFactor: 1.25,
+      });
+      await rpc('Page.navigate', { url: base + '/pair' });
+      await wait('d.querySelector("[name=code]")');
+      const timing = await js('return d.body.innerText');
+      assert(timing.includes('five minutes') && timing.includes('eight-hour'));
+      await capture('desktop-' + runNumber + '-pair');
+      await js('d.forms[0].querySelector("button").click()');
+      await wait('d.body.innerText.includes("Private display unavailable")');
+      await capture('desktop-' + runNumber + '-recovery');
+      assert(privateDisplay);
+      await js('d.querySelector("a").click()');
+      await wait('d.querySelector("[name=code]")');
+      await submitPairing(privateDisplay);
+      privateDisplay = undefined;
+      await wait('d.body.innerText.includes("Code expired")');
+      await pair();
+      assert(displayed.length === 1 && displayed[0].visible && displayed[0].layout);
+      await wait('b("Authorize bounded study")?.disabled');
+      const proposal = await js('return d.body.innerText');
+      assert(
+        proposal.includes('Intercepted transport') &&
+          !proposal.includes('No current financial observation'),
+      );
+      await capture('desktop-' + runNumber + '-monitor');
+      assert(!existsSync(join(root, 'study-grant.json')) && !starts.length);
+      log.command('close');
+      log.command('reason', 'insufficient-evidence');
+      log.command('outcome', 'UNVERIFIED');
+      if (!resume) {
+        log.command('goal', 'return');
+        log.command('exposure', 'prior');
+        log.command('prediction', 'access-only');
+      }
+      const grant = JSON.parse(read(join(pool, 'allocation.json')));
+      assert(grant.expires === release.expires && grant.ends === release.expires);
+      assert(Date.now() < release.expires);
+      put('desktop-' + runNumber + '.json', {
+        scope: digest,
+        build: release.build,
+        simulated: true,
+        unverified: true,
+        realWinFormsOnSeparateDesktop: displayed[0],
+        fontPoints: 20,
+        browser: await js('return navigator.userAgent'),
+        browserMode: 'headless',
+        cssViewport: [1093, 614],
+        deviceScaleFactor: 1.25,
+        failureExplained: true,
+        failedPairingInvalidated: true,
+        advancedMs: resume ? breakMs : 0,
+        restarted: resume,
+        installation: hash(setting),
+        expires: release.expires,
+        dispatches: starts.length,
+        grant: false,
+        observation: log.report(),
+      });
+      return;
     }
     await pair(true);
     await pair();
@@ -1257,10 +1371,41 @@ async function browser() {
         await type('reason', 'unsaved edit');
         await wait(see('Unsaved changes'));
         await capture('14-unsaved');
+        // A break after the first persisted judgment must preserve the
+        // original permission, draft, funding and prior dispatches. The
+        // input count is not being reused for an outstanding generation.
+        const snapshot = () => ({
+          scope: digest,
+          approval: hash(read(join(root, 'study-grant.json'))),
+          work: hash(read(join(root, 'study-draft-1.json'))),
+          readiness: hash(read(join(pool, 'readiness.json'))),
+          funding: hash(read(join(pool, 'allocation.json'))),
+          starts: [...starts],
+        });
+        const beforeBreak = snapshot();
         await rpc('Page.navigate', { url: 'about:blank' });
-        await pause(200);
-        await go();
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+        exerciseBreak();
+        assert(
+          Date.now() <
+            Math.min(
+              release.expires,
+              allocated.ends,
+              allocated.expires,
+              get('study-grant.json').until,
+            ),
+        );
+        ({
+          server,
+          origin: base,
+          issuePairing,
+        } = await researchOperator(process.cwd(), digest, intercept));
+        await pair();
         await wait('g("progress")?.textContent.startsWith("1 of ")&&' + ready);
+        assert.deepEqual(snapshot(), beforeBreak);
+        assert(!existsSync(join(root, 'study-draft-2.json')));
+        states.push({ restartAfterSave: true, advancedMs: breakMs, readback: beforeBreak });
         await hit('g("prev")');
         await wait(ready);
         assert.equal(await js('return g("reason").value'), '');

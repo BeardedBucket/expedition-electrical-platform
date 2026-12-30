@@ -22,6 +22,7 @@ import { STRUCTURED_RATING } from './structured-rating.js';
 import {
   PDF_PV_SCOPE,
   SHARED_PANEL_REVIEW,
+  completeModuleSchedule,
   nameplateQuantity,
   panelQuantity,
   moduleTitle,
@@ -588,10 +589,7 @@ function moduleNameplate(fact: QualifiedFactArtifact) {
   const conditions = passages.filter((e) => e.role === 'qualifier').map((e) => e.text!);
   if (
     html
-      ? conditions.length ||
-        new Set(headers.map((e) => panelQuantity(e.text!)).filter(Boolean)).size !== 5 ||
-        !headers.some((e) => /^dimensions:?$/i.test(e.text!)) ||
-        !headers.some((e) => /^weight:?$/i.test(e.text!))
+      ? conditions.length || !completeModuleSchedule(headers.map((e) => e.text!))
       : !passages.some((e) => e.role === 'context' && moduleTitle(e.text!)) ||
         conditions.length !== 1 ||
         !/^electrical (?:characteristics|specifications)$/i.test(conditions[0]!)

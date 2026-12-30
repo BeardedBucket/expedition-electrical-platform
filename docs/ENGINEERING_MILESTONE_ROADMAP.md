@@ -207,3 +207,7 @@ Apply [operator readiness](OPERATOR_READINESS.md) across all future milestones. 
 ### Permanent maintainer review and acceptance
 
 Within the existing gate, prove exact-scope original evidence, four understandable decisions, change preview, editable history, recovery and separate product and research authority. Apply [single-operator acceptance](OPERATOR_READINESS.md#independent-task-protocol) to every materially changed consequential interaction. The owner alone uses the browser. Codex prepares isolated practice and observes. ChatGPT independently reviews the redacted record. The owner decides acceptance. Explain affected pages after unassisted attempts and verify before live use. Carry missing human proof forward. Keep publication-first family ingestion after the sealed and scored discovery experiment. Keep backup independent.
+
+## PR 91 continuity
+
+Resolve deterministic controller contradictions, companion gaps and scoped restrictions in the current workflow. Keep installation, operation, logical construction and fitted verification separate. Preserve unassisted operator acceptance as open until independently observed. Rehearsal grants no live authority. Keep the present research closure, liabilities and discovery scorecard intact. Publication-First Product Family Ingestion and Consolidated Review, including complete publication coverage review, follows sealed and scored independent discovery. Keep the single integrated gate open.

@@ -79,9 +79,18 @@ export function moduleTitle(text: string) {
   );
 }
 
-/** A table on a commercial page can also describe compatible equipment.
- * Require one closed five-point electrical set, the physical rows in that
- * same table and a module type in the Product's exact primary heading. */
+// The closed signature distinguishes a generating schedule from a charger
+// specification or a list of compatible equipment. Its electrical members are
+// independent of physical fit. A duplicate point leaves ownership ambiguous.
+// Use the same witness when rechecking the retained headers in mapping.
+export function completeModuleSchedule(labels: string[]) {
+  const points = labels.map(panelQuantity).filter((q) => q !== undefined);
+  const required = ['pmax', 'vmp', 'imp', 'voc', 'isc'] as const;
+  return points.length === required.length && required.every((q) => points.includes(q));
+}
+
+/** Require an exact Product heading and one locally owned electrical table.
+ * Mechanical rows are optional. No test condition follows from a title. */
 export function ownedHtmlModule<
   T extends { label: string; path: string; label_path: string; context: string[] },
 >(heading: string, pairs: T[]) {
@@ -95,7 +104,7 @@ export function ownedHtmlModule<
       moduleTitle(fields[1]!));
   if (!titled) return;
   const points = pairs.filter((p) => panelQuantity(p.label));
-  if (points.length !== 5 || new Set(points.map((p) => panelQuantity(p.label))).size !== 5) return;
+  if (!completeModuleSchedule(points.map((p) => p.label))) return;
   const table = /^(.*\/table\[\d+\]\/)(?:tbody\[\d+\]\/)?tr\[\d+\]\/cell\[2\]$/.exec(
     points[0]!.path,
   )?.[1];
@@ -105,8 +114,6 @@ export function ownedHtmlModule<
   if (
     local.some((p) => p.context.length) ||
     labels.length !== new Set(labels).size ||
-    !labels.includes('dimensions') ||
-    !labels.includes('weight') ||
     local.some(
       (p) =>
         !panelQuantity(p.label) &&

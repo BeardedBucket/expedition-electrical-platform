@@ -5,6 +5,42 @@
   "type": "object",
   "required": ["id", "manufacturer", "model", "verification_status"],
   "properties": {
+    "evidence_reconciliation": {
+      "$comment": "Current-use exclusion overlay only. This is not admissible technical content.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "digest", "holds"],
+      "properties": {
+        "version": { "const": "publication-scope.v1" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "holds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reasons"],
+            "oneOf": [
+              { "required": ["fact_id"], "properties": { "fact_id": {} } },
+              { "required": ["withheld_quantity"], "properties": { "withheld_quantity": {} } }
+            ],
+            "properties": {
+              "withheld_quantity": {
+                "enum": ["charge_power_limit", "rated_charge_current", "rated_discharge_current"]
+              },
+              "nominal_v": { "type": "number", "exclusiveMinimum": 0 },
+              "solar_only": { "const": true },
+              "fact_id": { "type": "string", "minLength": 1 },
+              "reasons": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      }
+    },
     "installation_requirements": {
       "$comment": "Bounds limit reviewed data expansion during installed and portable replay. They are not product limits.",
       "type": "object",

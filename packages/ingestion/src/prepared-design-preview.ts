@@ -16,8 +16,12 @@ export function previewPreparedDesign(
   withdrawQuantities: readonly string[] = [],
   comparison?: import('./prepared-consumer-review.js').InterpretationComparison,
 ) {
-  const { groups, evidence, interpretation } = productReviewPlan(p, comparison);
+  const { groups, evidence, interpretation, evidence_reconciliation } = productReviewPlan(
+    p,
+    comparison,
+  );
   return {
+    evidence_reconciliation,
     evidence,
     ...(interpretation ? { interpretation } : {}),
     groups,

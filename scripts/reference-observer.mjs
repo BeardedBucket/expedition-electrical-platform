@@ -67,6 +67,59 @@ const effects = [
 ];
 const uncertain = 'UNVERIFIED';
 const hash = (x) => createHash('sha256').update(JSON.stringify(x)).digest('hex');
+// Only record a redacted basis for the observer's judgment. The person's
+// words and the independent assessment stay in the private report. An
+// eligible action never assigns itself a grade.
+const corrective = ['material-misunderstanding', 'inaccessible', 'unsafe-effect'];
+const reasons = ['matched', 'minor-friction', 'insufficient-evidence', ...corrective];
+const reports = {
+  confusion: ['reported', 'none-reported', 'unknown', 'material'],
+  recovery: ['observed', 'not-observed', 'unknown'],
+  retest: ['after-help', 'independent', 'unknown'],
+};
+const reviewChoices = ['correct', 'confirm', 'insufficient', 'reject'];
+const markers = {
+  authorize: 'study-grant.json',
+  coverage: 'study-coverage-decision.json',
+  review: 'study-resolved.json',
+  accept: 'study-accepted.json',
+};
+// These constraints compare a prediction with *what the server saw*.
+// For example a successful pause can leave already claimed work pending.
+// No rule infers comprehension, assigns the correct volunteer judgment,
+// or grants permission for the next step.
+function compatible(goal, prediction, event, evidence) {
+  const { choice, actual } = event;
+  const matches = (tasks, predictions, phases) =>
+    tasks.includes(goal) && predictions.includes(prediction) && phases.includes(actual);
+  if (choice === 'connect') return matches(['access', 'return'], ['access-only'], ['paired']);
+  if (reviewChoices.includes(choice))
+    return matches(
+      [evidence.edited ? 'revise' : 'volunteer'],
+      ['editable', 'only-this-reading', ...(choice === 'insufficient' ? ['open-question'] : [])],
+      ['review'],
+    );
+  if (choice === 'authorize')
+    return matches(['administration'], ['disclosure', 'cost'], ['reading']);
+  if (choice === 'pause')
+    return matches(
+      ['break'],
+      ['reversible', ...(actual === 'reading' ? ['pending'] : [])],
+      ['reading', 'paused'],
+    );
+  if (choice === 'cancel') return matches(['end'], ['permanent'], ['reading', 'paused']);
+  if (choice === 'resume')
+    return matches(['return', 'exception'], ['disclosure', 'cost'], ['reading']);
+  if (choice === 'successor') return matches(['exception'], ['disclosure', 'cost'], ['reading']);
+  if (choice === 'coverage')
+    return matches(
+      ['coverage'],
+      [evidence.held ? 'open-question' : 'disclosure'],
+      ['reading', ...(evidence.held ? ['blocked'] : [])],
+    );
+  if (choice === 'review') return matches(['seal'], ['locked'], ['resolved']);
+  return choice === 'accept' && matches(['accept'], ['research-only'], ['accepted']);
+}
 function persist(path, data) {
   writeFileSync(path, JSON.stringify(data), { flag: 'wx' });
 }
@@ -121,6 +174,106 @@ export function journal(root, build, simulated = false) {
     assert(list.includes(key));
     return key;
   };
+  // A receipt visible at submission can be lost or changed before the
+  // observer closes the attempt. Check it again on grading and readback.
+  // Only a digest and the kind of change leave this function.
+  function evidenceFor(e) {
+    if (!e || e.actual === 'refused') return null;
+    try {
+      if (e.choice === 'connect') return e.actual === 'paired' ? { paired: true } : null;
+      if (reviewChoices.includes(e.choice)) {
+        if (e.revision < 1 || !e.durable) return null;
+        const draft = (n) => read(join(root, 'study-draft-' + n + '.json'));
+        const currentDraft = draft(e.revision);
+        if (hash(currentDraft) !== e.durable) return null;
+        const before = e.revision > 1 ? draft(e.revision - 1) : null;
+        if (before && before.queue !== currentDraft.queue) return null;
+        const previous = before ? before.actions : {};
+        const next = currentDraft.actions;
+        if (Object.keys(previous).some((k) => !Object.hasOwn(next, k))) return null;
+        const changes = Object.keys(next).filter(
+          (k) => !Object.hasOwn(previous, k) || hash(next[k]) !== hash(previous[k]),
+        );
+        if (changes.length !== 1 || next[changes[0]].action !== e.choice) return null;
+        return {
+          draft: e.durable,
+          edited: Object.hasOwn(previous, changes[0]),
+          previous: hash(before),
+        };
+      }
+      if (!e.receipt) return null;
+      const target = markers[e.choice];
+      if (!target)
+        return controlReceipt(e.choice, e.prior) === e.receipt ? { receipt: e.receipt } : null;
+      const record = read(join(root, target));
+      if (hash(record) !== e.receipt) return null;
+      if (e.choice === 'coverage') {
+        const rows = Object.values(record.resolution.actions);
+        const clear = ['blank', 'irrelevant', 'no_applicable_evidence'];
+        const holds = ['missing', 'unreadable', 'incomplete', 'contamination', 'unresolved'];
+        if (!rows.length || rows.some((r) => ![...clear, ...holds].includes(r.disposition)))
+          return null;
+        return { receipt: e.receipt, held: rows.some((r) => holds.includes(r.disposition)) };
+      }
+      return { receipt: e.receipt };
+    } catch {
+      return null;
+    }
+  }
+  function assessment(all) {
+    const by = (type) => all.find((e) => e.type === type);
+    const goal = by('goal');
+    const exposure = by('exposure');
+    const prediction = by('prediction');
+    const submission = by('effect');
+    const closed = by('closed');
+    const evidence = evidenceFor(submission);
+    const material = all.some((e) => e.type === 'confusion' && e.value === 'material');
+    const consistent = Boolean(
+      goal &&
+      exposure &&
+      prediction &&
+      submission &&
+      closed &&
+      evidence &&
+      exposure.value !== 'unknown' &&
+      prediction.value !== 'unknown' &&
+      exposure.number < submission.number &&
+      prediction.number < submission.number &&
+      submission.number < closed.number &&
+      all.filter((e) => e.type === 'effect').length === 1 &&
+      !material &&
+      !all.some((e) => e.type === 'retest' && e.value === 'after-help') &&
+      compatible(goal.goal, prediction.value, submission, evidence),
+    );
+    const record = {
+      goal: goal?.number ?? null,
+      exposure: exposure?.number ?? null,
+      prediction: prediction?.number ?? null,
+      submitted: submission?.number ?? null,
+      closed: closed?.number ?? null,
+      evidence,
+    };
+    return { record, consistent, material };
+  }
+  function permits(all, grade) {
+    const reason = all.find((e) => e.type === 'reason');
+    const { record, consistent, material } = assessment(all);
+    if (material || corrective.includes(reason?.value))
+      return grade === 'CORRECTION REQUIRED' && corrective.includes(reason?.value);
+    if (grade === uncertain) return true;
+    return (
+      !simulated &&
+      consistent &&
+      reason &&
+      hash(record) === hash(reason.record) &&
+      !all.some((e) => e.type === 'assistance') &&
+      ((grade === 'PASS' &&
+        reason.value === 'matched' &&
+        !all.some((e) => e.type === 'confusion' && e.value === 'reported')) ||
+        (grade === 'PASS WITH OBSERVATION' && reason.value === 'minor-friction'))
+    );
+  }
   function command(verb, value) {
     if (verb === 'goal') {
       assert(!open() && Object.hasOwn(goals, value));
@@ -147,44 +300,26 @@ export function journal(root, build, simulated = false) {
       });
       return;
     }
-    if (['confusion', 'recovery', 'retest'].includes(verb)) {
+    if (Object.hasOwn(reports, verb)) {
       assert(open());
-      append(verb, {
-        value: select(
-          [
-            'reported',
-            'none-reported',
-            'unknown',
-            'observed',
-            'not-observed',
-            'after-help',
-            'independent',
-          ],
-          value,
-        ),
-      });
+      append(verb, { value: select(reports[verb], value) });
+      return;
+    }
+    if (verb === 'reason') {
+      const all = group();
+      assert(
+        current()?.type === 'closed' &&
+          !all.some((e) => ['outcome', 'reason', 'assistance'].includes(e.type)),
+      );
+      const { record, material } = assessment(all);
+      assert(!material || value === 'material-misunderstanding');
+      append('reason', { value: select(reasons, value), record });
       return;
     }
     if (verb === 'outcome') {
       assert(current()?.type === 'closed' && !group().some((e) => e.type === 'outcome'));
       assert(!simulated || value === uncertain);
-      if (value.startsWith('PASS')) {
-        const all = group();
-        const submitted = all.find((e) => e.type === 'effect');
-        assert(
-          submitted &&
-            (submitted.choice === 'connect' ||
-              (['correct', 'confirm', 'insufficient', 'reject'].includes(submitted.choice)
-                ? submitted.durable
-                : submitted.receipt)) &&
-            all.some((e) => e.type === 'prediction' && e.value !== 'unknown') &&
-            all.some((e) => e.type === 'exposure' && e.value !== 'unknown') &&
-            all.filter((e) => e.type === 'effect').length === 1 &&
-            !all.some(
-              (e) => e.type === 'assistance' || (e.type === 'effect' && e.actual === 'refused'),
-            ),
-        );
-      }
+      assert(permits(group(), value));
       append(verb, { value: select(outcomes, value) });
       return;
     }
@@ -215,19 +350,23 @@ export function journal(root, build, simulated = false) {
     // Bind the authenticated decision itself. The derived Python copy
     // can lag coverage or precede acceptance. A prior successful decision
     // cannot stand in for a refused attempt.
-    const marker = {
-      authorize: 'study-grant.json',
-      coverage: 'study-coverage-decision.json',
-      review: 'study-resolved.json',
-      accept: 'study-accepted.json',
-    }[choice];
+    const marker = markers[choice];
+    const parent = /^[a-f0-9]{64}$/.test(prior) ? prior : null;
     const receipt =
       actual === 'refused'
         ? null
         : marker && existsSync(join(root, marker))
           ? hash(read(join(root, marker)))
-          : controlReceipt(choice, prior);
-    append('effect', { choice, actual, revision, durable, receipt, inAttempt: open() });
+          : controlReceipt(choice, parent);
+    append('effect', {
+      choice,
+      actual,
+      revision,
+      durable,
+      receipt,
+      prior: parent,
+      inAttempt: open(),
+    });
   }
   function report() {
     const result = [];
@@ -244,12 +383,23 @@ export function journal(root, build, simulated = false) {
       const value = (type) => same.findLast((a) => a.type === type)?.value ?? null;
       const first = same.find((a) => a.type === 'effect');
       const initial = e === first || !first;
+      const marked = initial && same.find((a) => a.type === 'outcome');
+      const recordedOutcome = marked?.value ?? null;
+      // Preserve later coaching as its own event. It cannot supply
+      // missing independent evidence or erase an earlier judgment.
+      const eligible =
+        marked &&
+        permits(
+          same.filter((x) => x.number < marked.number),
+          recordedOutcome,
+        );
       result.push({
         build,
         scenario: e.scenario,
         simulated,
         sequence: e.number,
         goal: same.find((a) => a.type === 'goal')?.goal ?? null,
+        neutralTask: goals[same.find((a) => a.type === 'goal')?.goal] ?? null,
         exposure: value('exposure'),
         prediction: initial ? value('prediction') : null,
         firstChoice: first?.choice ?? null,
@@ -264,10 +414,16 @@ export function journal(root, build, simulated = false) {
           'Intercepted server result and local draft readback when present. Prediction, exposure and confusion are self-report. No browser observation inferred.',
         confusion: value('confusion'),
         assistance: value('assistance'),
+        afterClosure: same
+          .filter((item) => item.type === 'assistance')
+          .map(({ number, value }) => ({ number, value })),
+        reasoning: initial ? value('reason') : null,
+        assessment: initial ? (same.find((a) => a.type === 'reason')?.record ?? null) : null,
+        recordedOutcome,
         recovery: value('recovery'),
         retest: value('retest'),
         closedUnassisted: same.some((a) => a.type === 'closed'),
-        outcome: initial ? (value('outcome') ?? uncertain) : uncertain,
+        outcome: eligible ? recordedOutcome : uncertain,
       });
     }
     return result;
@@ -288,7 +444,7 @@ export function journal(root, build, simulated = false) {
 // The private run directory is the same-user boundary. A new host takes
 // requests for its own instance only. Never execute a stale command after
 // a break or retry on uncertain delivery.
-const idPattern = /^practice-[0-9a-f]{32}-(?:guided|drill)$/;
+const idPattern = /^practice-[0-9a-f]{32}-(?:guided|drill|desktop)$/;
 export function channel(root, records, status, control) {
   direct(root);
   assert(idPattern.test(basename(root)));
@@ -360,6 +516,7 @@ export async function request(run, verb, value = '') {
     'assistance',
     'recovery',
     'retest',
+    'reason',
     'outcome',
     ...controls,
   ];
@@ -369,25 +526,11 @@ export async function request(run, verb, value = '') {
     prediction: predictions,
     exposure: ['prior', 'fresh-example', 'unknown'],
     assistance: ['explanation', 'walkthrough', 'recovery'],
+    reason: reasons,
+    ...reports,
     outcome: outcomes,
   };
-  const categories = [
-    'reported',
-    'none-reported',
-    'unknown',
-    'observed',
-    'not-observed',
-    'after-help',
-    'independent',
-  ];
-  assert(
-    (Object.hasOwn(valid, verb)
-      ? valid[verb]
-      : ['confusion', 'recovery', 'retest'].includes(verb)
-        ? categories
-        : ['']
-    ).includes(value),
-  );
+  assert((Object.hasOwn(valid, verb) ? valid[verb] : ['']).includes(value));
   const root = direct(resolve('../review-archive/runs', run));
   const n = readdirSync(root).filter((x) => /^instance-\d+\.json$/.test(x)).length;
   const { id } = read(join(root, 'instance-' + n + '.json'));

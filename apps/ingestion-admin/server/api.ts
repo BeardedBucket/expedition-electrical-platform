@@ -71,6 +71,7 @@ export type OperatorService = Pick<
       | 'visualEvidencePage'
       | 'reviewVisual'
       | 'reviewPublication'
+      | 'currentReviewEvidence'
       | 'prepareConsumerDraft'
       | 'reviewAuthoredFacts'
       | 'previewAuthoredProductAdmission'
@@ -346,6 +347,10 @@ export function createOperatorApi(
     resolveOwner: (req: IncomingMessage) => string | undefined | Promise<string | undefined>;
   },
 ) {
+  // A POST can render the next scope directly. Resolve current evidence on
+  // that route as well as on a full reload. Never mutate a stored review.
+  const detailOf = async (job: Parameters<typeof jobDetail>[0]) =>
+    jobDetail(job, undefined, await service.currentReviewEvidence?.(job));
   return createServer((req, res) => {
     const requestId = randomUUID();
     res.setHeader('X-Request-Id', requestId);
@@ -528,7 +533,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(await service.reviewVisual(id, await jsonBody(req), principal.auditLabel)),
+          await detailOf(await service.reviewVisual(id, await jsonBody(req), principal.auditLabel)),
         );
       }
       const publicationMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/publication-review$/.exec(
@@ -543,7 +548,9 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(await service.reviewPublication(id, await jsonBody(req), principal.auditLabel)),
+          await detailOf(
+            await service.reviewPublication(id, await jsonBody(req), principal.auditLabel),
+          ),
         );
       }
       const consumerDraftMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/prepared-consumer-draft$/.exec(
@@ -561,7 +568,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(await service.prepareConsumerDraft(id, await jsonBody(req))),
+          await detailOf(await service.prepareConsumerDraft(id, await jsonBody(req))),
         );
       }
       const authoredReviewMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/authored-fact-review$/.exec(
@@ -575,7 +582,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.reviewAuthoredFacts(authoredReviewMatch[1]!, {
               ...body,
               actor_label: principal.auditLabel,
@@ -658,7 +665,7 @@ export function createOperatorApi(
             id: `intake.${randomUUID()}`,
             ...input,
           });
-          return send(res, 201, jobDetail(job));
+          return send(res, 201, await detailOf(job));
         }
         throw new RequestError(405, 'Method not allowed.');
       }
@@ -857,7 +864,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.recordSemanticDecision(jobMatch[1], {
               ...request,
               actor_label: principal.auditLabel,
@@ -902,7 +909,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.recordHumanAdjudication(jobMatch[1], {
               ...request,
               actor_label: principal.auditLabel,
@@ -1008,7 +1015,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.resumeDeferredReview(jobMatch[1], {
               expected_lifecycle_snapshot: body.expected_lifecycle_snapshot,
               actor_label: principal.auditLabel,
@@ -1049,7 +1056,7 @@ export function createOperatorApi(
           return send(
             res,
             200,
-            jobDetail(
+            await detailOf(
               await service.submitApproval(jobMatch[1]!, approval, undefined, selection, {
                 components,
               }),
@@ -1061,7 +1068,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.submitApproval(
               jobMatch[1],
               { ...approval, reviewer_id: principal.auditLabel },
@@ -1084,7 +1091,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(await service.recoverAdmission(jobMatch[1], canonicalRoot)),
+          await detailOf(await service.recoverAdmission(jobMatch[1], canonicalRoot)),
         );
       }
       if (jobMatch[2] === '/finalize' && req.method === 'POST') {
@@ -1104,7 +1111,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.finalizeJob(
               jobMatch[1],
               {
@@ -1128,7 +1135,7 @@ export function createOperatorApi(
             throw new RequestError(400, 'Source-selection recovery accepts no request fields.');
           if (!service.reopenSourceSelection)
             throw new Error('Source-selection recovery is not configured.');
-          return send(res, 200, jobDetail(await service.reopenSourceSelection(jobMatch[1])));
+          return send(res, 200, await detailOf(await service.reopenSourceSelection(jobMatch[1])));
         }
         const field = action === 'candidates' ? 'official_product_uri' : 'attempt_id';
         if (
@@ -1147,7 +1154,7 @@ export function createOperatorApi(
                 body[field],
                 action === 'accept' ? 'accepted' : 'rejected',
               );
-        return send(res, 200, jobDetail(job));
+        return send(res, 200, await detailOf(job));
       }
       if (jobMatch[2] === '/preparation/reopen' && req.method === 'POST') {
         await requirePermission('product.review', 'job', jobMatch[1]);
@@ -1166,7 +1173,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.reopenPreparation(
               jobMatch[1],
               body.expected_review_snapshot,
@@ -1182,7 +1189,7 @@ export function createOperatorApi(
         prepareStarted = performance.now();
         logRequest('PREPARE REQUEST START', context);
         const job = await service.prepareJob(jobMatch[1]);
-        send(res, 200, jobDetail(job));
+        send(res, 200, await detailOf(job));
         logRequest('PREPARE REQUEST COMPLETE', context, {
           state: job.state,
           elapsed_ms: Math.round(performance.now() - prepareStarted),
@@ -1191,7 +1198,7 @@ export function createOperatorApi(
       }
       if (!jobMatch[2] && req.method === 'GET') {
         const job = await service.getJob(jobMatch[1]);
-        const detail = jobDetail(job);
+        const detail = await detailOf(job);
         const bridge =
           job.preparation?.status === 'review_ready' ? job.preparation.bridge : undefined;
         if (!canonicalRoot || !detail.product_review || !bridge?.candidate)

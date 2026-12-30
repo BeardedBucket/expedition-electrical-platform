@@ -492,3 +492,7 @@ Apply the [deterministic construction contract](OBSERVATION_CONSTRUCTION.md) bef
 ### Maintainer review checkpoint
 
 Document the minimum useful engineering claim and the specific dependent comparison before designing an editor. Preserve source ownership, related statements, saved work and separately auditable authority. Apply [operator readiness](OPERATOR_READINESS.md) and its independent single-owner protocol to every meaningful intervention. Demonstrate a genuine wrong-owner quotation, changed subject, competing readings, uncertainty, stale evidence and restart through ordinary controls. Check downstream dispositions and unrelated outcomes. Keep automated, observed and self-reported evidence distinct.
+
+## Controller reconciliation checkpoint
+
+Exercise the [current publication contract](ARCHITECTURE.md#current-publication-evidence) with no reader, omission, partial coverage and reordered duplicates. A confirmed selection does not resolve contrary evidence. Retain the battery current and each nominal-class power as separate obligations. Run the registered companion, scopeproof, reconciliation and maintainer proofs. Inspect the current and historical installed results, adverse mutations, omitted locator and the first failed premise. Maintain independent electrical readings through mechanical omissions. Include the Windows desktop and redacted observation evidence separately from automated browser and independent participant evidence.

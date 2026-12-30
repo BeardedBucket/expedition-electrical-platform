@@ -32,7 +32,7 @@ export type Interception = {
   // Intercepted practice only. No raw request, note, credential, session
   // handle or executable capability may cross into the observation channel.
   practiceEvent?: (choice: string, effect: string, revision: number, prior?: string) => void;
-  presentLocally?: (oneUse: string) => void;
+  presentLocally?: (oneUse: string) => void | Promise<void>;
   observe?: (phase: () => string) => void;
   release?: string;
   sessionTime?: () => number;

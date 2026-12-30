@@ -9,6 +9,7 @@ import { reconcileInterpretation, type LocalInterpretation } from './interpretat
 import { switchVoltage } from './switch-voltage.js';
 import { chargingPassages } from './charging-passages.js';
 import { productInterfaceScopes } from './product-interface-scope.js';
+import { publicationInventory, reconcilePublications } from './evidence-reconciliation.js';
 import { protectionNameplateMeaning } from './protection-nameplate.js';
 import type {
   SourceGroundedDraft,
@@ -60,11 +61,80 @@ export function preparedEngineeringRatings(
   replay?: LocalInterpretation,
   inspectPending = false,
 ) {
-  const { ratings } = compileEngineeringEvidence(preparation, inspectPending);
-  if (!replay) return ratings;
-  const result = reconcileInterpretation(preparation, ratings, replay);
-  const held = result.withheld ?? [];
-  return ratings.filter((r) => !held.includes(r.id)).concat(result.additional);
+  return reconciledEngineeringEvidence(preparation, replay, inspectPending).ratings;
+}
+
+// The compiler retains the original candidates, including disputed readings.
+// All offer and write boundaries derive the same scoped subset. Reader
+// participation, packet completeness and reviewer selection cannot clear a
+// conflict that is already in the retained publications.
+export function reconciledEngineeringEvidence(
+  preparation: ProductionIngestWorkflowResult,
+  replay?: LocalInterpretation,
+  inspectPending = false,
+  related: import('./evidence-reconciliation.js').PublicationInventory[] = [],
+) {
+  const evidence = compileEngineeringEvidence(preparation, inspectPending);
+  const packet = replay
+    ? reconcileInterpretation(preparation, evidence.ratings, replay)
+    : undefined;
+  const all = evidence.ratings.concat(packet?.additional ?? []);
+  const inventory = publicationInventory(preparation, all, packet?.withheld);
+  const result = reconcilePublications([inventory, ...related]);
+  const held = new Set(packet?.withheld ?? []);
+  for (const decision of result.decisions)
+    if (decision.disposition === 'withheld')
+      for (const member of decision.members)
+        if (
+          member.id &&
+          inventory.observations.some((r) => r.point === member.point && member.id === r.id)
+        )
+          held.add(member.id);
+  const ratings = all.filter((r) => !held.has(r.id));
+  const missing = result.exceptions.filter((e) => e.reason === 'missing_companion');
+  const reconciliation = packet && {
+    ...packet,
+    diagnostics: packet.diagnostics?.map((row) => {
+      if (!row.binding || !held.has(row.binding)) return row;
+      const hold = result.decisions.find(
+        (d) => d.disposition === 'withheld' && d.members.some((m) => m.id === row.binding),
+      );
+      return hold
+        ? {
+            ...row,
+            decision: 'held' as const,
+            reason: hold.reasons.join(', '),
+            local: [
+              ...row.local,
+              ...hold.issues.map((x) => ({ locator: x.locator, text: x.quote })),
+            ],
+          }
+        : row;
+    }),
+    withheld: [...held].sort(),
+    ...(packet.coverage
+      ? {
+          coverage: [
+            ...packet.coverage,
+            ...missing.map((e) => ({
+              id: artifactDigest(e),
+              capture: e.dependency!,
+              start: 0,
+              end: 0,
+              status: 'missing' as const,
+              received: 0,
+              omissions: [e.quote],
+              superseded: [],
+              active: null,
+              duplicates: 0,
+            })),
+          ],
+        }
+      : {}),
+    accepted: packet.accepted.filter((id) => !held.has(id)),
+    additional: packet.additional.filter((r) => !held.has(r.id)),
+  };
+  return { evidence, ratings, reconciliation, result, inventory };
 }
 
 // The provisional interpretation has its own trust boundary. It can survive

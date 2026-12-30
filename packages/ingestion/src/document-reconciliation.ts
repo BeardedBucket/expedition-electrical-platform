@@ -4,6 +4,7 @@ import {
   type DocumentBlock,
 } from './production-contracts.js';
 import { publicationRequest, type Representation } from './publication-request.js';
+import { citedClasses, nominalBatteryClasses } from './battery-class-scope.js';
 import { controllerRating, type ConsumerMeaning } from './consumer-rating-meaning.js';
 import type { ProductionIngestWorkflowResult as Prepared } from './production-ingest-workflow.js';
 import type { compileEngineeringEvidence } from './production-engineering-ratings.js';
@@ -162,26 +163,61 @@ export function electricalOperand(text: string, model: string) {
       voltage = Number(nominal[1]);
       continue;
     }
-    const m = /^([A-Za-z -]+?)\s*[:=]\s*((\d+(?:\.\d+)?)\s*([AW]))$/.exec(clause);
+    const m = /^([A-Za-z -]+?)\s*[:=]\s*((\d+(?:\.\d+)?)\s*(mA|[AW]))$/.exec(clause);
     if (!m || reading) return;
     const tokens = m[1]!.trim().toLowerCase().split(/[ -]+/).sort().join(' ');
     // Closed sets prevent a rating for another port, an optional accessory,
     // peak duty or an extra scope word from disappearing in normalization.
     if (tokens === 'charge dc output power rated' && m[4] === 'W') quantity = 'charge_power_limit';
-    else if (tokens === 'charge current dc output rated' && m[4] === 'A')
+    else if (tokens === 'charge current dc output rated' && (m[4] === 'A' || m[4] === 'mA'))
       quantity = 'rated_charge_current';
     else if (tokens === 'current dc discharge load output rated' && m[4] === 'A')
       quantity = 'rated_discharge_current';
     else return;
     reading = m[2]!;
     unit = m[4]!;
-    value = Number(m[3]);
+    // The literal and printed unit stay attached to the observation.
+    // SI milliampere conversion applies only to the recognized current.
+    value = unit === 'mA' ? Number(m[3]) / 1000 : Number(m[3]);
   }
   if (!quantity) return;
-  const meaning = controllerRating(quantity, value, voltage);
-  if (meaning) return { meaning, reading, unit, conditions: condition ? [condition] : [] };
+  const currentClass = quantity !== 'charge_power_limit' && voltage !== undefined;
+  if (currentClass && (!(voltage! > 0) || !Number.isFinite(voltage))) return;
+  const base = controllerRating(quantity, value, currentClass ? undefined : voltage);
+  if (!base) return;
+  const meaning: ConsumerMeaning = currentClass
+    ? { ...base, conditions: [{ key: 'battery_voltage_v', unit: 'V', value: voltage! }] }
+    : base;
+  return { meaning, reading, unit, conditions: condition ? [condition] : [] };
 }
-const operand = (m: ConsumerMeaning) => key([m.quantity, m.mode, m.conditions]);
+export type Operand = {
+  quantity: string;
+  unit: string;
+  mode: string;
+  direction?: string;
+  domain?: string;
+  basis: string;
+  conditions: readonly unknown[];
+  maximum?: boolean;
+};
+// A role here is the single named electrical output of the controller
+// contract. Do not generalize this identity to arbitrary terminals or
+// channels. Ordered values inside a condition keep their original meaning.
+export function operand(m: Operand) {
+  const circuit = m.quantity === 'rated_discharge_current' ? 'load' : 'battery';
+  return artifactDigest({
+    circuit,
+    quantity: m.quantity,
+    unit: m.unit,
+    mode: m.mode,
+    basis: m.basis,
+    direction: m.direction ?? null,
+    domain: m.domain ?? null,
+    maximum: m.maximum ?? false,
+    conditions: m.conditions.map((x) => deterministicSerialize(x)).sort(),
+  });
+}
+
 type Evidence = { locator: string; text: string };
 type Row = {
   visual?: VisualCase;
@@ -406,7 +442,18 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
   }
   const held = new Set<string>(),
     scoped = new Set<string>();
-  const affected = (m: ConsumerMeaning) => held.has(m.quantity) || scoped.has(operand(m));
+  const withheldClasses = new Set<number>();
+  const affected = (m: ConsumerMeaning) =>
+    held.has(m.quantity) ||
+    scoped.has(operand(m)) ||
+    (m.quantity === 'charge_power_limit' &&
+      m.conditions.some(
+        (c) =>
+          c.key === 'battery_voltage_v' &&
+          c.unit === 'V' &&
+          typeof c.value === 'number' &&
+          withheldClasses.has(c.value),
+      ));
   for (const row of ordered) {
     const f = row.finding;
     if (row.reason === 'unverified_locator' || row.reason === 'subject_mismatch') continue;
@@ -420,19 +467,11 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
     if (row.reason !== 'confirmed_literal') {
       if (row.meaning && !row.visual) scoped.add(operand(row.meaning));
       else {
-        const condition = f.conditions.length === 1 ? f.conditions[0] : undefined;
-        const nominal =
-          condition &&
-          (!!row.visual || row.lines.some((x) => x.text.includes(condition))) &&
-          /^nominal battery (\d+) V$/.exec(condition);
-        if (nominal && f.concept === 'charge_power_limit')
-          scoped.add(
-            key([
-              f.concept,
-              'charging',
-              [{ key: 'battery_voltage_v', value: Number(nominal[1]), unit: 'V' }],
-            ]),
-          );
+        const classes = row.visual
+          ? f.conditions.flatMap(nominalBatteryClasses)
+          : citedClasses(p.intake.product_model, row.lines);
+        if (classes.length && f.concept === 'charge_power_limit')
+          for (const value of classes) withheldClasses.add(value);
         else held.add(f.concept);
       }
     }

@@ -341,7 +341,17 @@ function checkCurrentVerification(record: Record<string, unknown>): boolean {
   if (!canonicalVerificationHistoryValid(record)) return false;
   const history = record.engineering_verification_history;
   const last = (history as CanonicalVerificationEvent[]).at(-1)!;
-  const current = serializePassportValue(canonicalEngineeringContent(record));
+  // Compare approval to the original content. A new use-only suspension
+  // never rewrites history or supplies authority. Keep it in all ordinary
+  // Passport digests and out of this one comparison with the sealed original.
+  const original = canonicalEngineeringContent(record);
+  if (
+    !Object.hasOwn(last.content_snapshot, 'evidence_reconciliation') &&
+    (original.evidence_reconciliation as { version?: unknown } | undefined)?.version ===
+      'publication-scope.v1'
+  )
+    delete original.evidence_reconciliation;
+  const current = serializePassportValue(original);
   return (
     last.content_digest === digestPortableText(current) &&
     serializePassportValue(last.content_snapshot) === current

@@ -3349,62 +3349,90 @@ export function evaluateFunctionalDiagnostic(
           (!operation || !rows.length || actual === undefined)
         )
           continue;
-        const { limit, selected, active, candidates, missing, boundPort, port_id, ids } =
-          interfaceRating(
-            role,
-            rows,
-            operation,
-            (f) => f.mode === use.mode || (f.mode === 'charging' && role === 'battery'),
-          );
+        const {
+          limit: published,
+          selected: eligible,
+          active,
+          candidates,
+          missing,
+          boundPort,
+          port_id,
+          ids,
+        } = interfaceRating(
+          role,
+          rows,
+          operation,
+          (f) => f.mode === use.mode || (f.mode === 'charging' && role === 'battery'),
+        );
+        const suspended =
+          record.evidence_reconciliation?.holds.filter(
+            (h) =>
+              (h.withheld_quantity === quantity || candidates.some((f) => f.id === h.fact_id)) &&
+              (h.nominal_v === undefined ||
+                use.battery_nominal_voltage_v === undefined ||
+                h.nominal_v === use.battery_nominal_voltage_v) &&
+              (!h.solar_only || use.mode === 'solar_charging'),
+          ) ?? [];
+        const limit = suspended.length ? undefined : published;
+        const selected = suspended.length ? [] : eligible;
         const rating = role === 'load' ? 'load output' : 'battery charging output';
-        const failure: [FunctionalEngineeringCheck['cause'], string] | undefined = !rows.length
-          ? ['SOURCE_NOT_ESTABLISHED', 'No source rating for ' + quantity + '.']
-          : !boundPort
-            ? [
-                'FUNCTION_OR_PORT_CONTRACT_GAP',
-                'Identify the distinct DC ' + rating + ' with a reviewed interface role.',
-              ]
-            : !active
+        const failure: [FunctionalEngineeringCheck['cause'], string] | undefined = suspended.length
+          ? [
+              'QUALIFICATION_OR_NORMALIZATION_FAILURE',
+              'Current publication evidence withholds ' +
+                quantity +
+                ' (' +
+                suspended.flatMap((h) => h.reasons).join(', ') +
+                '). Reconcile the original sources before using this rating.',
+            ]
+          : !rows.length
+            ? ['SOURCE_NOT_ESTABLISHED', 'No source rating for ' + quantity + '.']
+            : !boundPort
               ? [
-                  'MISSING_INSTALLED_INPUT',
-                  peakOnly
-                    ? 'A rated output alone does not establish a peak limit.'
-                    : 'Declare the forward ' + rating + ' operation on its own interface.',
+                  'FUNCTION_OR_PORT_CONTRACT_GAP',
+                  'Identify the distinct DC ' + rating + ' with a reviewed interface role.',
                 ]
-              : !candidates.length
+              : !active
                 ? [
-                    'QUALIFICATION_OR_NORMALIZATION_FAILURE',
-                    'No applicable ' +
-                      quantity +
-                      ' at the declared mode, nominal battery class and source conditions.',
+                    'MISSING_INSTALLED_INPUT',
+                    peakOnly
+                      ? 'A rated output alone does not establish a peak limit.'
+                      : 'Declare the forward ' + rating + ' operation on its own interface.',
                   ]
-                : missing.length
+                : !candidates.length
                   ? [
-                      'MISSING_INSTALLED_INPUT',
-                      'Confirm the published ' +
+                      'QUALIFICATION_OR_NORMALIZATION_FAILURE',
+                      'No applicable ' +
                         quantity +
-                        ' conditions for ' +
-                        missing.join(', ') +
-                        '.',
+                        ' at the declared mode, nominal battery class and source conditions.',
                     ]
-                  : limit === undefined
+                  : missing.length
                     ? [
-                        'QUALIFICATION_OR_NORMALIZATION_FAILURE',
-                        'Resolve conflicting or unqualified ' +
+                        'MISSING_INSTALLED_INPUT',
+                        'Confirm the published ' +
                           quantity +
-                          ' for the exact ' +
-                          rating +
+                          ' conditions for ' +
+                          missing.join(', ') +
                           '.',
                       ]
-                    : actual === undefined
+                    : limit === undefined
                       ? [
-                          'MISSING_INSTALLED_INPUT',
-                          'Declare the requested ' +
+                          'QUALIFICATION_OR_NORMALIZATION_FAILURE',
+                          'Resolve conflicting or unqualified ' +
+                            quantity +
+                            ' for the exact ' +
                             rating +
-                            ' ' +
-                            (quantity === 'charge_power_limit' ? 'power in W.' : 'current in A.'),
+                            '.',
                         ]
-                      : undefined;
+                      : actual === undefined
+                        ? [
+                            'MISSING_INSTALLED_INPUT',
+                            'Declare the requested ' +
+                              rating +
+                              ' ' +
+                              (quantity === 'charge_power_limit' ? 'power in W.' : 'current in A.'),
+                          ]
+                        : undefined;
         add(
           use.id + '.' + name,
           use.id,

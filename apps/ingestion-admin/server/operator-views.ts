@@ -442,6 +442,7 @@ export const batchDetail = (batch: {
 export const jobDetail = (
   job: IngestionJob,
   replay?: import('@expedition/ingestion').LocalInterpretation,
+  related?: import('@expedition/ingestion').PublicationInventory[],
 ) => {
   const p = job.preparation;
   const r = p?.status === 'review_ready' ? p : undefined;
@@ -766,6 +767,7 @@ export const jobDetail = (
             const plan = previewPreparedDesign(currentReview, [], {
               ...(local ? { replay: local } : {}),
               inspect_pending: !local,
+              ...(related ? { related } : {}),
             });
             for (const g of plan.groups) {
               g.agenda = reviewAgenda(g);
@@ -793,6 +795,7 @@ export const jobDetail = (
                 publications: publicationView(currentReview, job),
                 edition_questions: editionQuestions(currentReview),
                 pending_meanings,
+                evidence_reconciliation: plan.evidence_reconciliation,
                 passage_audit: plan.interpretation?.diagnostics,
                 document_coverage: plan.interpretation?.coverage,
                 ...(plan.interpretation?.visuals?.length

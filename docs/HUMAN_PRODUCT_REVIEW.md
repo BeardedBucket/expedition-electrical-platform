@@ -283,3 +283,7 @@ Select only supported uses in the ordinary draft. Product approval and admission
 Each missing requirement starts unacknowledged. Use the individual checkbox only if its explanation accurately describes why the check must stay open. Otherwise supply your own reason. The preview displays the recorded reason. Neither action establishes the fact or grants consent. For a source reading the corrected fields, selected rejection or explicit inability to determine are recorded with the original. Clarification is optional. A separate policy exception or technical rationale retains its own requirements.
 
 For example a rated charging current can support the nameplate comparison. Regulated power also needs applicable delivery current and operating voltage. An adjustment range can support a setting check without promising available output. The receiving battery has separate acceptance limits. Leave each unsatisfied comparison visible. A publication finding without a supported quantity stays a review question.
+
+## Competing publication evidence
+
+Read the withheld rating above the selection controls. Check the model, operating point, quoted passages, source locations and any missing correction. A competing reading can come from another job. Leave it unresolved if the applicable revision or restriction cannot be established. Keep independent supported choices in scope. If the evidence changes during selection, reload the job and inspect the current issue. A storage verification receipt preserves what was approved. It cannot decide a later technical dispute.

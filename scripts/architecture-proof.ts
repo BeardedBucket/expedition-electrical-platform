@@ -416,8 +416,36 @@ export const obligations = {
   counting,
   research,
   study,
+  companion: {
+    publication: { missing: '320,640', optional: '320,640,945', coverage: true, offer: false },
+  },
+  scopeproof: {
+    module: { full: 5, noMass: 5, noSize: 5, bare: 5, ungrounded: 0 },
+    class: {
+      standard: '320,640',
+      altitude: '320,640',
+      alias: '320,640',
+      unrestricted: '320,640,945',
+    },
+  },
+  reconciliation: {
+    current: { current12: 'unresolved', power12: 'satisfied', power24: 'satisfied' },
+    power: { current12: 'satisfied', power12: 'unresolved', power24: 'satisfied' },
+    repeated: { current12: 'satisfied', power12: 'unresolved', power24: 'satisfied' },
+    initial: { current12: 'satisfied', power12: 'satisfied', power24: 'satisfied' },
+    late: { current12: 'unresolved', power12: 'satisfied', power24: 'satisfied' },
+    restart: { current12: 'unresolved', power12: 'satisfied', power24: 'satisfied' },
+    history: { current12: 'satisfied', power12: 'satisfied', power24: 'satisfied' },
+  },
   maintainer: {
     review: {
+      goalMismatch: false,
+      predictionMismatch: false,
+      validPass: true,
+      ordinaryBreak: true,
+      materialPass: false,
+      reasonMissing: false,
+      revisedPass: false,
       changed: 'output',
       lost: false,
       unrelated: false,

@@ -23,6 +23,9 @@ export function controllerLayoutPdf(
     extra?: string;
     footer?: string[];
     additionalPages?: string[];
+    chargePower12?: number;
+    chargeCurrent?: number;
+    repeatedChargePower12?: number;
     raster?: { stream: string; rotate: number }[];
     withoutImprint?: boolean;
     publication?: { issuer: string; host: string; models: [string, string] };
@@ -51,8 +54,14 @@ export function controllerLayoutPdf(
   ];
   const columns = [
     change === 'equal-outputs'
-      ? ['CONT-412', '30A', '30A', '390W/12V', '780W/24V']
-      : ['CONT-412', change === 'wrong-units' ? '25Ah' : '25A', '16A', '320W/12V', '640W/24V'],
+      ? ['CONT-412', '30A', '30A', (labels.chargePower12 ?? 390) + 'W/12V', '780W/24V']
+      : [
+          'CONT-412',
+          change === 'wrong-units' ? '25Ah' : (labels.chargeCurrent ?? 25) + 'A',
+          '16A',
+          '320W/12V',
+          '640W/24V',
+        ],
     [change === 'duplicate-model' ? 'CONT-412' : 'CONT-413', '35A', '20A', '460W/12V', '920W/24V'],
   ];
   if (change === 'reversed') columns.reverse();
@@ -117,6 +126,7 @@ export function controllerLayoutPdf(
         : []),
     );
   }
+  const table = stream.join('');
   if (!labels.withoutImprint)
     stream.push(
       text(
@@ -145,8 +155,15 @@ export function controllerLayoutPdf(
     '<< /Length ' + content.length + ' >>\nstream\n' + content + 'endstream',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>',
   ];
-  for (const [i, passage] of (labels.additionalPages ?? []).entries()) {
-    const data = text(40, 700, passage);
+  const pages = labels.additionalPages?.map((passage) => text(40, 700, passage)) ?? [];
+  if (labels.repeatedChargePower12 !== undefined) {
+    // A conflicting schedule must remain a real table on a separately
+    // located page. Do not rely on a prose annotation or a synthetic claim.
+    const row = (labels.chargePower12 ?? 390) + 'W/12V';
+    if (pub || !table.includes(row)) throw Error('Expected a charge table');
+    pages.push(table.replace(row, labels.repeatedChargePower12 + 'W/12V'));
+  }
+  for (const [i, data] of pages.entries()) {
     objects.push(
       '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ' +
         (7 + i * 2) +
@@ -154,15 +171,15 @@ export function controllerLayoutPdf(
       '<< /Length ' + data.length + ' >>\nstream\n' + data + 'endstream',
     );
   }
-  if (labels.additionalPages?.length)
+  if (pages.length)
     objects[1] =
       '<< /Type /Pages /Kids [3 0 R ' +
-      labels.additionalPages.map((_, i) => 6 + i * 2 + ' 0 R').join(' ') +
+      pages.map((_, i) => 6 + i * 2 + ' 0 R').join(' ') +
       '] /Count ' +
-      (labels.additionalPages.length + 1) +
+      (pages.length + 1) +
       ' >>';
   if (labels.raster) {
-    if (labels.additionalPages) throw Error('Mixed fixture page sequences');
+    if (pages.length) throw Error('Mixed fixture page sequences');
     const children = ['3 0 R'];
     for (const { stream: data, rotate } of labels.raster) {
       const index = objects.length + 1;

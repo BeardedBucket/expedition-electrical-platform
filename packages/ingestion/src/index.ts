@@ -43,6 +43,7 @@ export * from './production-coverage.js';
 export * from './production-coverage-consumer.js';
 export * from './production-supply-draft.js';
 export * from './production-engineering-ratings.js';
+export * from './evidence-reconciliation.js';
 export * from './prepared-consumer-review.js';
 export * from './consumer-review-context.js';
 export * from './production-ac-bond-evidence.js';

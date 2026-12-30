@@ -198,3 +198,7 @@ Carry the [interaction register](OPERATOR_READINESS.md), advance explanation, an
 ### Single-operator evidence and continuation
 
 Include the exact build, scenario and redacted record for each consequential action. Track goal, exposure, prediction, first choice, actual effect, saved state, evidence source, confusion, assistance, recovery and retest. Use PASS, PASS WITH OBSERVATION, CORRECTION REQUIRED or UNVERIFIED under the [independent protocol](OPERATOR_READINESS.md#independent-task-protocol). Label server submissions separately from unseen local choices. Preserve the independent close before any assistance. Include the simulated demonstration and actual evidence separately. Leave absent observations unknown. Keep pairing material, user notes containing private information, browser storage and answer keys out. Supply separate after-attempt training, exact observer launch and resume instructions, open human checks and the private review route. ChatGPT reviews independently. Only the owner decides acceptance.
+
+## Reconciliation and exercise continuity
+
+For changes to current evidence include both original and current decision IDs, retained competing locators, dependency scope, unresolved revisions, unchanged ratings, stale selection and restart evidence. Report display, access deadlines, recovery, observer continuity and human practice readiness separately. Keep the participant briefing free of walkthroughs. Automation cannot supply a participant grade. Retain the frozen discovery comparisons and the subsequent family ingestion commitment.

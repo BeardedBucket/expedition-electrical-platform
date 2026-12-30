@@ -1,6 +1,18 @@
 import { resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  validateComponentLibraryRecord,
+  type ComponentLibraryRecord,
+} from '@expedition/engineering-core';
+import {
+  factObservation,
+  productScope,
+  reconcilePublications,
+  reconciledEngineeringEvidence,
+  type PublicationInventory,
+  type ProductScope,
+} from '@expedition/ingestion';
+import {
   bindApprovedVerification,
   assertApprovedInterpretation,
   verifyApprovedAdmission,
@@ -471,6 +483,76 @@ export function activePassageReplay(job: IngestionJob) {
       : entry.packet
     : undefined;
 }
+
+// Current views are disposable. A cached or saved record is only an input
+// snapshot. Never copy an old release decision onto a newly edited product.
+export function currentEngineeringRecord(
+  record: ComponentLibraryRecord,
+  inventory: PublicationInventory[],
+) {
+  const draft = record.engineering_profile?.source_specification;
+  const facts = draft?.facts.flatMap((f) => factObservation(f) ?? []) ?? [];
+  if (!facts.length) return record;
+  if (
+    !inventory.length ||
+    !inventory.some((i) => i.publications.some((p) => p.state === 'retained'))
+  )
+    throw new Error(
+      'Missing current evidence for the controller. A saved component alone supports historical replay only.',
+    );
+  const result = reconcilePublications(inventory, facts);
+  type Guard = NonNullable<ComponentLibraryRecord['evidence_reconciliation']>;
+  const holds = new Map<string, Guard['holds'][number]>();
+  const retain = (h: Guard['holds'][number]) => holds.set(artifactDigest(h), h);
+  // A previous objection cannot be cleared by losing its publication.
+  // Releasing a disputed record requires the original adjudicated scope,
+  // never a pruned inventory or an old cached list of selectable rows.
+  for (const prior of record.evidence_reconciliation?.holds ?? []) retain(prior);
+  for (const d of result.decisions) {
+    if (d.disposition !== 'withheld') continue;
+    const first = d.members[0]!;
+    // A disputed row omitted from a partial approval has no fact ID.
+    // Explain the resulting gap without creating a synthetic approved fact.
+    if (
+      !facts.some(
+        (f) =>
+          f.quantity === d.quantity &&
+          (first.nominal_v === undefined ||
+            f.nominal_v === undefined ||
+            first.nominal_v === f.nominal_v),
+      )
+    ) {
+      retain({
+        withheld_quantity: d.quantity,
+        reasons: d.reasons,
+        ...(first.nominal_v !== undefined ? { nominal_v: first.nominal_v } : {}),
+        ...(first.mode === 'solar_charging' ? { solar_only: true as const } : {}),
+      });
+    }
+    for (const m of d.members) {
+      if (m.source !== 'approved' || !m.id) continue;
+      if (d.reasons.includes('contradictory_values'))
+        retain({ fact_id: m.id, reasons: ['contradictory_values'] });
+      for (const issue of d.issues)
+        retain({
+          fact_id: m.id,
+          reasons: [issue.reason],
+          ...(issue.nominal_v !== undefined ? { nominal_v: issue.nominal_v } : {}),
+          ...(issue.solar_only ? { solar_only: true as const } : {}),
+        });
+    }
+  }
+  if (!holds.size) return record;
+  const exclusions = [...holds.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, h]) => h);
+  return {
+    ...record,
+    evidence_reconciliation: {
+      version: result.version,
+      digest: artifactDigest({ evidence: result.digest, exclusions }),
+      holds: exclusions,
+    },
+  };
+}
 // Bind consent to complete rendered pages, not to client-provided crops.
 // Re-render at each authority boundary. A missing page or changed renderer
 // invalidates the observation and requires a fresh inspection.
@@ -940,6 +1022,25 @@ export class IngestionJobService {
         'Prepared engineering evidence snapshot is stale or no longer editable',
       );
     const request = combinedConsumerSelection(job, selection);
+    const related = await this.currentReviewEvidence(job);
+    if (related.length) {
+      const review = reconciledEngineeringEvidence(
+        preparation,
+        activePassageReplay(job),
+        false,
+        related,
+      );
+      if (
+        review.result.decisions.some(
+          (d) =>
+            d.disposition === 'withheld' &&
+            d.members.some((m) => m.id && request.rating_ids.includes(m.id)),
+        )
+      )
+        throw new JobStoreConflictError(
+          'Conflicting publication evidence. Reload the affected rating before continuing.',
+        );
+    }
     const replay = activePassageReplay(job);
     const hold = preparedConsumerGroups(preparation, replay).find(
       (group) => group.id === request.group_id,
@@ -1248,6 +1349,7 @@ export class IngestionJobService {
     try {
       const binding = await this.replayExpectation(job);
       const strict = this.requiresIndependentPerson(job);
+      await this.requireUncontested(binding);
       const event = await verifyApprovedAdmission(
         root,
         origin,
@@ -1289,6 +1391,76 @@ export class IngestionJobService {
       );
     return { job_id: job.id, approval: job.approval, finalization: job.final_result };
   }
+  // Always take a fresh membership snapshot. A warm service, a restart and
+  // a cached component all follow the same read path. An unavailable member
+  // is an error, never evidence that the last contradiction disappeared.
+  async currentReviewEvidence(job: IngestionJob) {
+    const p = job.preparation;
+    if (p?.status !== 'review_ready' || isHistoricalIngestionReview(job)) return [];
+    const local = reconciledEngineeringEvidence(p, activePassageReplay(job), true).inventory;
+    if (!local.observations.length) return [];
+    return this.relatedEvidence(local.product);
+  }
+  private async relatedEvidence(product: ProductScope) {
+    const store = this.dependencies.store;
+    if (!store.listJobIds) throw new Error('Current evidence needs an enumerable job store');
+    const result: PublicationInventory[] = [];
+    const ids = [...(await store.listJobIds())].sort();
+    const versions = new Map<string, string>();
+    for (const id of ids) {
+      const { job, version } = await store.loadVersioned(id);
+      const p = job.preparation;
+      if (
+        job.intake.manufacturer !== product.manufacturer ||
+        job.intake.product_model !== product.model ||
+        (job.intake.manufacturer_part_number ?? null) !== product.part
+      )
+        continue;
+      versions.set(id, version);
+      // Reopening a preparation is not a publisher retraction. Keep the
+      // earlier witness even if a later extraction loses a restriction.
+      for (const entry of [
+        ...(job.source_resolution_recovery_history ?? []),
+        ...(job.preparation_recovery_history ?? []),
+      ]) {
+        if (artifactDigest(productScope(entry.preparation)) === artifactDigest(product))
+          result.push(reconciledEngineeringEvidence(entry.preparation).inventory);
+      }
+      if (p && artifactDigest(productScope(p)) === artifactDigest(product))
+        result.push(reconciledEngineeringEvidence(p, activePassageReplay(job)).inventory);
+    }
+    for (const [id, version] of versions)
+      if ((await store.loadVersioned(id)).version !== version)
+        throw new JobStoreConflictError('Related publication changed during reconciliation');
+    if (artifactDigest([...(await store.listJobIds())].sort()) !== artifactDigest(ids))
+      throw new JobStoreConflictError('Publication inventory changed');
+    return result;
+  }
+  async currentEngineeringRecord(input: unknown): Promise<ComponentLibraryRecord> {
+    const checked = validateComponentLibraryRecord(input);
+    if (!checked.ok) throw new Error('Invalid saved component: ' + checked.errors.join(', '));
+    const record = checked.value;
+    const draft = record.engineering_profile?.source_specification;
+    if (!draft?.facts.some((f) => factObservation(f))) return record;
+    const { manufacturer, model, manufacturer_part_number } = draft.product;
+    const inventory = await this.relatedEvidence({
+      manufacturer,
+      model,
+      part: manufacturer_part_number ?? null,
+    });
+    return currentEngineeringRecord(record, inventory);
+  }
+  private async requireUncontested(binding: ApprovedVerification) {
+    const checked = await this.currentEngineeringRecord({
+      ...binding.expected,
+      verification_status: 'unverified',
+    });
+    const conflicts = checked.evidence_reconciliation?.holds.filter((h) => h.fact_id !== undefined);
+    if (conflicts?.length)
+      throw new InterpretationMismatch(
+        conflicts.map((h) => '/engineering_profile/source_specification/facts/' + h.fact_id),
+      );
+  }
   async engineeringVerificationPreview(id: string, canonicalRoot: string) {
     const job = await this.dependencies.store.load(id);
     const preview = await readEngineeringVerificationPreview(
@@ -1322,7 +1494,14 @@ export class IngestionJobService {
       }
     }
     const visuals = visualScope(job, preview.record);
-    return { ...preview, ...(visuals.length ? { visuals } : {}) };
+    const view = await this.currentEngineeringRecord(preview.record);
+    return {
+      ...preview,
+      ...(view.evidence_reconciliation
+        ? { record: { ...preview.record, evidence_reconciliation: view.evidence_reconciliation } }
+        : {}),
+      ...(visuals.length ? { visuals } : {}),
+    };
   }
   async verifyEngineering(
     id: string,
@@ -1345,7 +1524,7 @@ export class IngestionJobService {
       if (job.approved_verification) {
         if (operatorLabel.trim() === job.approval?.reviewer_id.trim())
           throw Error('Independent verifier required by policy');
-        await this.replayExpectation(job);
+        await this.requireUncontested(await this.replayExpectation(job));
       }
       const items = visualScope(job, preview.record);
       if (items.length) {
@@ -1974,6 +2153,7 @@ export class IngestionJobService {
               this.dependencies.verificationPolicy ?? 'automatic',
             )
           : undefined;
+      if (binding) await this.requireUncontested(binding);
       const updated: IngestionJob = {
         ...job,
         ...(binding ? { approved_verification: binding } : {}),
@@ -2543,7 +2723,8 @@ export class IngestionJobService {
           ...(catalogContext === undefined ? {} : { catalog_context: catalogContext }),
         }),
       ) as FinalizationRequest;
-      if (job.approved_verification) await this.replayExpectation(job);
+      if (job.approved_verification)
+        await this.requireUncontested(await this.replayExpectation(job));
       const finalizingJob: IngestionJob = {
         ...job,
         state: 'finalizing',
@@ -2586,7 +2767,7 @@ export class IngestionJobService {
         )
       )
         throw new JobStoreConflictError('No interrupted admission to recover');
-      await this.replayExpectation(job);
+      await this.requireUncontested(await this.replayExpectation(job));
       const authored = job.authored_admission
         ? promoteAuthoredAdmission(
             this.authoredAdmissionInput(job, job.authored_admission),

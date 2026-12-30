@@ -596,6 +596,16 @@ export interface ComponentLibraryAdvisoryReference extends Record<string, unknow
 }
 
 export interface ComponentLibraryRecord {
+  /** A current view can only withhold use. Its complete content participates
+   * in the selection / installed snapshot, independently of past approval. */
+  readonly evidence_reconciliation?: {
+    version: 'publication-scope.v1';
+    digest: string;
+    holds: ((
+      | { fact_id: string; withheld_quantity?: never }
+      | { fact_id?: never; withheld_quantity: string }
+    ) & { reasons: string[]; nominal_v?: number; solar_only?: true })[];
+  };
   readonly integral_source_protection?: readonly IntegralSourceProtection[];
   readonly conditional_engineering?: ConditionalEngineering;
   readonly operating_exclusion_controls?: readonly import('./circuit-demand-evidence.js').OperatingExclusionControl[];
@@ -1972,6 +1982,19 @@ export const validateComponentLibraryRecord = (
 
   const semanticErrors = [...validateEngineeringConstraints(input)];
   const record = input as ComponentLibraryRecord;
+  for (const hold of record.evidence_reconciliation?.holds ?? []) {
+    if (hold.withheld_quantity !== undefined) continue;
+    if (
+      !record.engineering_profile?.source_specification?.facts.some(
+        (f) =>
+          f.id === hold.fact_id &&
+          ['rated_charge_current', 'rated_discharge_current', 'charge_power_limit'].includes(
+            f.quantity,
+          ),
+      )
+    )
+      semanticErrors.push('Invalid current-use exclusion');
+  }
   if (
     record.verification_status !== 'unverified' &&
     record.engineering_profile?.source_specification?.sources.some((s) => s.publication_pending)

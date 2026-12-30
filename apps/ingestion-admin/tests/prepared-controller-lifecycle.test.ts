@@ -7,7 +7,11 @@ import {
   visualNominations,
 } from '../../../packages/ingestion/tests/fixtures/visual-publication.js';
 import type { VisualPage, VisualDecision } from '@expedition/ingestion';
-import { recordProof } from '../../../scripts/architecture-proof.js';
+import {
+  recordProof,
+  verifyObservations,
+  type Observation,
+} from '../../../scripts/architecture-proof.js';
 import { proposeElectricalDesign } from '@expedition/engineering-core/recommendation';
 import { fictionalDistribution } from '../../../packages/ingestion/tests/fixtures/distribution-review.js';
 // @vitest-environment node
@@ -23,6 +27,7 @@ import {
   LocalSnapshotStore,
   previewPreparedDesign,
   productReviewPlan,
+  reconciledEngineeringEvidence,
   documentReplay,
   expectedPublications,
   artifactDigest as docKey,
@@ -39,6 +44,7 @@ import {
   createMaintenanceAuthority,
   FileIngestionJobStore,
   IngestionJobService,
+  currentEngineeringRecord,
 } from '@expedition/ingestion-runtime';
 import {
   validateComponentLibraryRecord,
@@ -59,6 +65,7 @@ import { syntheticFunctionalProduct } from '../../../packages/engineering-core/t
 import { verifySyntheticRecord } from '../../../packages/engineering-core/tests/fixtures/verification.js';
 import { controllerLayoutPdf } from '../../../packages/ingestion/tests/fixtures/controller-layout-pdf.js';
 import type { jobDetail } from '../server/operator-views.js';
+import { controllerPublications, type Competition } from './controller-publications.js';
 
 // Ordinary tests can run before the server build. The final-build receipt
 // requires the emitted module itself. A missing build must fail, never fall
@@ -119,6 +126,7 @@ async function runOperator(
   firstAcquisition = false,
   native = false,
   single = false,
+  competition?: Competition,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'controller-operator-'));
   const canonical = join(root, 'canonical');
@@ -127,18 +135,21 @@ async function runOperator(
   const whole = scope.endsWith('document') || visual;
   const nominate = scope.endsWith('passage') || whole;
   const printed = 'CONT-412 DC output rated charge power = 975 W; nominal battery 48 V';
-  const source = visual
-    ? visualManual()
-    : controllerLayoutPdf(
-        sides ? 'charger-sides' : 'equal-outputs',
-        whole
-          ? { extra: printed }
-          : nominate
-            ? { extra: 'CONT-412 Ambient operating temperature: -12 degC to +44 degC' }
-            : firstAcquisition
-              ? { withoutImprint: true }
-              : {},
-      );
+  let publications = competition && controllerPublications(competition);
+  const source =
+    publications?.find((x) => x.requested_uri.endsWith('/controller.pdf')) ??
+    (visual
+      ? visualManual()
+      : controllerLayoutPdf(
+          sides ? 'charger-sides' : 'equal-outputs',
+          whole
+            ? { extra: printed }
+            : nominate
+              ? { extra: 'CONT-412 Ambient operating temperature: -12 degC to +44 degC' }
+              : firstAcquisition
+                ? { withoutImprint: true }
+                : {},
+        ));
   const profilePath = join(root, 'data/ingestion/manufacturer-acquisition-profiles');
   const profileFile = join(profilePath, 'distribution.json');
   const setProfile = async (status: string) =>
@@ -187,24 +198,29 @@ async function runOperator(
       )
     ).jobService;
   }
-  const service = firstAcquisition
-    ? await firstService()
-    : new IngestionJobService({
-        ...(single ? {} : { verificationPolicy: 'independent-person' as const }),
-        store: new FileIngestionJobStore(join(root, 'jobs')),
-        preparationRequest: () => ({
-          adapter: {
-            async capture() {
-              return { status: 'success', source, issues: [] };
-            },
+  function isolatedService() {
+    return new IngestionJobService({
+      ...(single ? {} : { verificationPolicy: 'independent-person' as const }),
+      store: new FileIngestionJobStore(join(root, 'jobs')),
+      preparationRequest: () => ({
+        adapter: {
+          async capture({ uri }) {
+            const captured = publications
+              ? publications.find((x) => x.requested_uri === uri)
+              : source;
+            assert(captured, 'Unknown fictional publication requested');
+            return { status: 'success', source: captured, issues: [] };
           },
-          policy: {
-            max_captured_candidates: 0,
-            retention_status: 'retained',
-            snapshot_store: new LocalSnapshotStore(join(root, 'snapshots')),
-          },
-        }),
-      });
+        },
+        policy: {
+          max_captured_candidates: publications ? publications.length : 0,
+          retention_status: 'retained',
+          snapshot_store: new LocalSnapshotStore(join(root, 'snapshots')),
+        },
+      }),
+    });
+  }
+  const service = firstAcquisition ? await firstService() : isolatedService();
   let actor: Actor = 'source_reviewer';
   const authority = createMaintenanceAuthority({
     corpusId: 'fictional-controller-test',
@@ -230,7 +246,7 @@ async function runOperator(
       manufacturer: 'Project Fixture, Inc.',
       product_model: sides ? 'DD-130-A' : 'CONT-412',
       ...(sides ? { manufacturer_part_number: 'DD-130' } : {}),
-      official_product_uri: source.requested_uri,
+      official_product_uri: (publications?.[0] ?? source).requested_uri,
     });
     const prepared = (await service.prepareJob(job.id)).preparation;
     assert(prepared?.status === 'review_ready');
@@ -483,14 +499,16 @@ async function runOperator(
         (b) => b.kind === 'text_block' && b.content?.includes('load overload at 125%'),
       ),
     );
-    if (!sides)
+    if (!sides) {
+      const pair = [
+        'CONT-412 load overload at 125%: disconnect after 60 s.',
+        'CONT-412 load overload at 125%: disconnect after 10 s.',
+      ];
       assert.deepEqual(
         disputed.map((b) => b.content),
-        [
-          'CONT-412 load overload at 125%: disconnect after 60 s.',
-          'CONT-412 load overload at 125%: disconnect after 10 s.',
-        ],
+        competition === 'power' || competition === 'repeated' ? [...pair, ...pair] : pair,
       );
+    }
     await listenForOperatorTest(server);
     const address = server.address();
     assert(address && typeof address !== 'string');
@@ -503,10 +521,11 @@ async function runOperator(
       path: string,
       body?: unknown,
       status = 200,
+      target = job.id,
     ): Promise<T> {
       actor = single && status !== 403 ? 'source_reviewer' : as;
       const response = await fetch(
-        url + path,
+        url.slice(0, -job.id.length) + target + path,
         body === undefined
           ? {}
           : {
@@ -622,7 +641,9 @@ async function runOperator(
       );
       assert(audit.local.some((e) => e.text === 'CONT-412'));
     }
-    const group = view.groups[0]!;
+    const group = competition
+      ? view.groups.find((g) => g.digest === source.content_hash)!
+      : view.groups[0]!;
     assert(group, 'A supported statement group is required from this publication.');
     assert.equal(group.model, sides ? 'DD-130-A' : 'CONT-412');
     const charging = group.ratings.filter((r) => r.electrical_interface === battery);
@@ -636,6 +657,68 @@ async function runOperator(
         group.ports.map((p) => p.id),
         [input, battery],
       );
+    } else if (competition && competition !== 'late') {
+      const currentDispute = competition === 'current';
+      const disputedQuantity = currentDispute ? 'rated_charge_current' : 'charge_power_limit';
+      const preferred = currentDispute ? 30 : 390;
+      const other = currentDispute ? 20 : 290;
+      const reconciliation = view.evidence_reconciliation;
+      assert(reconciliation && reconciliation.version === 'publication-scope.v1');
+      const conflict = reconciliation.decisions.find(
+        (x) =>
+          x.quantity === disputedQuantity && x.members.some(({ value }) => value === preferred),
+      );
+      assert(conflict && conflict.disposition === 'withheld');
+      assert(conflict.reasons.includes('contradictory_values'));
+      assert.deepEqual([...new Set(conflict.members.map(({ value }) => value))].sort(), [
+        other,
+        preferred,
+      ]);
+      assert(conflict.members.every((m) => m.quote && m.capture && m.locator));
+      assert.equal(
+        new Set(conflict.members.map((m) => m.capture)).size,
+        competition === 'repeated' ? 1 : 2,
+      );
+      if (!currentDispute) assert(conflict.members.every((m) => m.nominal_v === 12));
+      for (const candidate of view.groups)
+        assert(
+          !candidate.ratings.some(
+            (r) => r.quantity === disputedQuantity && (r.value === other || r.value === preferred),
+          ),
+        );
+      assert(charging.some((r) => r.quantity === 'charge_power_limit' && r.value === 780));
+      assert(
+        charging.some((r) =>
+          currentDispute
+            ? r.quantity === 'charge_power_limit' && r.value === 390
+            : r.quantity === 'rated_charge_current' && r.value === 30,
+        ),
+      );
+      // Submit the exact fact identifier of the original higher reading.
+      // Withholding only in display code would let a stale client save it.
+      const stale = prepared.proposals
+        .flatMap((p) => p.semantic_assertions ?? [])
+        .find(
+          (a) =>
+            a.target ===
+              (currentDispute ? 'electrical.charge_current_a' : 'electrical.rated_power_w') &&
+            a.normalized_value === preferred,
+        );
+      assert(stale, 'The disputed original still needs a source identity');
+      await request(
+        'source_reviewer',
+        '/prepared-consumer-draft',
+        {
+          expected_job_version: view.job_version,
+          group_id: group.id,
+          port_ids: [input, battery],
+          rating_ids: [stale.source_fact_id],
+          rationale: 'Attempt to select one side only.',
+          withheld_reason: 'Preserve the contradictory publication.',
+        },
+        409,
+      );
+      assert.equal((await service.getJob(job.id)).authored_draft_imports?.length ?? 0, 0);
     } else {
       assert.equal(group.ratings.length, visual ? 6 : nominate ? 5 : 4);
       assert.equal(charging.length, whole ? 4 : 3);
@@ -686,11 +769,14 @@ async function runOperator(
     if (!sides) assert(pendingScope.dispositions.length > 0);
     assert(pendingScope.dispositions.every((row) => row.outcome === 'unresolved'));
     assert(!partial.facts.some((f) => f.fact.quantity === 'rated_discharge_current' || f.review));
-    assert(
-      partial.facts.some(
-        (f) => f.fact.quantity === (sides ? 'input_voltage_range' : 'rated_charge_current'),
-      ),
-    );
+    if (competition === 'current')
+      assert(!partial.facts.some((f) => f.fact.quantity === 'rated_charge_current'));
+    else
+      assert(
+        partial.facts.some(
+          (f) => f.fact.quantity === (sides ? 'input_voltage_range' : 'rated_charge_current'),
+        ),
+      );
     const selected =
       nominate || scope === 'logical' || scope === 'partial' || sides
         ? first
@@ -1039,6 +1125,17 @@ async function runOperator(
     const facts = profile.facts;
     if (sides) {
       assert.equal(facts.filter((f) => f.quantity === 'output_voltage_range').length, 1);
+    } else if (competition && competition !== 'late') {
+      assert(!facts.some((f) => f.quantity === 'rated_discharge_current'));
+      assert(facts.some((f) => f.quantity === 'charge_power_limit' && f.normalized.value === 780));
+      assert.equal(
+        facts.some((f) => f.quantity === 'rated_charge_current'),
+        competition !== 'current',
+      );
+      assert.equal(
+        facts.some((f) => f.quantity === 'charge_power_limit' && f.normalized.value === 390),
+        competition === 'current',
+      );
     } else {
       assert.equal(
         facts.filter((f) => f.quantity === 'rated_discharge_current').length,
@@ -1056,8 +1153,109 @@ async function runOperator(
       );
       assert(!facts.some((f) => /overload|timing/i.test(f.quantity)));
     }
+    let later;
+    if (competition === 'late') {
+      const saved = structuredClone(verified.record);
+      const original = await service.currentEngineeringRecord(saved);
+      const cache = structuredClone(original);
+      const before = compareClasses(original);
+      const pending = await service.createJob({ ...job.intake, id: 'fictional.still-open' });
+      await service.prepareJob(pending.id);
+      const open = async () =>
+        (await request<Detail>('source_reviewer', '', undefined, 200, pending.id))
+          .prepared_consumer_review!;
+      const first = await open();
+      const hasCurrent = (r: typeof first) =>
+        r.groups.flatMap((g) => g.ratings).some((r) => r.quantity === 'rated_charge_current');
+      assert(hasCurrent(first));
+      const file = (await service.getJob(job.id)).final_result!.write_result.path!;
+      const bytes = await readFile(file);
+      // First discover a narrower exception. The prior rating has no
+      // nominal-class condition. Only the overlapping point must suspend.
+      publications = controllerPublications(competition, 'class');
+      const conditionalJob = await service.createJob({
+        ...job.intake,
+        id: 'fictional.conditional',
+      });
+      await service.prepareJob(conditionalJob.id);
+      const guardedClass = await service.currentEngineeringRecord(cache);
+      const restricted = compareClasses(guardedClass);
+      check(restricted.nominal, charge, 'unresolved');
+      check(restricted.other, charge, 'satisfied');
+      for (const run of [restricted.nominal, restricted.other]) check(run, power, 'satisfied');
+      const initialInventory = reconciledEngineeringEvidence(prepared).inventory;
+      // A dropped witness must never release a saved exclusion. An
+      // unrelated retained document cannot replace the approved original.
+      assert(currentEngineeringRecord(guardedClass, [initialInventory]).evidence_reconciliation);
+      const changed = currentEngineeringRecord(cache, [
+        {
+          ...initialInventory,
+          publications: initialInventory.publications.map((p) => ({ ...p, digest: null })),
+        },
+      ]);
+      assert(
+        changed.evidence_reconciliation?.holds.some((h) =>
+          h.reasons.includes('approved_publication_missing'),
+        ),
+      );
+      publications = controllerPublications(competition, true);
+      const next = await service.createJob({ ...job.intake, id: 'fictional.later' });
+      const preparedAgain = await service.prepareJob(next.id);
+      assert(
+        preparedAgain.preparation?.document_extractions.some((d) =>
+          d.blocks.some((b) => b.content === 'CONT-412 rated DC charge output current: 20 A'),
+        ),
+      );
+      // Obtain the current read before any operator comparison request.
+      // The competing job has no reviewer, approval or verification.
+      const warm = await service.currentEngineeringRecord(cache);
+      const revised = await open();
+      assert.equal(first.job_version, revised.job_version);
+      assert(!hasCurrent(revised));
+      assert(
+        revised.evidence_reconciliation.decisions.some(
+          (d) =>
+            d.quantity === 'rated_charge_current' && d.reasons.includes('contradictory_values'),
+        ),
+      );
+      assert(revised.groups.flatMap((g) => g.ratings).some((r) => r.value === 390));
+      const updated = await request<Verification>('source_reviewer', path);
+      const fresh = isolatedService();
+      const restarted = await fresh.engineeringVerificationPreview(job.id, canonical);
+      const cold = await fresh.currentEngineeringRecord(saved);
+      for (const record of [updated.record, restarted.record, warm, cold]) {
+        const guarded = component(record);
+        const held = guarded.evidence_reconciliation?.holds;
+        const disputed = facts.find((f) => f.quantity === 'rated_charge_current');
+        assert(disputed);
+        assert.deepEqual([...new Set(held?.map((h) => h.fact_id))], [disputed.id]);
+        assert.deepEqual(
+          guarded.engineering_verification_history,
+          original.engineering_verification_history,
+        );
+      }
+      assert.deepEqual(await readFile(file), bytes);
+      assert.deepEqual(saved, verified.record);
+      assert.deepEqual(cache, original);
+      assert(!(await fresh.getJob(next.id)).approval);
+      later = {
+        restricted,
+        guardedClass,
+        first,
+        revised,
+        before,
+        updated,
+        restarted,
+        warm,
+        cold,
+        saved,
+        preparedAgain: preparedAgain.preparation,
+      };
+    }
     return {
       scope,
+      later,
+      ...(competition ? { publicationProof: { prepared, view } } : {}),
       ...(visualReceipt ? { visualReceipt } : {}),
       ...(replayProof ? { replayProof } : {}),
       source_digest: source.content_hash,
@@ -1302,6 +1500,101 @@ function compare(before: Run, after: Run) {
     .filter((id) => previous.get(id) !== current.get(id))
     .map((id) => ({ id, before: previous.get(id) ?? null, after: current.get(id) ?? null }));
 }
+
+// The 12 V demand lies between both pairs of disputed values. The
+// 24 V point tests the independently agreed second row at its limit.
+function compareClasses(record: ComponentLibraryRecord) {
+  return {
+    nominal: connect(record, { volts: 12, current: 24, watts: 300 }),
+    other: connect(record, { volts: 24, current: 30, watts: 780 }),
+  };
+}
+
+// Four disjoint disk-backed operator chains plus a cold restart use
+// the same Windows CI allowance as the automatic verification suite.
+it('withholds only conflicted controller uses, including after later acquisition [reconciliation]', async ({
+  task,
+}) => {
+  const rows: Observation[] = [];
+  function observe(scenario: string, runs: ReturnType<typeof compareClasses>, digest: string) {
+    for (const [id, run, decision, nominal, demand, limit] of [
+      ['current12', runs.nominal, charge, 12, 24, 30],
+      ['power12', runs.nominal, power, 12, 300, 390],
+      ['power24', runs.other, power, 24, 780, 780],
+    ] as const) {
+      const decisionId = 'functional:' + decision;
+      const result = run.installed.decisions.find((d) => d.id === decisionId)?.status;
+      assert(result === 'unresolved' || result === 'satisfied', decisionId);
+      const checked = check(run, decision, result);
+      const operands = checked.inputs as Record<string, unknown>;
+      assert.equal(operands.battery_nominal_voltage_v, nominal);
+      assert.equal(operands.actual, demand);
+      assert.equal(operands.source, result === 'unresolved' ? null : limit);
+      if (result === 'satisfied') assert(checked.fact_ids.length);
+      else assert.equal(checked.cause, 'QUALIFICATION_OR_NORMALIZATION_FAILURE');
+      assert.equal(run.choices.length, 2);
+      rows.push({
+        scenario,
+        id,
+        result,
+        evidence: [digest, decisionId, checked.cause, ...checked.fact_ids],
+      });
+    }
+  }
+  for (const scenario of ['current', 'power', 'repeated', 'late'] as const) {
+    const proof = await runOperator('partial', false, false, true, scenario);
+    const { later } = proof;
+    if (!later) {
+      const runs = compareClasses(component(proof.verified.record));
+      observe(scenario, runs, proof.source_digest);
+      captureEngineeringProof('reconciliation-' + scenario, { execution, proof, runs });
+      continue;
+    }
+    const after = compareClasses(component(later.updated.record));
+    const restart = compareClasses(component(later.restarted.record));
+    const history = compareClasses(component(later.saved));
+    observe('initial', later.before, proof.source_digest);
+    observe('late', after, proof.source_digest);
+    observe('restart', restart, proof.source_digest);
+    observe('history', history, proof.source_digest);
+    for (const [a, b] of [
+      [later.before, history],
+      [after, restart],
+    ] as const) {
+      assert.equal(a.nominal.installed.passport_digest, b.nominal.installed.passport_digest);
+      assert.equal(a.other.installed.passport_digest, b.other.installed.passport_digest);
+    }
+    for (const copy of [later.warm, later.cold]) {
+      const run = connect(component(copy), { volts: 12, current: 24, watts: 300 });
+      check(run, charge, 'unresolved');
+      check(run, power, 'satisfied');
+    }
+    const functionalChanges = compare(later.before.nominal, after.nominal).filter((x) =>
+      x.id.startsWith('functional:'),
+    );
+    assert.deepEqual(functionalChanges, [
+      { id: 'functional:' + charge, before: 'satisfied', after: 'unresolved' },
+    ]);
+    captureEngineeringProof('reconciliation-late', {
+      execution,
+      proof,
+      after,
+      restart,
+      history,
+      changes: compare(later.before.nominal, after.nominal),
+    });
+  }
+  assert.throws(() => verifyObservations('reconciliation', rows.slice(1)));
+  assert.throws(() =>
+    verifyObservations(
+      'reconciliation',
+      rows.map((row) =>
+        row.scenario === 'late' && row.id === 'current12' ? { ...row, result: 'satisfied' } : row,
+      ),
+    ),
+  );
+  recordProof(task, 'reconciliation', rows);
+}, 240000);
 
 // Three independent durable review chains plus installed Passport evaluations
 // exercise disk-backed snapshots repeatedly. Allow slower Windows CI workers.

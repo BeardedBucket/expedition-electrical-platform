@@ -144,14 +144,14 @@ describe('exact SKU module nameplate', () => {
       ).toEqual([5.5]);
     }
   });
-  it('rejects an accessory, a different SKU, competing model and incomplete or duplicated table', async () => {
+  it('rejects an accessory, a different SKU, competing model and incomplete or duplicated electrical schedule', async () => {
     for (const change of [
       { archived: true },
       { sku: 'XP-121A' },
       { model: 'XP-122' },
       { part: 'OTHER' },
       { name: 'Accessory for ' + title },
-      { rows: points.slice(0, -1) },
+      { rows: points.slice(1) },
       { rows: [...points, points[0]!] },
     ]) {
       const p = await prepare(change);

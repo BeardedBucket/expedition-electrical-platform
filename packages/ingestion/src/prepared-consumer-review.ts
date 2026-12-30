@@ -1,6 +1,6 @@
 import { compactSpecification } from './compact-specification.js';
 import { declarationEnvelope } from './publication-envelope.js';
-import { reconcileInterpretation, type LocalInterpretation } from './interpretation-replay.js';
+import type { LocalInterpretation } from './interpretation-replay.js';
 import { electricalRatingRole } from '@expedition/engineering-core/source-grounded-draft';
 import {
   manualFunctions,
@@ -18,7 +18,7 @@ import { artifactDigest } from './production-contracts.js';
 import {
   bindPreparedEngineeringRatings,
   preparedEngineeringRatings,
-  compileEngineeringEvidence,
+  reconciledEngineeringEvidence,
 } from './production-engineering-ratings.js';
 import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import { reconcileAuthoredSourceInventory } from './authored-source-inventory.js';
@@ -602,6 +602,8 @@ export function preparedConsumerGroups(
  * the version-checked job instead of accepting client-supplied values. */
 export interface InterpretationComparison {
   inspect_pending?: boolean;
+  /** Server-side current evidence can veto a choice, never supply a selectable row. */
+  related?: import('./evidence-reconciliation.js').PublicationInventory[];
   /** Withhold one exact row in read-only comparisons, never its siblings. */
   withdraw_ids?: readonly string[];
   replay?: LocalInterpretation;
@@ -613,11 +615,13 @@ export function productReviewPlan(
   p: ProductionIngestWorkflowResult,
   comparison?: InterpretationComparison,
 ) {
-  const evidence = compileEngineeringEvidence(p, comparison?.inspect_pending);
+  const { evidence, reconciliation, result, ratings } = reconciledEngineeringEvidence(
+    p,
+    comparison?.replay,
+    comparison?.inspect_pending,
+    comparison?.related,
+  );
   const interfaces = productInterfaceScopes(p);
-  const reconciliation = comparison?.replay
-    ? reconcileInterpretation(p, evidence.ratings, comparison.replay)
-    : undefined;
   const additional = reconciliation?.additional ?? [];
   const report = reconciliation && {
     request_digest: reconciliation.request_digest,
@@ -645,12 +649,13 @@ export function productReviewPlan(
   const nominated = new Set([...automatic.map((r) => r.id), ...(report?.accepted ?? [])]);
   const groups = available(
     p,
-    evidence.ratings.concat(additional).filter((r) => nominated.has(r.id)),
+    ratings.filter((r) => nominated.has(r.id)),
     interfaces,
   ).map((x) => x.group);
   const index = evidenceIndex(p, interfaces, evidence, groups);
   if (report) index.pending_meanings.push(...report.leads);
   return {
+    evidence_reconciliation: result,
     groups,
     evidence: index,
     ...(report

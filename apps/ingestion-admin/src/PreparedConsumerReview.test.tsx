@@ -72,6 +72,55 @@ function fixture(version = 'synthetic-version') {
   const onUpdated = vi.fn();
   return { job, client, onUpdated, prepareConsumerDraft, next };
 }
+it('places the competing publication and exact operating point before selection', () => {
+  const f = fixture();
+  Object.assign(f.job.prepared_consumer_review!, {
+    evidence_reconciliation: {
+      product: { model: 'TK-3' },
+      publications: [
+        { capture: 'a', url: 'sheet.pdf', edition: 'R1' },
+        { capture: 'b', url: 'manual.pdf', edition: 'R2' },
+      ],
+      decisions: [
+        {
+          id: 'x',
+          quantity: 'charge_power_limit',
+          disposition: 'withheld',
+          reasons: ['contradictory_values'],
+          issues: [],
+          members: ['a', 'b'].map((capture, i) => ({
+            capture,
+            locator: 'p3/r8',
+            basis: 'rated',
+            mode: 'charging',
+            nominal_v: 12,
+            value: i ? 290 : 390,
+            unit: 'W',
+            quote: i ? '12 V · 290 W' : '12 V · 390 W',
+          })),
+        },
+      ],
+    },
+  });
+  render(<PreparedConsumerReview {...f} />);
+  const panel = screen.getByLabelText('Withheld rating');
+  for (const text of [
+    'TK-3',
+    '12 V nominal',
+    'sheet.pdf',
+    'manual.pdf',
+    'p3/r8',
+    '290 W',
+    '390 W',
+    'R1',
+    'R2',
+  ])
+    expect(panel).toHaveTextContent(text);
+  expect(
+    panel.compareDocumentPosition(screen.getByRole('combobox')) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(f.prepareConsumerDraft).not.toHaveBeenCalled();
+});
 const choose = (id: string) =>
   fireEvent.change(screen.getByRole('combobox'), { target: { value: id } });
 const write = (label: RegExp, value: string) =>

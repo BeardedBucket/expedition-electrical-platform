@@ -7,10 +7,61 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { journal, request, goals } from '../../../scripts/reference-observer.mjs';
-import { observer } from '../../../scripts/reference-practice.mjs';
+import { observer, practiceValidity } from '../../../scripts/reference-practice.mjs';
 
 import { recordProof, verifyObservations } from '../../../scripts/architecture-proof.js';
 import { referenceDraftChange } from '../../../packages/ingestion-runtime/src/reference-coordinator.js';
+
+// These records exist only in a disposable journal. Model the observer
+// issuing a verdict, never a person operating the actual release.
+function trial({
+  goal = 'volunteer',
+  prediction = 'only-this-reading',
+  action = 'confirm',
+  actual = 'review',
+  revision = 1,
+  grade = 'PASS',
+  exposure = 'fresh-example',
+  reason = 'matched',
+  material = false,
+  afterHelp = false,
+  lost = false,
+  second = false,
+  simulated = false,
+} = {}) {
+  const folder = mkdtempSync(join(realpathSync.native(tmpdir()), 'observer-test-'));
+  try {
+    for (let i = 1; i <= revision; i++)
+      writeFileSync(
+        join(folder, 'study-draft-' + i + '.json'),
+        JSON.stringify({
+          queue: 'fixture',
+          actions: { one: { action: i === revision ? 'confirm' : 'insufficient' } },
+        }),
+      );
+    const records = journal(folder, 'fixture', simulated);
+    records.command('goal', goal);
+    records.command('exposure', exposure);
+    records.command('prediction', prediction);
+    records.effect(action, actual, revision);
+    if (second) records.effect('connect', 'paired', 0);
+    if (material) records.command('confusion', 'material');
+    records.command('close');
+    if (reason) records.command('reason', reason);
+    if (afterHelp) records.command('assistance', 'explanation');
+    if (lost) writeFileSync(join(folder, 'study-draft-1.json'), '{}');
+    const reopened = journal(folder, 'fixture', simulated);
+    try {
+      reopened.command('outcome', grade);
+    } catch {
+      return false;
+    }
+    return reopened.report()[0].outcome === grade;
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 describe('one operator, separate observer', () => {
   it('retains an independent attempt and never infers comprehension or approval [maintainer]', ({
     task,
@@ -58,6 +109,9 @@ describe('one operator, separate observer', () => {
           return false;
         }
       };
+      const created = Date.UTC(2026, 10, 1);
+      const scope = practiceValidity(created);
+      const afterBreak = created + 2 * 3600_000;
       const results = {
         changed: referenceDraftChange(before, after, 1).key,
         lost: allowed({ ...before, actions: {} as typeof before.actions }),
@@ -72,6 +126,19 @@ describe('one operator, separate observer', () => {
         linked: observed.at(-2).savedState.receipt === hash(decision),
         borrowed: observed.at(-1).savedState.receipt !== null,
         late: missing[2].firstChoice !== null || missing[3].goal !== null,
+        goalMismatch: trial({
+          action: 'connect',
+          actual: 'paired',
+          revision: 0,
+          prediction: 'access-only',
+        }),
+        predictionMismatch: trial({ prediction: 'permanent' }),
+        validPass: trial(),
+        ordinaryBreak:
+          scope.starts <= created && afterBreak < scope.expires && scope.expires === scope.ends,
+        materialPass: trial({ material: true, reason: 'material-misunderstanding' }),
+        reasonMissing: trial({ reason: '' }),
+        revisedPass: trial({ lost: true }),
       };
       const rows = Object.entries(results).map(([id, result]) => ({
         scenario: 'review',
@@ -105,6 +172,103 @@ describe('one operator, separate observer', () => {
       expect(() => journal(root, 'fiction', true)).toThrow();
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+  it('requires compatible goals, predictions, effects and a reason for both grades', () => {
+    for (const [grade, reason] of [
+      ['PASS', 'matched'],
+      ['PASS WITH OBSERVATION', 'minor-friction'],
+    ] as const) {
+      const options = { grade, reason };
+      const pair = { action: 'connect', actual: 'paired', revision: 0 };
+      expect(trial(options)).toBe(true);
+      expect(trial({ ...options, ...pair, goal: 'access', prediction: 'access-only' })).toBe(true);
+      expect(trial({ ...options, ...pair })).toBe(false);
+      expect(trial({ ...options, ...pair, goal: 'access', prediction: 'cost' })).toBe(false);
+      expect(
+        trial({ ...options, ...pair, goal: 'access', prediction: 'access-only', actual: 'review' }),
+      ).toBe(false);
+      expect(trial({ ...options, goal: 'access' })).toBe(false);
+      expect(trial({ ...options, prediction: 'permanent' })).toBe(false);
+      expect(trial({ ...options, actual: 'refused' })).toBe(false);
+      expect(trial({ ...options, actual: 'accepted' })).toBe(false);
+      expect(trial({ ...options, revision: 0 })).toBe(false);
+      expect(trial({ ...options, revision: 2 })).toBe(false);
+      expect(trial({ ...options, revision: 2, goal: 'revise' })).toBe(true);
+      expect(trial({ ...options, action: 'reject' })).toBe(false);
+      expect(
+        trial({
+          ...options,
+          action: 'accept',
+          goal: 'accept',
+          prediction: 'research-only',
+          actual: 'accepted',
+        }),
+      ).toBe(false);
+      expect(trial({ ...options, second: true })).toBe(false);
+      expect(trial({ ...options, exposure: 'unknown' })).toBe(false);
+      expect(trial({ ...options, prediction: 'unknown' })).toBe(false);
+      expect(trial({ ...options, afterHelp: true })).toBe(false);
+      expect(trial({ ...options, reason: 'insufficient-evidence' })).toBe(false);
+      expect(trial({ ...options, material: true, reason: 'material-misunderstanding' })).toBe(
+        false,
+      );
+      expect(trial({ ...options, simulated: true })).toBe(false);
+    }
+    expect(
+      trial({ grade: 'CORRECTION REQUIRED', reason: 'material-misunderstanding', material: true }),
+    ).toBe(true);
+    expect(trial({ grade: 'UNVERIFIED', reason: 'insufficient-evidence', revision: 0 })).toBe(true);
+    expect(trial({ grade: 'PASS WITH OBSERVATION' })).toBe(false);
+    expect(trial({ grade: 'PASS', reason: 'minor-friction' })).toBe(false);
+  });
+  it('links the closed assessment, preserves subsequent assistance and flags changed evidence', () => {
+    const folder = mkdtempSync(join(realpathSync.native(tmpdir()), 'observer-record-'));
+    try {
+      const records = journal(folder, 'fiction');
+      const file = join(folder, 'study-coverage-decision.json');
+      writeFileSync(
+        file,
+        JSON.stringify({
+          resolution: {
+            actions: { page: { disposition: 'unresolved', reason: 'private testimony' } },
+          },
+        }),
+      );
+      records.command('goal', 'coverage');
+      records.command('exposure', 'prior');
+      records.command('prediction', 'open-question');
+      records.effect('coverage', 'reading', 0);
+      expect(() => records.command('reason', 'matched')).toThrow();
+      records.command('close');
+      expect(() => records.command('reason', 'private testimony')).toThrow();
+      records.command('reason', 'matched');
+      records.command('outcome', 'PASS');
+      records.command('assistance', 'walkthrough');
+      const r = journal(folder, 'fiction').report()[0];
+      expect(r).toMatchObject({
+        outcome: 'PASS',
+        reasoning: 'matched',
+        neutralTask: goals.coverage,
+        firstChoice: 'coverage',
+        assessment: {
+          goal: 1,
+          exposure: 2,
+          prediction: 3,
+          submitted: 4,
+          closed: 5,
+          evidence: { held: true },
+        },
+        afterClosure: [{ number: 8, value: 'walkthrough' }],
+      });
+      expect(JSON.stringify(r)).not.toContain('private testimony');
+      writeFileSync(file, '{}');
+      expect(journal(folder, 'fiction').report()[0]).toMatchObject({
+        recordedOutcome: 'PASS',
+        outcome: 'UNVERIFIED',
+      });
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
     }
   });
   it('binds the submitted transition even when a later pause or derived receipt exists', () => {
