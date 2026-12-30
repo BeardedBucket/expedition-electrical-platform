@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { once } from 'node:events';
+import type { Server } from 'node:http';
 import {
   planReferenceStudy,
   windowsStudyPosition,
@@ -12,6 +13,44 @@ import {
 } from '@expedition/ingestion-runtime';
 import { createAdminHost } from './host.js';
 import { operatorConfiguration } from './runtime.js';
+
+// The OS can allocate a port refused by Fetch. Before exposing an origin
+// or enabling pairing, prove that an unauthenticated browser-style request
+// reaches this loopback listener and is refused. Never follow a redirect.
+// Four local allocations allow incidental collisions with reserved ports
+// without spinning forever on a misconfigured host. Five seconds bounds an
+// inert loopback probe. Neither limit is a mandate or a provider attempt.
+export async function listenForResearch(server: Server) {
+  for (let allocation = 0; allocation < 4; allocation++) {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string' || address.address !== '127.0.0.1')
+        throw Error('Missing local address');
+      const origin = 'http://127.0.0.1:' + address.port;
+      const response = await fetch(origin + '/api/ingestion/research', {
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+      await response.body?.cancel();
+      if (response.status !== 403) throw Error('Expected access refusal before pairing');
+      return origin;
+    } catch (error) {
+      const closed = once(server, 'close');
+      server.close();
+      server.closeAllConnections();
+      await closed;
+      if (!(
+        error instanceof TypeError &&
+        error.cause instanceof Error &&
+        error.cause.message === 'bad port'
+      ))
+        throw error;
+    }
+  }
+  throw Error('Browser refused the assigned loopback ports. No session opened.');
+}
 
 // Enter a short-lived one-use pairing code in a clean local browser. Never
 // put a bearer in a route, localStorage, application log or CLI argument.
@@ -176,11 +215,7 @@ export async function researchOperator(
       );
     });
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const address = server.address();
-  if (!address || typeof address === 'string') throw Error('Missing local address');
-  origin = 'http://127.0.0.1:' + address.port;
+  origin = await listenForResearch(server);
   return { server, origin, issuePairing };
 }
 

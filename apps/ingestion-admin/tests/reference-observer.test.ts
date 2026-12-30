@@ -5,12 +5,65 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync, realpathSync } from '
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { createServer } from 'node:http';
+import { describe, expect, it, vi } from 'vitest';
+import { listenForResearch } from '../server/research.js';
 import { journal, request, goals } from '../../../scripts/reference-observer.mjs';
-import { observer, practiceValidity } from '../../../scripts/reference-practice.mjs';
+import {
+  observer,
+  practiceValidity,
+  privatePresenter,
+} from '../../../scripts/reference-practice.mjs';
 
 import { recordProof, verifyObservations } from '../../../scripts/architecture-proof.js';
 import { referenceDraftChange } from '../../../packages/ingestion-runtime/src/reference-coordinator.js';
+
+it('rebinds only on a browser-refused port, before sharing any origin', async () => {
+  const server = createServer((_, res) => {
+    res.writeHead(403);
+    res.end();
+  });
+  const refused = new TypeError('fetch failed', { cause: Error('bad port') });
+  const probe = vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(refused);
+  try {
+    const origin = await listenForResearch(server);
+    expect(probe.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect((await fetch(origin + '/api/ingestion/research')).status).toBe(403);
+    for (const [url] of probe.mock.calls) expect(new URL(String(url)).hostname).toBe('127.0.0.1');
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    probe.mockClear().mockRejectedValueOnce(Error('unavailable'));
+    await expect(listenForResearch(server)).rejects.toThrow('unavailable');
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(server.listening).toBe(false);
+    probe.mockClear().mockRejectedValue(refused);
+    await expect(listenForResearch(server)).rejects.toThrow('No session opened');
+    expect(probe).toHaveBeenCalledTimes(4);
+    expect(server.listening).toBe(false);
+  } finally {
+    probe.mockRestore();
+    if (server.listening) server.close();
+  }
+});
+
+// Use an inert value on a separate, never activated desktop. The child
+// has a 30-second acknowledgement limit. Allow teardown and startup too.
+it.runIf(process.platform === 'win32')(
+  'returns only the Windows display acknowledgement',
+  async () => {
+    const display = privatePresenter(true);
+    try {
+      const receipt = await display.show('0'.repeat(32));
+      expect(receipt).toEqual({
+        inheritedHidden: expect.any(Boolean),
+        visible: true,
+        layout: true,
+      });
+    } finally {
+      display.dismiss();
+    }
+  },
+  45_000,
+);
 
 // These records exist only in a disposable journal. Model the observer
 // issuing a verdict, never a person operating the actual release.

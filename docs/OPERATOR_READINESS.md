@@ -137,3 +137,7 @@ A route can include several components. Use the intervention row named here plus
 * `apps/ingestion-admin/src/SourceEvidencePanel.tsx` → Inspect, replay
 * `apps/ingestion-admin/src/VisualEvidence.tsx` → Inspect, replay
 * `apps/ingestion-admin/src/main.tsx` → Admin startup
+
+## Local startup evidence
+
+Before exposing an address, the host binds loopback and requires a refusal for an unauthenticated request. Only a browser-restricted port can trigger a new local binding. The bounded check issues no pairing, research, funding or provider action. Other failures close the listener. Inspect status before starting another instance. Preserve a failed startup separately. A successful private display returns only a layout and visibility acknowledgement to the controlled Windows rehearsal. Neither that acknowledgement nor a browser image establishes that a person saw or understood the prompt.

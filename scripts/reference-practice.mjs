@@ -120,7 +120,9 @@ export function privatePresenter(isolated) {
       { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] },
     );
     current = child;
-    await new Promise((resolve, reject) => {
+    // Keep the acknowledgement for the supervised desktop check. Only
+    // layout and visibility cross this boundary, never the displayed text.
+    return new Promise((resolve, reject) => {
       let output = '';
       let complete = false;
       const finish = (ok) => {
