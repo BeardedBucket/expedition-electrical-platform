@@ -1,8 +1,9 @@
 # The only writable targets are newly generated private fictional runs.
 # No path, project, grant, endpoint or credential can be supplied here.
 [CmdletBinding()]
-param([ValidateSet('guided','drill','desktop','practice','browser','active','short','lapse','truncated','uncertain','cancel','expired','changed','pagehold')][string]$Scenario='guided',
- [ValidatePattern('^practice-[0-9a-f]{32}-(guided|drill|desktop)$')][string]$Reopen)
+param([ValidateSet('guided','drill','desktop','navigation','practice','browser','active','short','lapse','truncated','uncertain','refused','recover','cancel','expired','changed','pagehold','unattended')][string]$Scenario='guided',
+ [ValidatePattern('^practice-[0-9a-f]{32}-(guided|drill|desktop)$')][string]$Reopen,
+ [switch]$Administration)
 $ErrorActionPreference='Stop'
 Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 try {
@@ -33,6 +34,7 @@ try {
       $n=@(Get-ChildItem -LiteralPath $folder -Filter 'instance-*.json' -File).Count+1
       $launch=@('scripts/reference-browser.mjs',$base,$Scenario,$Scenario)
       if($Reopen){$launch+='reopen'}
+      if($Administration){$launch+='administration'}
       # The supervised worker owns the simulation across Codex turns.
       # Only a person can request their display. The separate "desktop"
       # regression uses an isolated, never-activated Windows desktop.

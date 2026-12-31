@@ -1,0 +1,135 @@
+/* The appearance setting belongs to the research workspace. Other admin
+   routes, the private code display and the original page are out of scope. */
+#study-theme {
+  display: none;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.5rem 0.85rem;
+  margin: 0.9rem 2vw 0 auto;
+  border-radius: 2rem;
+  font-weight: 600;
+  border: 1px solid #687f8d;
+  color: #22384a;
+  background: white;
+}
+body:has(.reference-work) #study-theme:not([hidden]) {
+  display: flex;
+}
+#study-theme span {
+  width: 2.4rem;
+  padding: 0.2rem;
+  border-radius: 1rem;
+  background: #536d7a;
+}
+#study-theme span::before {
+  content: '';
+  display: block;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  background: white;
+}
+#study-theme[aria-checked='true'] span {
+  background: #6addc4;
+}
+#study-theme[aria-checked='true'] span::before {
+  margin-left: auto;
+  background: #103332;
+}
+#study-theme:focus-visible {
+  outline: 3px solid #075b94;
+  outline-offset: 3px;
+}
+/* The progress heading scrolls into view once on a phase change. Allow
+   room above it for the display switch and the surrounding panel padding. */
+.reference-work .study-progress {
+  scroll-margin-block-start: 8rem;
+}
+
+/* Only colors change in the review. No filters on images, changes to
+   dimensions, or recoloring of an annotation on its source. */
+:root[data-study-theme='dark'] {
+  --study-paper: #1b2a35;
+  --study-panel: #243946;
+  --study-field: #12222e;
+  --study-line: #829da9;
+  --study-text: #edf5f7;
+  --study-link: #9cdbff;
+  --study-selected: #104b46;
+  --study-accent: #78e2cd;
+  --study-focus: #ffd479;
+  --study-warning: #ffdaa1;
+  --study-caution: #462e1c;
+}
+:root[data-study-theme='dark']:has(.reference-work),
+:root[data-study-theme='dark'][data-study-surface='review'] {
+  color-scheme: dark;
+  color: var(--study-text);
+  background: #0e1922;
+}
+:root[data-study-theme='dark'] #study-theme,
+:root[data-study-theme='dark'] .reference-work,
+:root[data-study-theme='dark'][data-study-surface='review']
+  :is(header, nav, article, section, aside, #savebar, #inspect) {
+  color: var(--study-text);
+  border-color: var(--study-line);
+  background: var(--study-paper);
+}
+:root[data-study-theme='dark'] .reference-work :is(section, th, pre, .accounting-grid div),
+:root[data-study-theme='dark'][data-study-surface='review'] :is(#original, #compare, #impact) {
+  background: var(--study-panel);
+  color: var(--study-text);
+  border-color: var(--study-line);
+}
+:root[data-study-theme='dark'] .reference-work :is(a, summary, dt),
+:root[data-study-theme='dark'][data-study-surface='review'] summary {
+  color: var(--study-link);
+}
+:root[data-study-theme='dark'] .reference-work :is(input, select, textarea),
+:root[data-study-theme='dark'][data-study-surface='review']
+  :is(input, select, textarea, button, .choice) {
+  background: var(--study-field);
+  color: var(--study-text);
+  border-color: var(--study-line);
+}
+:root[data-study-theme='dark'] .reference-work :is(button, progress, input),
+:root[data-study-theme='dark'][data-study-surface='review'] .choice input {
+  accent-color: var(--study-accent);
+}
+:root[data-study-theme='dark'] .reference-work button,
+:root[data-study-theme='dark'][data-study-surface='review'] #save {
+  background: var(--study-accent);
+  color: #0b2829;
+}
+:root[data-study-theme='dark'][data-study-surface='review']
+  :is(.choice:has(input:checked), #receipt:not(:empty)) {
+  background: var(--study-selected);
+  color: var(--study-text);
+  border-color: var(--study-accent);
+}
+:root[data-study-theme='dark'][data-study-surface='review']
+  :is(.choice:not(:has(input:checked)):hover, button:not(#save):hover:enabled) {
+  background: var(--study-panel);
+}
+:root[data-study-theme='dark'] .reference-work [role='alert'],
+:root[data-study-theme='dark'][data-study-surface='review'] :is(#sourceError, blockquote) {
+  color: var(--study-warning);
+  border-color: var(--study-warning);
+  background: var(--study-caution);
+}
+:root[data-study-theme='dark'][data-study-surface='review'] :is(#msg, #problem) {
+  color: var(--study-warning);
+}
+:root[data-study-theme='dark'][data-study-surface='review'] #msg[data-saved] {
+  color: var(--study-accent);
+}
+:root[data-study-theme='dark'] #study-theme:focus-visible,
+:root[data-study-theme='dark'] .reference-work :focus-visible,
+:root[data-study-theme='dark'][data-study-surface='review'] #source:focus-visible,
+:root[data-study-theme='dark'][data-study-surface='review'] :focus-visible {
+  outline: 3px solid var(--study-focus);
+}
+:root[data-study-theme='dark'][data-study-surface='review'] {
+  --page-surround: #516574;
+  --page-edge: #a8bac3;
+}

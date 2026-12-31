@@ -47,6 +47,7 @@ function check(ok: unknown, message: string): asserts ok {
 
 type Provider = (body: string, ticket: Ticket, expires: number, plan: string) => Promise<string>;
 type Receipt = {
+  setup?: string;
   owner: string;
   digest: string;
   confirmed: true;
@@ -58,6 +59,21 @@ type Receipt = {
   riskConsent?: string;
   initial: Statement;
 };
+type Declined = {
+  setup?: string;
+  version: 'declined.v1';
+  owner: string;
+  digest: string;
+  time: number;
+  confirmed: false;
+  reason: string;
+};
+// Keep a short review note in the private installation only. The UI and
+// service share this practical text limit. Never truncate a submitted reason.
+const studyReasonLimit = 1000;
+function validReason(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= studyReasonLimit && !!value.trim();
+}
 type Queue = {
   queue: string;
   view: string;
@@ -66,6 +82,22 @@ type Queue = {
   count: number;
 };
 type Summary = {
+  findings: Array<{
+    key: string;
+    publication: string;
+    model: string;
+    manufacturer: string;
+    source: string;
+    status: string;
+    action: string;
+    reason: string;
+    original: Finding | null;
+    value: Finding | null;
+    readings: Record<string, Finding>;
+    page: number | null;
+    assertion: string | null;
+    remaining: number;
+  }>;
   reference: string;
   groups: Record<string, number>;
   held: number;
@@ -73,6 +105,65 @@ type Summary = {
   dispositions: Record<string, { action: string; status: string; remaining: number }>;
   assertions: number;
 };
+type Finding = {
+  subject: string;
+  concept: string;
+  literal: string;
+  unit: string;
+  meaning: string;
+  scope: string;
+  conditions: string[];
+  restrictions: string[];
+  uncertainty: string;
+  evidence: { page: number; locator: string; passage: string; box: number[] }[];
+};
+type Exercise = 'standard' | 'recovery' | 'count-refused' | 'uncertain';
+type Setup = {
+  name: string;
+  scenario: Exercise;
+  authorization: number;
+  until: number;
+  originals: string[];
+  plan: string;
+  owner: string;
+};
+// The publication pair and pricing policy come only from the installed
+// schedule. A prepared proposal is inert, even after a process restart.
+export function validateStudySetup(
+  work: unknown,
+  originals: string[],
+  cap: number,
+  expires: number,
+  now: number,
+) {
+  const o = work as Setup;
+  check(
+    o &&
+      typeof o.name === 'string' &&
+      o.name === o.name.trim() &&
+      o.name.length > 0 &&
+      o.name.length <= 100 &&
+      !/\p{Cc}/u.test(o.name) &&
+      ['standard', 'recovery', 'count-refused', 'uncertain'].includes(o.scenario) &&
+      Number.isSafeInteger(o.authorization) &&
+      o.authorization > 0 &&
+      o.authorization <= cap &&
+      Number.isSafeInteger(o.until) &&
+      o.until > now &&
+      o.until <= expires &&
+      Array.isArray(o.originals) &&
+      hash(o.originals) === hash(originals) &&
+      originals.length === 2,
+    'Invalid study setup',
+  );
+  return {
+    name: o.name,
+    scenario: o.scenario,
+    authorization: o.authorization,
+    until: o.until,
+    originals,
+  };
+}
 type Draft = { queue: string; actions: Record<string, unknown>; effort: unknown };
 // A retry cannot silently add a second decision or remove unrelated work.
 export function referenceDraftChange(draft: Draft | undefined, next: Draft, saved: number) {
@@ -110,21 +201,10 @@ type Step = {
   seal?: string;
   context?: string;
 };
-type Gate = {
-  held?: Record<string, { page_hash: string; reason: string; disposition: string }>;
-  scope: string;
-  screen: string;
-  pages: Record<string, { page: number; model: string; white: boolean; sha256: string }>;
-};
 type State = {
-  reason?:
-    | PauseReason
-    | 'coverage_review'
-    | 'coverage_hold'
-    | 'uncertain_dispatch'
-    | 'integrity_failure'
-    | 'complete'
-    | 'reconciliation';
+  stoppedAt?: string;
+  declined?: Declined;
+  reason?: PauseReason | 'uncertain_dispatch' | 'integrity_failure' | 'complete' | 'reconciliation';
   budget?: BudgetPosition;
   liability?: Pick<BudgetPosition, 'recognized' | 'runHeld' | 'charged' | 'held' | 'committed'> & {
     open: { slot: string; state: string }[];
@@ -134,14 +214,28 @@ type State = {
   pendingStop?: 'pause' | 'cancel';
   authorization?: number;
   until?: number;
-  coverage?: Gate;
   phase:
-    'paused' | 'coverage' | 'proposed' | 'reading' | 'blocked' | 'review' | 'resolved' | 'accepted';
+    'paused' | 'proposed' | 'declined' | 'reading' | 'blocked' | 'review' | 'resolved' | 'accepted';
   steps: Step[];
   issue?: string;
   queue?: Queue;
   summary?: Summary;
 };
+// A financial stop belongs to the attempted next task. Replay walks past
+// earlier sealed tasks whose quotes cannot describe that shortfall. A manual
+// stop can instead precede settlement of an in-flight task, so retain its
+// later usage. Neither snapshot is permission for another dispatch.
+export function restoredPause(saved: State, replay: State): State {
+  const manual =
+    saved.reason === 'connection_lost' ||
+    saved.reason === 'owner_pause' ||
+    saved.reason === 'cancelled';
+  return {
+    ...saved,
+    steps: replay.steps,
+    budget: manual ? (replay.budget ?? saved.budget) : saved.budget,
+  };
+}
 // The operator stops polling at the first blocked snapshot. Finish the
 // asynchronous liability read before publishing *any* terminal fields.
 // A restart can have ledger evidence without a fresh funding observation.
@@ -164,6 +258,7 @@ export async function blockedStudy(
   };
   const next: State = {
     ...current,
+    stoppedAt: current.steps.find((s) => !s.seal)?.state,
     pendingStop: undefined,
     steps: current.steps.map((step) => {
       // A transport label describes work in progress. Once blocked, reflect
@@ -322,6 +417,7 @@ async function coordinate(
   options: StudyOptions,
   connection: Pick<Connection, 'principal' | 'ledger' | 'funding'> & Partial<Connection>,
   native?: NativeStudy,
+  administration?: import('./reference-execution.js').Interception['administration'],
 ) {
   assertActiveStorage(options.root);
   assertActiveStorage(options.repository);
@@ -361,6 +457,37 @@ async function coordinate(
     );
   }
   const expires = Date.parse(terms.expires);
+  const originals = plan.scope.tasks.filter((t) => t.side === 'A').map((t) => t.original);
+  const setupFile = file('setup');
+  let setup = await existing<Setup>(setupFile);
+  let setupDigest = setup ? hash(setup) : undefined;
+  check(!administration || (native && terms.mode === 'intercepted'), 'Practice only');
+  if (setup) {
+    check(
+      administration && setup.owner === connection.principal && setup.plan === plan.digest,
+      'Wrong study setup',
+    );
+    validateStudySetup(setup, originals, cap, expires, 0);
+    administration.select(setup.scenario);
+  }
+  let connectionRestored = false;
+  // An intercepted disconnect stops at the ordinary dispatch boundary. Restoring
+  // the simulated link is scoped to exactly one pause and grants no permission.
+  let restoredLink: string | undefined;
+  const linkFile = (revision: string) => file('link-restored-' + revision);
+  let fundsRestored = false;
+  let refreshedFunds: Funds | undefined;
+  if (setup?.scenario === 'recovery') {
+    connectionRestored = (await existing<string>(file('connection-restored'))) === setupDigest;
+    fundsRestored = (await existing<string>(file('funding-restored'))) === setupDigest;
+  }
+  async function verifySetup(id: unknown) {
+    check(
+      id === setupDigest &&
+        (!administration || (setup && hash(await existing(setupFile)) === setupDigest)),
+      'Study setup changed',
+    );
+  }
   async function statement() {
     const s = await ledger.accounting();
     check('transactions' in s, 'Shared accounting unavailable');
@@ -379,6 +506,7 @@ async function coordinate(
     return next;
   }
   async function verifyDecision(r: Receipt) {
+    await verifySetup(r.setup);
     if (native)
       check(hash(await existing(native.decisionPath)) === hash(r), 'Unmatched owner decision');
   }
@@ -436,7 +564,7 @@ async function coordinate(
       state = view;
       showControl(stop);
     } else {
-      state = { ...c.pause.view, steps: state.steps, budget: state.budget ?? c.pause.view.budget };
+      state = restoredPause(c.pause.view, state);
       showControl(c);
     }
     throw new Stopped();
@@ -444,7 +572,7 @@ async function coordinate(
   async function permission(r: Receipt) {
     const c = await controls(r).inspect();
     if (c.pause) {
-      state = { ...c.pause.view, steps: state.steps, budget: state.budget ?? c.pause.view.budget };
+      state = restoredPause(c.pause.view, state);
       showControl(c);
       throw new Stopped();
     }
@@ -508,11 +636,10 @@ async function coordinate(
         !(await existing(file(slot + '-count-claim'))) &&
         !(await existing(file(slot + '-request')))
       ) {
-        state = {
-          ...stopped.pause.view,
+        state = restoredPause(stopped.pause.view, {
+          ...state,
           steps: complete.length ? complete : stopped.pause.view.steps,
-          budget: state.budget ?? stopped.pause.view.budget,
-        };
+        });
         showControl(stopped);
         return;
       }
@@ -521,57 +648,14 @@ async function coordinate(
       if (side === 'C') {
         await custody(r);
         check(complete.length >= Object.keys(source.items).length * 2, 'First seals missing');
-        // The authenticated decision is durable before publishing its derived
-        // Python copy. A crash in between can only replay that same judgment.
-        const proof = file('coverage-decision');
-        const anchor = await existing<{
-          scope: string;
-          owner: string;
-          resolution: { owner: string };
-        }>(proof);
-        const published = join(config.root, 'coverage-resolution.json');
-        if (anchor)
-          check(
-            anchor.scope === plan.digest &&
-              anchor.owner === r.owner &&
-              anchor.resolution.owner === r.owner,
-            'Stale coverage decision',
-          );
-        else check(!(await existing(published)), 'Unbound coverage decision');
-        const coverage = await bridge<Gate | null>(
-          config,
-          'coverage',
-          anchor ? { resolution: anchor.resolution } : {},
+        // v10 validates all original seals and page accounting before sharing
+        // any reading. A bounded absence is carried to the ordinary review
+        // queue. No judgment, grant or extra dispatch is manufactured here.
+        check(
+          !(await existing(file('coverage-decision'))) &&
+            !(await existing(join(config.root, 'coverage-resolution.json'))),
+          'Cannot mix coverage protocols',
         );
-        if (anchor) {
-          records.set(proof, hash(anchor));
-          records.set(published, hash(await existing(published)));
-        }
-        if (coverage) {
-          await serialized(async () => {
-            const c = await controls(r).inspect();
-            if (c.pause) {
-              state = { ...c.pause.view, steps: complete };
-              showControl(c);
-              return;
-            }
-            state = {
-              ...state,
-              phase: coverage.held ? 'blocked' : 'coverage',
-              reason: coverage.held ? 'coverage_hold' : 'coverage_review',
-              issue: coverage.held
-                ? 'Coverage held by owner. Challenges remain sealed off. Preserve the first reads. Investigate the recorded concern before proposing a new scope.'
-                : undefined,
-              steps: complete,
-              coverage,
-            };
-          });
-          return;
-        }
-        const approved = await existing<{ owner: string }>(
-          join(config.root, 'coverage-resolution.json'),
-        );
-        if (approved) check(approved.owner === r.owner, 'Wrong coverage owner');
         briefs = await bridge<Record<string, Brief>>(config, 'screen');
       }
       const prior =
@@ -678,6 +762,9 @@ async function coordinate(
         if (!prior) check(hash(task.count) === hash(countBinding), 'Count request drift');
         const claim = { scope: countScope, binding: countBinding };
         const savedClaim = await existing<typeof claim>(claimPath);
+        // Reconstruct the phase of a lost count from its one-shot claim.
+        // Refuse to imply that no generation occurred if a request exists.
+        if (savedClaim && !(await existing(file(slot + '-request')))) step.state = 'checking-count';
         counted = await existing<CountReceipt>(resultPath);
         const rawPath = file(slot + '-count-raw');
         let savedRaw = await existing<{ claim: string; raw: string; at: number; digest: string }>(
@@ -971,6 +1058,7 @@ async function coordinate(
         !counted || counted.input === input_tokens,
         'Count and settled input disagree. Investigate before continuing.',
       );
+      step.state = 'validating';
       const output = (() => {
         try {
           return readStudyOutput(reply.raw, task.pages, side, wire);
@@ -1038,7 +1126,7 @@ async function coordinate(
             (await existing(file(next.key + '-' + next.side + '-count-claim'))))
         )
           continue;
-        state = { ...c.pause.view, steps: complete, budget: state.budget };
+        state = restoredPause(c.pause.view, { ...state, steps: complete });
         showControl(c);
         return;
       }
@@ -1103,6 +1191,7 @@ async function coordinate(
   }
 
   function launch(r: Receipt) {
+    refreshedFunds = undefined;
     busy = true;
     state = { phase: 'reading', steps: [] };
     void execute(r)
@@ -1128,7 +1217,7 @@ async function coordinate(
           if (state.pendingStop && state.phase !== 'blocked') {
             const c = await controls(r).inspect();
             if (c.pause) {
-              state = { ...c.pause.view, steps: state.steps, budget: state.budget };
+              state = restoredPause(c.pause.view, state);
               showControl(c);
             }
           }
@@ -1152,28 +1241,63 @@ async function coordinate(
     native && opening
       ? await funding(historicalBinding(opening)).catch(() => undefined)
       : undefined;
-  const initial = await existing<Receipt>(native?.decisionPath ?? auth);
+  // A refusal competes for the SAME exclusive backend slot as a grant.
+  // A second tab cannot turn it into permission. Only a matching local
+  // refusal may be reconstructed, and it can never enter the grant path.
+  const refusal = file('declined');
+  async function showDecline(record: Declined) {
+    await verifySetup(record.setup);
+    check(
+      native &&
+        terms.mode === 'intercepted' &&
+        record.confirmed === false &&
+        record.digest === plan.digest &&
+        record.owner === connection.principal &&
+        Number.isSafeInteger(record.time) &&
+        validReason(record.reason) &&
+        !(await existing(auth)),
+      'Conflicting or stale refusal',
+    );
+    state = { phase: 'declined', steps: [], declined: await preserve(refusal, record) };
+  }
+  const decision = await existing<Receipt | Declined>(native?.decisionPath ?? auth);
+  const initial = decision?.version === 'incremental.v1' ? decision : undefined;
+  if (decision?.version === 'declined.v1') {
+    await showDecline(decision);
+  } else {
+    check((!decision || initial) && !(await existing(refusal)), 'Missing or unknown decision');
+  }
   if (initial) {
     if (native) await preserve(auth, initial);
+    if (administration) {
+      const c = await controls(initial).inspect();
+      if (
+        c.pause?.reason === 'connection_lost' &&
+        (await existing<string>(linkFile(c.revision))) === setupDigest
+      )
+        restoredLink = c.revision;
+    }
     launch(initial);
   } else if (native) check(!(await existing(auth)), 'Missing authenticated decision');
   async function act(owner: string, input: Record<string, unknown>) {
     assertActiveStorage(config.root);
-    if (input.intent === 'pause' || input.intent === 'cancel') {
+    if (input.intent === 'pause' || input.intent === 'cancel' || input.intent === 'disconnect') {
       const intent = input.intent;
       return serialized(async () => {
         const r = await existing<Receipt>(auth);
         const running = state.phase === 'reading';
         check(
-          input.confirmed === true &&
+          (intent === 'disconnect'
+            ? !!administration &&
+              !!setupDigest &&
+              input.setup === setupDigest &&
+              input.confirmed === false
+            : input.confirmed === true) &&
             r &&
             r.owner === owner &&
             r.digest === input.digest &&
             r.digest === plan.digest &&
-            (running ||
-              (intent === 'cancel' &&
-                !busy &&
-                (state.phase === 'paused' || state.phase === 'coverage'))) &&
+            (running || (intent === 'cancel' && !busy && state.phase === 'paused')) &&
             (!connection.principal || connection.principal === owner),
           'Cannot stop this study',
         );
@@ -1184,20 +1308,26 @@ async function coordinate(
           (!c.pause || (!running && intent === 'cancel')) && input.control === c.revision,
           'Stale control',
         );
-        const reason = intent === 'cancel' ? 'cancelled' : 'owner_pause';
+        const reason =
+          intent === 'cancel'
+            ? 'cancelled'
+            : intent === 'disconnect'
+              ? 'connection_lost'
+              : 'owner_pause';
         const view: State = {
           ...state,
           phase: 'paused',
           reason,
           pendingStop: undefined,
-          coverage: undefined,
           issue:
             reason === 'cancelled'
               ? 'Cancelled permanently. Receipts and liabilities remain.'
-              : 'Paused by owner. No further dispatch until resumed.',
+              : reason === 'connection_lost'
+                ? 'Provider connection interrupted. No new requests will start. Completed work and charges remain saved.'
+                : 'Paused by owner. No further dispatch until resumed.',
         };
         const savedControl = await chain.append(c.revision, { kind: 'pause', reason, view });
-        if (state.phase === 'reading') state.pendingStop = intent;
+        if (state.phase === 'reading') state.pendingStop = intent === 'cancel' ? 'cancel' : 'pause';
         else if (state.phase !== 'blocked')
           state = { ...view, steps: state.steps, budget: state.budget };
         showControl(savedControl);
@@ -1212,9 +1342,144 @@ async function coordinate(
     );
     busy = true;
     try {
+      if (input.intent === 'prepare') {
+        check(
+          administration &&
+            !setup &&
+            !decision &&
+            state.phase === 'proposed' &&
+            input.confirmed === false &&
+            owner === connection.principal &&
+            input.work &&
+            typeof input.work === 'object' &&
+            Object.keys(input.work).sort().join(',') ===
+              'authorization,name,originals,scenario,until',
+          'Setup requires an undecided isolated installation',
+        );
+        const data = validateStudySetup(input.work, originals, cap, expires, Date.now());
+        check((await bridge<string>(config, 'preflight')) === terms.pin, 'Changed source');
+        setup = await preserve(setupFile, { ...data, plan: plan.digest, owner });
+        setupDigest = hash(setup);
+        administration.select(setup.scenario);
+        return;
+      }
+      if (administration) await verifySetup(input.setup);
+      if (input.intent === 'reconnect') {
+        const grant = await existing<Receipt>(auth);
+        check(
+          administration &&
+            setupDigest &&
+            input.confirmed === false &&
+            grant &&
+            grant.owner === owner &&
+            state.phase === 'paused' &&
+            state.reason === 'connection_lost' &&
+            state.control &&
+            state.control === input.control &&
+            restoredLink !== state.control,
+          'No link interruption',
+        );
+        await verifyDecision(grant);
+        const c = await controls(grant).inspect();
+        check(c.revision === input.control && c.pause?.reason === 'connection_lost', 'Stale link');
+        await preserve(linkFile(c.revision), setupDigest);
+        restoredLink = c.revision;
+        return;
+      }
+      if (input.intent === 'check-connection') {
+        check(
+          administration &&
+            !decision &&
+            state.phase === 'proposed' &&
+            setup?.scenario === 'recovery' &&
+            !connectionRestored,
+          'No setup interruption',
+        );
+        await preserve(file('connection-restored'), setupDigest);
+        connectionRestored = true;
+        return;
+      }
+      if (input.intent === 'restore-funding') {
+        const grant = await existing<Receipt>(auth);
+        check(
+          administration &&
+            setup?.scenario === 'recovery' &&
+            !fundsRestored &&
+            grant &&
+            grant.owner === owner &&
+            state.phase === 'paused' &&
+            state.reason === 'insufficient_funding' &&
+            state.control === input.control,
+          'No simulated funding interruption',
+        );
+        await verifyDecision(grant);
+        const c = await controls(grant).inspect();
+        check(
+          c.revision === input.control && c.pause?.reason === state.reason,
+          'Stale funding stop',
+        );
+        await administration.restore();
+        await preserve(file('funding-restored'), setupDigest);
+        fundsRestored = true;
+        refreshedFunds = await funding(historicalBinding(await statement()));
+        return;
+      }
+      if (input.intent === 'check-funding') {
+        const grant = await existing<Receipt>(auth);
+        check(
+          grant &&
+            grant.owner === owner &&
+            state.phase === 'paused' &&
+            state.reason !== 'cancelled' &&
+            state.control === input.control,
+          'Funding check unavailable',
+        );
+        await verifyDecision(grant);
+        const c = await controls(grant).inspect();
+        check(
+          c.revision === input.control && c.pause?.reason === state.reason,
+          'Stale funding check',
+        );
+        refreshedFunds = await funding(historicalBinding(await statement()));
+        return;
+      }
+      if (input.intent === 'decline') {
+        check(
+          native &&
+            terms.mode === 'intercepted' &&
+            !decision &&
+            state.phase === 'proposed' &&
+            input.confirmed === false &&
+            validReason(input.reason) &&
+            owner === connection.principal &&
+            input.authorizeCounts === undefined &&
+            input.acceptCountRisk === undefined &&
+            input.until === undefined &&
+            input.authorization === undefined &&
+            !(await existing(auth)),
+          'Refusal unavailable',
+        );
+        await native.admission(owner);
+        const rejected = await preserve<Declined>(native.decisionPath, {
+          ...(setupDigest ? { setup: setupDigest } : {}),
+          version: 'declined.v1',
+          owner,
+          digest: plan.digest,
+          time: Date.now(),
+          confirmed: false,
+          reason: input.reason.trim(),
+        });
+        await showDecline(rejected);
+        return;
+      }
       if (input.intent === 'authorize') {
         check(
-          !initial &&
+          setup?.scenario !== 'recovery' || connectionRestored,
+          'Simulated connection unavailable',
+        );
+        check(
+          !decision &&
+            !(await existing(refusal)) &&
             state.phase === 'proposed' &&
             input.confirmed === true &&
             (!riskPolicy || (input.acceptCountRisk === true && input.authorizeCounts === true)) &&
@@ -1253,6 +1518,7 @@ async function coordinate(
         check(Number.isSafeInteger(credits) && credits >= 0, 'Invalid funding');
         check(Date.now() < until && Date.now() < observed.expires, 'Expired consent or allocation');
         const r = await preserve<Receipt>(native?.decisionPath ?? auth, {
+          ...(setupDigest ? { setup: setupDigest } : {}),
           owner,
           digest: plan.digest,
           confirmed: true,
@@ -1277,7 +1543,13 @@ async function coordinate(
         await checkScope(r);
         const c = await controls(r).inspect();
         check(
-          c.pause && c.pause.reason !== 'cancelled' && c.revision === input.control,
+          c.pause &&
+            c.pause.reason !== 'cancelled' &&
+            c.revision === input.control &&
+            (c.pause.reason !== 'connection_lost' ||
+              (administration &&
+                restoredLink === c.revision &&
+                (await existing<string>(linkFile(c.revision))) === setupDigest)),
           'Stale control',
         );
         check(hash(await existing(auth)) === hash(r), 'Changed initial authorization');
@@ -1297,25 +1569,6 @@ async function coordinate(
           check(Date.now() < c.mandate.until, 'Expired permission');
           await controls(r).append(c.revision, change);
         }
-        launch(r);
-        return;
-      }
-      if (input.intent === 'coverage') {
-        check(
-          state.phase === 'coverage' &&
-            state.coverage &&
-            r &&
-            r.owner === owner &&
-            r.digest === plan.digest,
-          'Wrong coverage scope',
-        );
-        await custody(r);
-        check(!(await controls(r).inspect()).pause, 'Study stopped');
-        const decision = input.work as { scope: string; actions: unknown };
-        check(decision.scope === state.coverage.scope, 'Stale screen');
-        const resolution = { owner, scope: decision.scope, actions: decision.actions };
-        await bridge(config, 'coverage', { resolution, preview: true });
-        await preserve(file('coverage-decision'), { scope: plan.digest, owner, resolution });
         launch(r);
         return;
       }
@@ -1401,7 +1654,21 @@ async function coordinate(
     act,
     snapshot: () =>
       structuredClone({
+        observedAt: Date.now(),
+        administration: administration
+          ? {
+              setup,
+              digest: setupDigest,
+              connectionRestored,
+              fundsRestored,
+              linkDown:
+                state.reason === 'connection_lost' &&
+                (!state.control || restoredLink !== state.control),
+            }
+          : undefined,
+        refreshedFunds: state.phase === 'paused' ? refreshedFunds : undefined,
         plan,
+        ...(native && terms.mode === 'intercepted' ? { studyReasonLimit } : {}),
         openingFunds: preview,
         openingHold: opening?.held_micro_usd,
         historical: initial?.initial.committed_micro_usd ?? opening?.committed_micro_usd,
@@ -1413,15 +1680,6 @@ async function coordinate(
         revision: saved,
       }),
     async view(name: string) {
-      if (
-        (state.phase === 'coverage' || state.reason === 'coverage_hold') &&
-        state.coverage &&
-        Object.hasOwn(state.coverage.pages, name)
-      ) {
-        const data = await readFile(await pathSafe(join(config.root, name)));
-        check(bytes(data) === state.coverage.pages[name]!.sha256, 'Changed coverage page');
-        return data;
-      }
       const q = state.queue;
       check(q && ['review', 'resolved', 'accepted'].includes(state.phase), 'Evidence unavailable');
       const html = name === 'review.html';
@@ -1436,7 +1694,7 @@ export async function windowsExecution(...args: Parameters<typeof openWindowsExe
   const session = await openWindowsExecution(...args);
   const { options, ledger, principal, funding, transport } = session;
   check((await planReferenceStudy(options)).digest === args[1], 'Unapproved execution scope');
-  return coordinate(options, { ledger, principal, funding }, transport);
+  return coordinate(options, { ledger, principal, funding }, transport, args[2]?.administration);
 }
 export type ReferenceStudy = Awaited<ReturnType<typeof createStudy>>;
 

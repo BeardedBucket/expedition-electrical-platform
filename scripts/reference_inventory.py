@@ -12,12 +12,13 @@ KINDS = ('rating', 'restriction', 'relationship', 'instruction', 'warning', 'opt
 # Version the human decision independently of the frozen technical identity,
 # workload sampler and scoring strata. Old sealed reviews keep their earlier
 # action set and mandatory explanation rules when replayed.
-DECISION_CONTRACT = 'maintainer.v1'
+OPTIONAL_NOTES = 'maintainer.v1'
+DECISION_CONTRACT = 'maintainer.v2'
 LEGACY_ACTIONS = ('confirm', 'correct', 'insufficient', 'clarification')
 ACTIONS = ('confirm', 'correct', 'reject', 'insufficient')
 # Three routine checks and two unoccupied bands bound the extra inspection
 # effort per publication. Mandatory disputes and exceptions have no quota.
-SAMPLING = {'version': 'risk.bands.v4', 'bands': 3, 'agreements': 3, 'empty': 2}
+SAMPLING = {'version': 'risk.bands.v5', 'bands': 3, 'agreements': 3, 'empty': 2}
 
 
 def compact(value):
@@ -419,7 +420,7 @@ def alternatives(rows):
     return result
 
 
-def reconcile(binding, left, right, challenge):
+def reconcile(binding, left, right, challenge, *, inspected_pages=()):
     pages, source = binding['pages'], binding['sha256']
     readings = {}
     for side, doc in [('A', left), ('B', right)]:
@@ -496,7 +497,7 @@ def reconcile(binding, left, right, challenge):
         rows[key]['reasons'].append('Predetermined agreement sample')
     empty = {f'p{page}-band{band+1}': (page, band)
              for page in range(1, pages+1) for band in range(SAMPLING['bands'])
-             if (page, band) not in occupied}
+             if page not in inspected_pages and (page, band) not in occupied}
     for key in sample(empty, source, 'empty'):
         page, band = empty[key]
         rows[key] = dict(id=key, claim=None, page=page,
@@ -527,7 +528,7 @@ def decisions(queue, review, *, draft=False):
     fields(review, 'queue actions effort reviewer')
     require(hash_of(queue) == review['queue'] and text(review['reviewer']), 'Stale or unsigned review')
     current = 'decision_contract' in queue
-    require(not current or queue['decision_contract'] == DECISION_CONTRACT, 'Unknown decision contract')
+    require(not current or queue['decision_contract'] in (OPTIONAL_NOTES, DECISION_CONTRACT), 'Unknown decision contract')
     measure(review['effort'])
     actions = review['actions']
     pending = {k for k, row in queue['rows'].items() if row['reasons']}
@@ -544,8 +545,8 @@ def decisions(queue, review, *, draft=False):
             status = 'independently_corroborated'
         else:
             action = actions[key]
-            # Preserve a supplied note exactly and allow it to be absent.
-            # Never manufacture a reason to satisfy a historical interface.
+            # The queue hash selects the decision rules. Keep old optional notes
+            # replayable without silently filling a gap in a new judgment.
             note = ' reason' if not current or isinstance(action, dict) and 'reason' in action else ''
             fields(action, 'action correction' + note + (' selection' if options else ''))
             verb = action['action']
@@ -561,6 +562,10 @@ def decisions(queue, review, *, draft=False):
                 else:
                     require(selection is None, 'Hold the entire dispute')
                     value = None
+            if queue.get('decision_contract') == DECISION_CONTRACT and verb in ('reject','insufficient'):
+                why = action.get('reason', '')
+                require(any(not ch.isspace() and ch not in '\u200b\ufeff' for ch in why),
+                        'Explain the rejection or uncertainty')
             if not current and (verb != 'confirm' or row.get('challenge') or row.get('related') or options):
                 require(text(action['reason']), 'Explain the judgment')
             if verb == 'correct':

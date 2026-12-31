@@ -77,7 +77,7 @@ def protocol():
     # Bind the behavior as well as its prose. No v1 result or draft can
     # silently resume against a new normalization, sampling or UI contract.
     return {p.name: digest(read(p)) for p in
-            (RUBRIC, READER, VIEW, HERE/'reference_inventory.py', HERE/'reference_study.py', HERE/'reference_service.py',
+            (RUBRIC, READER, VIEW, HERE/'reference-page.mjs', HERE/'reference_inventory.py', HERE/'reference_study.py', HERE/'reference_service.py',
              HERE.parent/'packages/ingestion-runtime/src/reference-plan.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-compact.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-observations.ts',
@@ -99,6 +99,8 @@ def protocol():
              HERE.parent/'packages/ingestion-runtime/windows/Invoke-IngestionResponses.ps1',
              HERE.parent/'apps/ingestion-admin/server/host.ts',
              HERE.parent/'apps/ingestion-admin/src/main.tsx',
+             HERE.parent/'apps/ingestion-admin/src/StudyAdministration.tsx',
+             HERE.parent/'apps/ingestion-admin/src/study-admin.css',
              HERE.parent/'apps/ingestion-admin/src/ReferenceStudies.tsx')}
 
 
@@ -125,7 +127,7 @@ def initialize(root, parent, schedule, selected):
         items[key] = dict(identity=identity, pages=pages, sha256=digest(source),
                           package=digest(body), plan=row['hash'])
     require(items, 'Empty study')
-    study = dict(version='reference.v9', implementation=protocol(), prior=schedule, sampling=SAMPLING,
+    study = dict(version='reference.v10', implementation=protocol(), prior=schedule, sampling=SAMPLING,
                  protocol=digest(read(RUBRIC)), instructions=digest(read(READER)), items=items)
     write_json(root / 'study.json', study)
     return hash_of(study)
@@ -133,7 +135,7 @@ def initialize(root, parent, schedule, selected):
 
 def reopen(root, expected):
     study = get(root / 'study.json')
-    require(study.get('version') == 'reference.v9' and study.get('implementation') == protocol()
+    require(study.get('version') == 'reference.v10' and study.get('implementation') == protocol()
             and expected == hash_of(study) and study['protocol'] == digest(read(RUBRIC))
             and study['sampling'] == SAMPLING and study['instructions'] == digest(read(READER)),
             'Stale study or changed sampling')
@@ -197,6 +199,7 @@ def coverage(study, pairs):
     sessions = {p['meta']['session'] for pair in pairs.values() for p in pair.values()}
     require(len(sessions) == 2*len(pairs), 'Reused context')
     report = dict(study=hash_of(study), pairs={}, concerns=[])
+    require(set(pairs)==set(study['items']), 'Missing publication pair')
     for key, pair in pairs.items():
         members = {}
         for side, p in pair.items():
@@ -206,8 +209,10 @@ def coverage(study, pairs):
             pages = sorted({c['evidence'][0]['page'] for c in claims})
             members[side] = dict(seal=p['seal'], count=len(unique), primary_pages=pages,
                                  absences=doc.get('absences', []))
-            if not claims or members[side]['absences']:
-                report['concerns'].append([key, side, 'Explicit absence requires page inspection'])
+            if not claims:
+                report['concerns'].append([key, side, 'No usable inventory'])
+            elif members[side]['absences']:
+                report.setdefault('review_pages', {}).setdefault(key, {})[side] = members[side]['absences']
         counts = [member['count'] for member in members.values()]
         # Twofold divergence is a conservative QA prompt, never an accuracy
         # threshold. Retune only from reviewed omission/workload evidence.
@@ -229,6 +234,63 @@ def challenge_brief(pair):
             'format or null for a targeted objection). Do not alter either first read.'}
 
 
+def disclosure_check(report):
+    # Every page was already accounted for by validate_original. A bounded
+    # negative search is a reading, unlike an uninspected page. Grossly
+    # incomplete inventories still cannot be used to challenge a peer.
+    require(not report['concerns'], 'Empty or uneven inventories prevent disclosure')
+
+
+def inspect_absence(source, page, pages):
+    # Compare a full review-scale raster with a second decoder. For example,
+    # white-on-white text, annotations or clipped drawings still need review.
+    # Explicit page accounting from both readers is independently required.
+    scan = subprocess.run(['pdftoppm','-f',str(page),'-l',str(page),'-singlefile',
+                           '-r','144','-gray','-'], input=source, capture_output=True, check=True)
+    marker, size, scale, data = scan.stdout.split(b'\n', 3)
+    width, height = map(int, size.split())
+    require(not scan.stderr and marker == b'P5' and scale == b'255' and
+            width > 0 and height > 0 and len(data) == width*height, 'Incomplete review image')
+    proof = dict(page=page, raster=digest(scan.stdout), empty=False)
+    if data.count(255) != len(data):
+        return proof
+    # Decoder uncertainty can only add a review item. The original and any
+    # visible marks are still subject to the ordinary rendering integrity checks.
+    try:
+        parsed = subprocess.run(['node', str(HERE/'reference-page.mjs'), str(page)],
+                                input=source, capture_output=True, check=True)
+        info = parse_json(parsed.stdout)
+        fields(info, 'version pages page operations items annotations emptyScan')
+        proof.update(structure=info, empty=not parsed.stderr and info['page']==page and
+                     info['pages']==pages and (info['operations']==0 or info['emptyScan'] is True) and
+                     info['items']==info['annotations']==0)
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        proof.update(uncertain=True)
+    return proof
+
+
+def absence_questions(pair, inspect):
+    """One post-run question per page, never a silent finding or an extra fact."""
+    pages = {}
+    for side, record in pair.items():
+        for item in record['inventory'].get('absences', []):
+            pages.setdefault(item['page'], {}).setdefault(side, []).append(item)
+    questions, audits = {}, {}
+    for page, reports in sorted(pages.items()):
+        cited = any(e['page']==page for record in pair.values()
+                    for claim in record['inventory']['claims'] for e in claim['evidence'])
+        audit = inspect(page)
+        omitted = set(reports)=={'A','B'} and not cited and audit['empty']
+        audits[str(page)] = dict(check=audit, reports=reports, cited=cited, no_marks=omitted)
+        if not omitted:
+            key = f'p{page}-scope'
+            questions[key] = dict(id=key, claim=None, page=page, absences=reports,
+                                  box=[0,0,1,1], page_question=True,
+                                  reasons=['Readers disagree about this page' if cited else
+                                           'Check whether this page changes a specification'])
+    return questions, audits
+
+
 def compile_queue(root, study):
     rows, metrics, lineage, effort = {}, {}, {}, {}
     sessions = set()
@@ -239,7 +301,17 @@ def compile_queue(root, study):
             require(session not in sessions, 'Reused reader context')
             sessions.add(session)
         challenge = receipt(root, study, key, 'C', pair)
-        group = reconcile(binding, pair['A']['inventory'], pair['B']['inventory'], challenge['inventory'])
+        def inspect(page):
+            with ZipFile(BytesIO(read(root/(key+'.zip')))) as archive_file:
+                source = archive_file.read('publication.pdf')
+            require(digest(source)==binding['sha256'], 'Substituted review source')
+            return inspect_absence(source, page, binding['pages'])
+        questions, audits = absence_questions(pair, inspect)
+        group = reconcile(binding, pair['A']['inventory'], pair['B']['inventory'], challenge['inventory'],
+                          inspected_pages={int(p) for p in audits})
+        group['rows'].update(questions)
+        group['metrics']['workload']['required'] += len(questions)
+        group['metrics']['page_checks'] = audits
         receipts = dict(pair, C=challenge)
         lineage[key] = {k: v['seal'] for k, v in receipts.items()}
         effort[key] = {k: v['meta']['effort'] for k, v in receipts.items()}
@@ -460,8 +532,7 @@ def main():
             write_json(root/'coverage.json', screening)
             print(hash_of(screening), 'Coordinator concerns', len(screening['concerns']))
             return
-        if screening['concerns']:
-            raise ValueError('Coverage concerns prevent disclosure. Preserve this attempt.')
+        disclosure_check(screening)
     if cmd in ('seal','challenge'):
         key = args[0]
         require(key in study['items'], 'Unknown product')
@@ -473,6 +544,7 @@ def main():
         _, side, raw, metadata = args
         prior = first_pair(root, study, key) if side == 'C' else None
         if prior:
+            disclosure_check(coverage(study, {k:first_pair(root, study, k) for k in study['items']}))
             require(get(root / (key + '-challenge.json')) == challenge_brief(prior), 'Changed challenge')
         meta = get(private(metadata))
         if not prior:

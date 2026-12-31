@@ -342,6 +342,7 @@ export function createOperatorApi(
   },
   accounting?: () => Promise<import('@expedition/ingestion-runtime').AccountingReport>,
   research?: {
+    exercises?: ReturnType<typeof import('./host.js').practiceDirectory>;
     study: import('@expedition/ingestion-runtime').ReferenceStudy;
     practiceEvent?: (choice: string, effect: string, revision: number, prior?: string) => void;
     resolveOwner: (req: IncomingMessage) => string | undefined | Promise<string | undefined>;
@@ -386,18 +387,75 @@ export function createOperatorApi(
         throw new RequestError(403, 'Origin must match the local admin server.');
       const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
       context = requestContext(requestId, req.method ?? 'UNKNOWN', pathname);
-      const reference = /^\/api\/ingestion\/research(?:\/(review\.html|\d+-\d+\.png))?$/.exec(
-        pathname,
-      );
+      const reference =
+        /^\/api\/ingestion\/research(?:\/(exercises)(?:\/([1-9]\d*))?)?(?:\/(review\.html|\d+-\d+\.png|original-[12]\.pdf))?$/.exec(
+          pathname,
+        );
       if (reference) {
         if (!research) return send(res, 404, { error: 'Study disabled.' });
         const owner = await research.resolveOwner(req);
         if (!owner?.trim()) return send(res, 403, { error: 'Study owner required.' });
         try {
-          if (req.method === 'GET' && reference[1]) {
-            const raw = await research.study.view(reference[1]);
+          const library = research.exercises;
+          // This is a surface boundary for the same paired participant.
+          // The session, installation, setup, scope and revision checks still apply.
+          const simulator =
+            !!library && req.headers.referer === 'http://' + req.headers.host + '/simulator';
+          if (reference[1] && !library) throw Error();
+          if (reference[1] && !reference[2] && library) {
+            if (reference[3]) throw Error();
+            if (req.method === 'GET') return send(res, 200, await library.list(simulator));
+            if (req.method !== 'POST' || !req.headers.origin) throw Error();
+            const data = await jsonValue(req, true);
+            if (simulator && data && typeof data === 'object' && 'manage' in data) {
+              const { manage, revision, scopes, label } = data as Record<string, unknown>;
+              return send(res, 200, library.manage(manage, revision, scopes, label));
+            }
+            if (
+              !data ||
+              typeof data !== 'object' ||
+              !Object.keys(data).every((k) =>
+                (simulator
+                  ? ['cursor', 'scenario', 'label', 'revision', 'replacing']
+                  : ['cursor', 'from']
+                ).includes(k),
+              )
+            )
+              throw Error();
+            const { cursor, scenario, from, label, revision, replacing } = data as Record<
+              string,
+              unknown
+            >;
+            if (simulator ? from !== undefined : scenario !== undefined || from === undefined)
+              throw Error();
+            return send(
+              res,
+              200,
+              await library.allocate(cursor, scenario, from, label, revision, replacing),
+            );
+          }
+          const target =
+            reference[2] && library ? await library.open(Number(reference[2])) : research;
+          const slot = Number(reference[2] ?? 0);
+          library?.available(slot);
+          if (req.method === 'GET' && reference[3]) {
+            if (reference[3].endsWith('.pdf')) {
+              if (!library) throw Error();
+              const original = library.original(Number(reference[2] ?? 0), reference[3].charAt(9));
+              res.writeHead(200, {
+                'Content-Type': 'application/pdf',
+                'Content-Disposition': 'inline; filename="' + reference[3] + '"',
+                'X-Content-Type-Options': 'nosniff',
+                'Cache-Control': 'no-store',
+                'Content-Security-Policy':
+                  "frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+              });
+              res.end(original);
+              return;
+            }
+            const raw = await target.study.view(reference[3]);
             res.writeHead(200, {
-              'Content-Type': reference[1].endsWith('.png')
+              'Content-Type': reference[3].endsWith('.png')
                 ? 'image/png'
                 : 'text/html; charset=utf-8',
               'X-Content-Type-Options': 'nosniff',
@@ -408,29 +466,62 @@ export function createOperatorApi(
             res.end(raw);
             return;
           }
-          if (req.method === 'POST' && !reference[1]) {
+          if (req.method === 'POST' && !reference[3]) {
             if (!req.headers.origin) throw new Error('No trusted origin');
             const body = await jsonValue(req, true);
             if (!body || typeof body !== 'object' || Array.isArray(body))
               throw new Error('Missing intent');
             const work = body as Record<string, unknown>;
+            if (library) {
+              const event = [
+                'disconnect',
+                'reconnect',
+                'check-connection',
+                'restore-funding',
+              ].includes(String(work.intent));
+              if (event !== simulator) throw Error();
+              const assignment = library.assigned(Number(reference[2] ?? 0));
+              if (work.intent === 'prepare') {
+                if (
+                  !work.work ||
+                  typeof work.work !== 'object' ||
+                  Array.isArray(work.work) ||
+                  'scenario' in work.work
+                )
+                  throw Error();
+                work.work = { ...work.work, scenario: assignment.scenario };
+              }
+            }
             let completed = false;
             try {
-              await research.study.act(owner, work);
+              const submit = () => {
+                library?.available(slot);
+                return target.study.act(owner, work);
+              };
+              if (library && ['authorize', 'resume', 'successor'].includes(String(work.intent)))
+                await library.exclusive(submit);
+              else if (library) await library.write(slot, submit);
+              else await submit();
               completed = true;
             } finally {
-              if (research.practiceEvent) {
-                const view = research.study.snapshot();
+              if (target.practiceEvent) {
+                const view = target.study.snapshot();
                 const verb = work.intent;
                 const safe =
                   typeof verb === 'string' &&
                   [
+                    'prepare',
+                    'check-connection',
+                    'restore-funding',
+                    'disconnect',
+                    'reconnect',
+                    'check-funding',
                     'authorize',
+                    'decline',
                     'pause',
                     'cancel',
                     'resume',
                     'successor',
-                    'coverage',
                     'save',
                     'review',
                     'accept',
@@ -441,7 +532,7 @@ export function createOperatorApi(
                 const choice = safe === 'save' && completed ? (last?.action ?? safe) : safe;
                 // A launch can move the snapshot before observation. Bind only
                 // a completed transition to the revision the service checked.
-                research.practiceEvent(
+                target.practiceEvent(
                   choice,
                   completed ? view.phase : 'refused',
                   view.revision,
@@ -454,11 +545,10 @@ export function createOperatorApi(
               }
             }
           } else if (req.method !== 'GET') return send(res, 405, { error: 'Invalid operation.' });
-          return send(res, 200, research.study.snapshot());
+          return send(res, 200, target.study.snapshot());
         } catch {
           return send(res, 409, {
-            error:
-              'Study action refused. Check authorization, coverage, queue version and decisions.',
+            error: 'Study action refused. Check authorization, queue version and decisions.',
           });
         }
       }

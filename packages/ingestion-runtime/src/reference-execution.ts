@@ -27,6 +27,12 @@ async function content(file: string) {
 // The intercepted boundary is always a different Windows action, grant,
 // workspace, accounting channel and receipt. It can never select a provider.
 export type Interception = {
+  // Only the installed fictional host can stage a failure or restore its own
+  // simulated allocation. The browser never supplies a balance or a URI.
+  administration?: {
+    select: (scenario: 'standard' | 'recovery' | 'count-refused' | 'uncertain') => void;
+    restore: () => Promise<void>;
+  };
   afterReceipt?: () => Promise<void>;
   // Only a read-only status callback crosses to the isolated observer.
   // Intercepted practice only. No raw request, note, credential, session

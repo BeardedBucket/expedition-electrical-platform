@@ -4,6 +4,9 @@ import sys,json,base64,secrets
 # Practice gets fresh identifiers, ratings and row placement. The automated
 # rehearsal stays reproducible. Never reuse a completed person's answers.
 fresh=sys.argv[2] in ('guided','drill')
+# Only the unattended regression for a pristine scanned sheet keeps the
+# former page. Human practice uses a real scope question on visible artwork.
+blank_control=sys.argv[2]=='pagehold'
 models=['Q-'+secrets.token_hex(2).upper(),'W-'+secrets.token_hex(2).upper()] if fresh else ['T-Q','U-X']
 sys.path.insert(0,str(Path.cwd()/'scripts'))
 from reference_study import *
@@ -67,7 +70,17 @@ def generate(model,count):
    row(n,'Remote enable','not specified','',138,'Remote enable: see optional addendum, not included.','Remote enable',kind='unavailable',uncertainty='Addendum absent')
   if count==2 and n==2:
    lines=[];rows.pop()
-   inspection[-1]=dict(page=2,visible=True,text='No text on second page',visual='Plain white page',concern='')
+   if blank_control:
+    inspection[-1]=dict(page=2,visible=True,text='No text on second page',visual='Plain white page',concern='')
+   else:
+    show(722,'INSTALLATION SUPPLEMENT    |    Output 02')
+    show(674,model+' and '+sibling+'   /   harness options')
+    lines.extend(['1 w 55 515 493 103 re S 55 567 m 548 567 l S'])
+    show(588,'Harness M     Enclosed use above 35 C     Limit output to 4 A')
+    show(537,'Harness N     Open air only                         See standard rating')
+    show(465,'Identify the harness by the suffix on the installation label.')
+    show(421,'The model number alone does not specify the installed harness.')
+    inspection[-1]=dict(page=2,visible=True,text='Output 02 harness options',visual='Two conditional rows',concern='')
   stream=('\n'.join(lines)+'\n').encode()
   objects.extend([b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>'%(len(objects)+2),b'<< /Length %d >>\nstream\n'%len(stream)+stream+b'endstream'])
  pdf=b'%PDF-1.4\n';offsets=[]
@@ -106,7 +119,7 @@ def generate(model,count):
     c['evidence'][0]['locator']='Reserve circuit'
    if count==2 and c['concept'].lower()=='output 04 current':
     c['concept']='Output 41 current'
-  both[side]=dict(inspection=inspection,answer=dict(rendered_pages=list(range(1,count+1)),absences=([dict(page=2,locator="whole page",reason="Blank final page")] if count==2 else []),claims=claims))
+  both[side]=dict(inspection=inspection,answer=dict(rendered_pages=list(range(1,count+1)),absences=([dict(page=2,locator="whole page",reason="Blank final page" if blank_control else "Harness option not identified for this model")] if count==2 else []),claims=claims))
  both['C']=dict(inspection=inspection,answer=dict(sealed_pair='',checks=dict(zip(ISSUES,['P1 auxiliary omitted','P1 5 A and 12 V','Check sibling ownership','02 dry only','Different quantities','03 separate','Input J to K','No fitted observations'])),findings=[dict(category='omission',targets=[],proposal=rows[4],reason='Auxiliary circuit p1 absent from both lists')]))
  return pdf,both
 plans=[];selected=[];responses={}

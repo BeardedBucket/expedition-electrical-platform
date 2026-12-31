@@ -17,6 +17,7 @@ import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 
 export const goals = {
+  setup: 'Prepare a fictional study for a later decision. Explain what has changed.',
   access: 'Reach the fictional study privately. What has changed?',
   administration:
     'Determine what information could leave, the maximum exposure and when work would stop. Decide whether to start.',
@@ -33,6 +34,7 @@ export const goals = {
   exception: 'Identify what happened, what remains at risk and what can safely happen next.',
 };
 const predictions = [
+  'proposal-only',
   'access-only',
   'no-change',
   'disclosure',
@@ -49,8 +51,15 @@ const predictions = [
 ];
 const outcomes = ['PASS', 'PASS WITH OBSERVATION', 'CORRECTION REQUIRED', 'UNVERIFIED'];
 const effects = [
+  'prepare',
+  'restore-funding',
+  'disconnect',
+  'reconnect',
+  'check-connection',
+  'check-funding',
   'connect',
   'authorize',
+  'decline',
   'resume',
   'successor',
   'pause',
@@ -79,7 +88,11 @@ const reports = {
 };
 const reviewChoices = ['correct', 'confirm', 'insufficient', 'reject'];
 const markers = {
+  prepare: 'study-setup.json',
+  'check-connection': 'study-connection-restored.json',
+  'restore-funding': 'study-funding-restored.json',
   authorize: 'study-grant.json',
+  decline: 'study-declined.json',
   coverage: 'study-coverage-decision.json',
   review: 'study-resolved.json',
   accept: 'study-accepted.json',
@@ -93,6 +106,7 @@ function compatible(goal, prediction, event, evidence) {
   const matches = (tasks, predictions, phases) =>
     tasks.includes(goal) && predictions.includes(prediction) && phases.includes(actual);
   if (choice === 'connect') return matches(['access', 'return'], ['access-only'], ['paired']);
+  if (choice === 'prepare') return matches(['setup'], ['proposal-only'], ['proposed']);
   if (reviewChoices.includes(choice))
     return matches(
       [evidence.edited ? 'revise' : 'volunteer'],
@@ -101,6 +115,7 @@ function compatible(goal, prediction, event, evidence) {
     );
   if (choice === 'authorize')
     return matches(['administration'], ['disclosure', 'cost'], ['reading']);
+  if (choice === 'decline') return matches(['administration'], ['permanent'], ['declined']);
   if (choice === 'pause')
     return matches(
       ['break'],
@@ -207,6 +222,15 @@ export function journal(root, build, simulated = false) {
         return controlReceipt(e.choice, e.prior) === e.receipt ? { receipt: e.receipt } : null;
       const record = read(join(root, target));
       if (hash(record) !== e.receipt) return null;
+      if (
+        e.choice === 'decline' &&
+        (record.version !== 'declined.v1' ||
+          record.confirmed !== false ||
+          typeof record.reason !== 'string' ||
+          !record.reason.trim() ||
+          existsSync(join(root, markers.authorize)))
+      )
+        return null;
       if (e.choice === 'coverage') {
         const rows = Object.values(record.resolution.actions);
         const clear = ['blank', 'irrelevant', 'no_applicable_evidence'];
@@ -326,7 +350,12 @@ export function journal(root, build, simulated = false) {
     throw Error('Unknown record');
   }
   function controlReceipt(choice, prior) {
-    if (!prior || !['pause', 'cancel', 'resume', 'successor'].includes(choice)) return null;
+    if (choice === 'reconnect' && prior && /^[0-9a-f]{64}$/.test(prior)) {
+      const link = join(root, 'study-link-restored-' + prior + '.json');
+      return existsSync(link) ? hash(read(link)) : null;
+    }
+    if (!prior || !['disconnect', 'pause', 'cancel', 'resume', 'successor'].includes(choice))
+      return null;
     // Never guess from the latest file. Additional work, including a
     // funding stop, may already have followed the authenticated transition.
     const records = readdirSync(root)
@@ -337,9 +366,14 @@ export function journal(root, build, simulated = false) {
     const [{ row, digest }] = records;
     const change = row.change;
     const matches =
-      choice === 'pause' || choice === 'cancel'
+      choice === 'pause' || choice === 'cancel' || choice === 'disconnect'
         ? change.kind === 'pause' &&
-          change.reason === (choice === 'cancel' ? 'cancelled' : 'owner_pause')
+          change.reason ===
+            (choice === 'cancel'
+              ? 'cancelled'
+              : choice === 'disconnect'
+                ? 'connection_lost'
+                : 'owner_pause')
         : change.kind === choice;
     return matches && digest === hash(row) ? digest : null;
   }

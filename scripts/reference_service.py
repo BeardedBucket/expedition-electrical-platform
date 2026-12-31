@@ -11,7 +11,7 @@ import tempfile
 
 from reference_inventory import decisions
 from reference_study import (archive, reopen, read, get, digest, hash_of, json_bytes, require,
-                             parse_json, first_pair, receipt, coverage, challenge_brief,
+                             parse_json, first_pair, receipt, coverage, disclosure_check, challenge_brief,
                              compile_queue, present, checked_queue, adjudicated, READER)
 
 
@@ -68,73 +68,13 @@ def publication(raw, item):
     return dict(**item,render=screens,layout=[complexity(raw,p) for p in range(1,pages+1)],pdf=base64.b64encode(raw).decode('ascii'))
 
 
-def coverage_gate(root, study, sources, resolution=None, preview=False):
-    """Show only the affected source pages. A report hash cannot be a verdict."""
+def screen(root, study, sources=None):
+    # Recompute the proof on every disclosure and readback. A prior version's
+    # human clearance cannot replace current custody or waive a failed check.
     pairs={k:first_pair(root,study,k) for k in study['items']}
     proof=coverage(study,pairs)
     publish(root/'coverage.json',json_bytes(proof))
-    if not proof['concerns']:
-        return None
-    questions={}
-    for key,side,_ in proof['concerns']:
-        require(side in ('A','B') and proof['pairs'][key][side]['count'],
-                'Empty or uneven inventories require a new investigation')
-        for a in proof['pairs'][key][side]['absences']:
-            page=str(a['page'])
-            require(not any(e['page']==int(page) for p in pairs[key].values()
-                    for c in p['inventory']['claims'] if c['kind']!='unavailable'
-                    for e in c['evidence']), 'Absence disputes a cited page')
-            name=key+'-'+page+'.png'
-            if name in questions:
-                continue
-            args=['pdftoppm','-f',page,'-l',page,'-singlefile','-r','144']
-            view=subprocess.run(args+['-png','-'],input=sources[key],capture_output=True,check=True)
-            require(not view.stderr and view.stdout.startswith(b'\x89PNG') and
-                    view.stdout.endswith(b'IEND\xaeB\x60\x82'),'Unusable coverage view')
-            publish(root/name,view.stdout)
-            # A positive blank claim additionally needs an all-white rendered
-            # page. White pixels cannot by themselves establish inspection.
-            gray=subprocess.run(args+['-gray','-'],input=sources[key],capture_output=True,check=True)
-            pixels=gray.stdout.split(b'\n',3)
-            require(not gray.stderr and len(pixels)==4 and pixels[0]==b'P5' and
-                    pixels[2]==b'255' and pixels[3],'Missing page pixels')
-            w,h=map(int,pixels[1].split())
-            require(len(pixels[3])==w*h,'Partial coverage render')
-            questions[name]=dict(model=study['items'][key]['identity']['model'],page=int(page),
-                                 sha256=digest(view.stdout),white=pixels[3].count(255)==w*h)
-    require(questions,'Unresolved material concern')
-    gate=dict(screen=hash_of(proof),pages=questions)
-    scope=hash_of(gate)
-    record=root/'coverage-resolution.json'
-    if resolution is None and not record.exists():
-        return dict(**gate,scope=scope)
-    review=resolution if resolution is not None else get(record)
-    require(set(review)=={'scope','owner','actions'} and review['scope']==scope and
-            isinstance(review['owner'],str) and review['owner'].strip() and
-            set(review['actions'])==set(questions),'Missing scoped coverage judgments')
-    held=False
-    for name,item in questions.items():
-        action=review['actions'][name]
-        permitted=['blank'] if item['white'] else ['irrelevant','no_applicable_evidence']
-        require(set(action)=={'page_hash','disposition','reason'} and
-                action['page_hash']==item['sha256'] and action['disposition'] in permitted+['missing','unreadable','incomplete','contamination','unresolved'] and
-                isinstance(action['reason'],str) and action['reason'].strip(),'Unresolved coverage')
-        held |= action['disposition'] not in permitted
-    if not preview:
-        publish(record,json_bytes(review))
-    if held:
-        return dict(**gate,scope=scope,held=review['actions'])
-    return None
-
-
-def screen(root, study, sources=None):
-    pairs = {k:first_pair(root,study,k) for k in study['items']}
-    proof = coverage(study,pairs)
-    publish(root/'coverage.json',json_bytes(proof))
-    # No digest or self-report can override an unresolved coverage flag.
-    if proof['concerns']:
-        require(sources and coverage_gate(root,study,sources) is None,
-                'Coverage concerns prevent disclosure')
+    disclosure_check(proof)
     return pairs
 
 
@@ -145,8 +85,6 @@ def execute(root, pin, command, payload):
     if command=='open':
         return dict(instructions=read(READER).decode(),items={
             k:publication(raw,study['items'][k]) for k,raw in sources.items()})
-    if command=='coverage':
-        return coverage_gate(root,study,sources,payload.get('resolution'),payload.get('preview',False))
     if command=='seal':
         key,side=payload['key'],payload['side']
         prior=screen(root,study,sources)[key] if side=='C' else None
@@ -191,7 +129,23 @@ def execute(root, pin, command, payload):
             publish(root/'reference.json', json_bytes(result))
             require(get(root/'reference.json')==adjudicated(q,get(root/'actions.json')),
                     'Changed final reference')
-        return dict(reference=identity,groups=result['denominators'],
+        # Read-only drill-down, derived from the same adjudication as the
+        # reference. Preserve all row decisions and their many-to-one links.
+        # Never count a correction, sample or repeated origin a second time.
+        origins={origin:uid for uid,assertion in result['assertions'].items()
+                 for origin in assertion['origins']}
+        findings=[]
+        for key, decision in result['decisions'].items():
+            row=q['rows'][key]
+            identity_row=row['binding']['identity']
+            findings.append(dict(key=key,publication=row['publication'],
+                model=identity_row['model'],manufacturer=identity_row['manufacturer'],
+                source=row['binding']['sha256'],status=decision['status'],action=decision.get('action','routine'),
+                reason=review['actions'].get(key,{}).get('reason') or '',
+                original=row.get('claim'),value=decision['value'],
+                readings=row.get('readings',{}),page=row.get('page'),
+                assertion=origins.get(key),remaining=decision.get('remaining',0)))
+        return dict(reference=identity,groups=result['denominators'],findings=findings,
                     held=len(result['unresolved']),assertions=len(result['assertions']),
                     rejected=len(result['rejected']),dispositions=dispositions(result['decisions']))
     raise ValueError('Unknown operation')

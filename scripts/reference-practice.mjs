@@ -23,6 +23,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
 using System;
 using System.Drawing;
+using System.IO;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -33,6 +34,17 @@ public static class PrivatePractice {
     [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int command);
+    // Advertise the Windows exclusion formats before offering text. The
+    // clipboard is shared with local applications. Only an explicit Copy
+    // click may replace it. Never read, log or restore its prior contents.
+    static DataObject Transfer(string value) {
+        var data = new DataObject();
+        data.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(BitConverter.GetBytes(1)));
+        data.SetData("CanIncludeInClipboardHistory", false, new MemoryStream(BitConverter.GetBytes(0)));
+        data.SetData("CanUploadToCloudClipboard", false, new MemoryStream(BitConverter.GetBytes(0)));
+        data.SetText(value, TextDataFormat.UnicodeText);
+        return data;
+    }
     public static void Show(string value, bool isolated) {
         if(value == null || value.Length != 32 || !Environment.UserInteractive) return;
         IntPtr desktop = IntPtr.Zero;
@@ -49,7 +61,8 @@ public static class PrivatePractice {
                 using(System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer())
                 using(Font font = new Font(FontFamily.GenericMonospace, isolated ? 20f : 16f)) {
                     f.Text = "Fictional practice";
-                    f.StartPosition = FormStartPosition.CenterScreen;
+                    f.StartPosition = FormStartPosition.Manual;
+                    f.TopMost = true;
                     f.FormBorderStyle = FormBorderStyle.FixedDialog;
                     f.AutoSize = true;
                     f.AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -59,11 +72,46 @@ public static class PrivatePractice {
                     var label = new Label { Text=value, Font=font, AutoSize=true };
                     box.Controls.Add(new Label { Text="Private pairing for your local tab. Never share this value.", AutoSize=true });
                     box.Controls.Add(label);
-                    box.Controls.Add(new Label { Text="Valid for five minutes from request. Close when finished.", AutoSize=true });
+                    box.Controls.Add(new Label { Text="Valid for five minutes from request. Keep this window open until pasted.", AutoSize=true });
+                    box.Controls.Add(new Label { Text="Copy replaces your clipboard. Other local apps may read it.", AutoSize=true });
+                    var buttons = new FlowLayoutPanel { AutoSize=true, WrapContents=false };
+                    var copy = new Button { Text="Copy code", AutoSize=true };
+                    var feedback = new Label { Text=" ", AutoSize=true };
+                    bool checkedTransfer = false;
+                    copy.Click += delegate {
+                        try {
+                            var data = Transfer(value);
+                            if (isolated) {
+                                // Desktops may share a clipboard. Rehearse the
+                                // button with an in-memory transfer only.
+                                checkedTransfer = data.GetText(TextDataFormat.UnicodeText) == value &&
+                                    data.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing", false) &&
+                                    data.GetDataPresent("CanIncludeInClipboardHistory", false) &&
+                                    data.GetDataPresent("CanUploadToCloudClipboard", false);
+                            } else {
+                                // Delayed OLE ownership. Do not persist a copy
+                                // after exit or clear another application's data.
+                                Clipboard.SetDataObject(data, false);
+                            }
+                            feedback.Text = "Copied. Paste into the private study tab.";
+                        } catch {
+                            feedback.Text = "Could not copy. Check the clipboard and try again.";
+                        }
+                    };
                     var button = new Button { Text="Close", AutoSize=true };
                     button.Click += delegate { f.Close(); };
-                    box.Controls.Add(button);
+                    buttons.Controls.Add(copy);
+                    buttons.Controls.Add(button);
+                    box.Controls.Add(buttons);
+                    box.Controls.Add(feedback);
                     f.Controls.Add(box);
+                    f.Load += delegate {
+                        // Keep the browser form in the upper left accessible
+                        // even when the tab fills the screen.
+                        var area = Screen.FromControl(f).WorkingArea;
+                        f.Location = new Point(Math.Max(area.Left, area.Right - f.Width),
+                                               Math.Max(area.Top, area.Bottom - f.Height));
+                    };
                     f.Shown += delegate {
                         // STARTUPINFO hides the shell. Some WinForms hosts
                         // inherit that first-show flag even though managed
@@ -72,7 +120,10 @@ public static class PrivatePractice {
                         bool inheritedHidden = !IsWindowVisible(f.Handle);
                         if(inheritedHidden) ShowWindow(f.Handle, 4);
                         f.Refresh();
-                        if(!IsWindowVisible(f.Handle) || !label.Visible || label.Text != value ||
+                        if(isolated) copy.PerformClick();
+                        if(!IsWindowVisible(f.Handle) || !f.TopMost || !copy.Visible ||
+                           !buttons.ClientRectangle.Contains(copy.Bounds) ||
+                           (isolated && !checkedTransfer) || !label.Visible || label.Text != value ||
                            !box.ClientRectangle.Contains(label.Bounds) || !f.ClientRectangle.Contains(box.Bounds)) {
                             f.Close();
                             return;
@@ -130,7 +181,13 @@ export function privatePresenter(isolated) {
         complete = true;
         clearTimeout(timeout);
         if (ok)
-          resolve({ inheritedHidden: output.trim() === 'SHOWN', visible: true, layout: true });
+          resolve({
+            inheritedHidden: output.trim() === 'SHOWN',
+            visible: true,
+            layout: true,
+            topmost: true,
+            transferRehearsedInMemory: isolated,
+          });
         else {
           if (current === child) dismiss();
           reject(Error('Private display unavailable'));

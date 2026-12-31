@@ -59,6 +59,7 @@ export async function researchOperator(
   repository: string,
   scope: string,
   interception?: Interception,
+  exercises?: import('./host.js').PracticeCollection,
 ) {
   if (!interception) throw Error('Live study disabled pending offline usability verification');
   const options = await prepareWindowsExecution(repository, interception);
@@ -79,6 +80,7 @@ export async function researchOperator(
   // Bound local access to one work shift. Session expiry cannot extend a grant.
   const access = {
     options,
+    exercises,
     session: { owner: options.terms.installation!.operator, execution: scope, interception },
     sessionDigest: key(randomBytes(32).toString('hex')).toString('hex'),
     sessionExpires: 0,
@@ -107,7 +109,11 @@ export async function researchOperator(
         req.headers['sec-fetch-site'] === 'cross-site'
       )
         throw Error();
-      if (/^\/api\/ingestion\/research(?:\/(?:review\.html|\d+-\d+\.png))?$/.test(name)) {
+      if (
+        /^\/api\/ingestion\/research(?:\/exercises(?:\/[1-9]\d*)?)?(?:\/(?:review\.html|\d+-\d+\.png|original-[12]\.pdf))?$/.test(
+          name,
+        )
+      ) {
         if (req.method === 'POST' && req.headers.origin !== origin) throw Error();
         api.call(server, req, res);
         return;
@@ -115,9 +121,15 @@ export async function researchOperator(
       // A person requests display on the local desktop. The observer has
       // no endpoint for reading the code or impersonating the paired tab.
       const display = interception.presentLocally;
+      const operator =
+        exercises &&
+        (name === '/operator-pair' ||
+          name === '/operator-display' ||
+          (name === '/' && now() >= access.sessionExpires));
+      const pairing = operator ? '/operator-pair' : '/pair';
       if (
         req.method === 'POST' &&
-        name === '/private-display' &&
+        name === (operator ? '/operator-display' : '/private-display') &&
         display &&
         req.headers.origin === origin
       ) {
@@ -126,7 +138,9 @@ export async function researchOperator(
         // while preserving the existing session and saved decisions.
         if (displaying) {
           res.writeHead(409, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end('<p>A private display is opening. <a href="/pair">Return to pairing</a></p>');
+          res.end(
+            '<p>A private display is opening. <a href="' + pairing + '">Return to pairing</a></p>',
+          );
           return;
         }
         displaying = true;
@@ -138,17 +152,19 @@ export async function researchOperator(
           code = undefined;
           res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(
-            '<p>Private display unavailable. The code is invalid. Saved work and study permissions are unchanged. Check the local desktop, then <a href="/pair">return to pairing</a> to request a new code.</p>',
+            '<p>Private display unavailable. The code is invalid. Saved work and study permissions are unchanged. Check the local desktop, then <a href="' +
+              pairing +
+              '">return to pairing</a> to request a new code.</p>',
           );
           return;
         } finally {
           displaying = false;
         }
-        res.writeHead(303, { Location: '/pair' });
+        res.writeHead(303, { Location: pairing });
         res.end();
         return;
       }
-      if (req.method === 'POST' && name === '/pair' && req.headers.origin === origin) {
+      if (req.method === 'POST' && name === pairing && req.headers.origin === origin) {
         let body = '';
         for await (const chunk of req) {
           body += String(chunk);
@@ -162,7 +178,9 @@ export async function researchOperator(
         ) {
           res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(
-            '<p>Code expired, incorrect or already used. No study decision changed. Request a new code when ready. <a href="/pair">Return to pairing</a></p>',
+            '<p>Code expired, incorrect or already used. No study decision changed. Request a new code when ready. <a href="' +
+              pairing +
+              '">Return to pairing</a></p>',
           );
           return;
         }
@@ -172,7 +190,7 @@ export async function researchOperator(
         access.sessionDigest = key(secret).toString('hex');
         access.sessionExpires = now() + 8 * 3600_000;
         res.writeHead(303, {
-          Location: '/#/research',
+          Location: exercises && !operator ? '/simulator' : '/#/research',
           'Set-Cookie':
             'research=' + secret + '; Path=/api/ingestion/research; HttpOnly; SameSite=Strict',
         });
@@ -180,32 +198,67 @@ export async function researchOperator(
         return;
       }
       if (req.method !== 'GET') throw Error();
-      if (name === '/pair' || (name === '/' && now() >= access.sessionExpires)) {
+      if (name === pairing || (name === '/' && now() >= access.sessionExpires)) {
+        // Only the intercepted practice page can reveal the participant's
+        // own entry. The code never travels in GET, HTML or script state.
+        const nonce = randomBytes(16).toString('base64');
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
-          'Content-Security-Policy': "default-src 'none'; form-action 'self'",
+          'Content-Security-Policy':
+            "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" +
+            (display ? "; script-src 'nonce-" + nonce + "'" : ''),
         });
         res.end(
           '<title>Research operator</title><h1>Connect to your local study</h1>' +
             '<p>Each code works once for five minutes from request. A new one replaces it. Pairing opens an eight-hour monitor and replaces earlier browser access. It grants no study permission. Already authorized work continues if you leave. Return here to reconnect.</p>' +
             (display
-              ? '<p>Fictional practice only. Request a code when ready. It appears privately on this computer. Keep it out of chat, screenshots and reports.</p><form action="/private-display" method="post"><button>Show a private code on this computer</button></form>'
+              ? '<p>Fictional practice only. Request a code when ready. It appears privately on this computer. Keep it out of chat, screenshots and reports.</p><form action="' +
+                (operator ? '/operator-display' : '/private-display') +
+                '" method="post"><button>Show a private code on this computer</button></form>'
               : '<p>Paste the console address directly into a private window. Press Enter in that console when ready.</p>') +
-            '<form method="post" action="/pair"><label>Local pairing code <input name="code" type="password" autocomplete="off" required></label><button>Open study</button></form>',
+            '<form method="post" action="' +
+            pairing +
+            '" autocomplete="off"><label>Local pairing code <input id="entry" name="code" type="password" size="36" spellcheck="false" autocapitalize="off" autocomplete="off" required></label> ' +
+            (display
+              ? '<button id="visibility" type="button" aria-controls="entry">Show code</button> '
+              : '') +
+            '<button>Open study</button></form>' +
+            (display
+              ? '<p>Type or paste here. Show the code only in private. Switching away hides it again.</p>' +
+                '<script nonce="' +
+                nonce +
+                '">' +
+                "const field=document.getElementById('entry'), toggle=document.getElementById('visibility');" +
+                "function reveal(show){field.type=show?'text':'password';toggle.textContent=show?'Hide code':'Show code'}" +
+                "toggle.onclick=()=>reveal(field.type==='password');" +
+                "window.addEventListener('blur',()=>reveal(false));" +
+                "document.addEventListener('visibilitychange',()=>{if(document.hidden)reveal(false)});" +
+                "field.form.addEventListener('submit',()=>reveal(false));" +
+                "window.addEventListener('pagehide',()=>{reveal(false);field.value=''})" +
+                '</script>'
+              : ''),
         );
         return;
       }
-      if (name !== '/' && !/^\/assets\/[\w-]+\.(js|css)$/.test(name)) throw Error();
-      const body = await readFile(join(site, name === '/' ? 'index.html' : name));
+      const simulator = !!exercises && name === '/simulator';
+      const page = name === '/' || simulator;
+      if (!page && !/^\/assets\/[\w-]+\.(js|css)$/.test(name)) throw Error();
+      const body = await readFile(join(site, page ? 'index.html' : name));
       res.writeHead(200, {
-        'Content-Type':
-          name === '/' ? 'text/html' : name.endsWith('.js') ? 'text/javascript' : 'text/css',
+        'Content-Type': page ? 'text/html' : name.endsWith('.js') ? 'text/javascript' : 'text/css',
       });
       // The restricted operator must not advertise unrelated, inaccessible
       // product actions. Server route and session checks remain authoritative.
       res.end(
-        name === '/'
-          ? body.toString('utf8').replace('<head>', '<head><meta name="study-only" content="true">')
+        page
+          ? body
+              .toString('utf8')
+              .replace(
+                '<head>',
+                '<head><meta name="study-only" content="true">' +
+                  (simulator ? '<meta name="simulator" content="true">' : '') +
+                  (exercises ? '<meta name="exercise-library" content="true">' : ''),
+              )
           : body,
       );
     })().catch(() => {

@@ -7,7 +7,57 @@ import {
 import { packInventory } from '../src/reference-compact.js';
 import { allocationBalance } from '../src/reference-execution.js';
 import { countReceipt } from '../src/reference-count.js';
-import { blockedStudy } from '../src/reference-coordinator.js';
+import { blockedStudy, restoredPause, validateStudySetup } from '../src/reference-coordinator.js';
+
+it('keeps the attempted reservation on pause replay and later settlement on a manual stop', () => {
+  const replay = {
+    phase: 'reading',
+    steps: [{ slot: '1-A', state: 'sealed', reserved: 500320 }],
+    budget: { shortfall: 0, maximum: 500320, recognized: 14101 },
+  } as unknown as Parameters<typeof restoredPause>[1];
+  const paused = {
+    phase: 'paused',
+    steps: [],
+    reason: 'insufficient_funding',
+    budget: { maximum: 552965, shortfall: 552965, credits: 0 },
+  } as unknown as Parameters<typeof restoredPause>[0];
+  for (const reason of [
+    'insufficient_funding',
+    'hard_limit',
+    'authorization_exhausted',
+    'funding_expired',
+    'pool_busy',
+  ] as const) {
+    const value = restoredPause({ ...paused, reason }, replay);
+    expect(value.budget).toEqual(paused.budget);
+    expect(value.steps).toEqual(replay.steps);
+  }
+  expect(restoredPause({ ...paused, reason: 'owner_pause' }, replay).budget).toEqual(replay.budget);
+  expect(restoredPause({ ...paused, budget: undefined }, replay).budget).toBeUndefined();
+});
+it('rejects a stale setup, reordered publication, changed scenario and excessive limits', () => {
+  const good = {
+    name: 'Study',
+    originals: ['one', 'two'],
+    authorization: 4,
+    until: 10,
+    scenario: 'standard',
+  };
+  const call = (v: unknown) => validateStudySetup(v, good.originals, 5, 12, 2);
+  expect(call(good)).toEqual(good);
+  for (const delta of [
+    { name: '  ' },
+    { scenario: 'live' },
+    { originals: ['two', 'one'] },
+    { originals: ['one'] },
+    { name: 'title\nsecond line' },
+    { authorization: 6 },
+    { authorization: 2.5 },
+    { until: 2 },
+    { until: 13 },
+  ])
+    expect(() => call({ ...good, ...delta })).toThrow();
+});
 import { it, expect } from 'vitest';
 import { recordProof } from '../../../scripts/architecture-proof.js';
 import {
@@ -398,7 +448,31 @@ it('binds isolated originals, exact B continuation, exposure and complete inspec
   expect(capacity(7, Array(7).fill(light), true).limit).toEqual(
     capacity(9, Array(9).fill(light), true).limit,
   );
+  const pair = ['left', 'right'];
+  const proposal = validateStudySetup(
+    { name: 'Offline', scenario: 'recovery', originals: pair, authorization: 1300000, until: 42 },
+    pair,
+    25000000,
+    43,
+    1,
+  );
+  const stop = restoredPause(
+    {
+      phase: 'paused',
+      steps: [],
+      reason: 'insufficient_funding',
+      budget: { shortfall: 552965, recognized: 14101 },
+    } as unknown as Parameters<typeof restoredPause>[0],
+    {
+      phase: 'reading',
+      steps: [],
+      budget: { shortfall: 0, recognized: 0 },
+    } as unknown as Parameters<typeof restoredPause>[1],
+  );
   const observed = {
+    proposedLimit: proposal.authorization,
+    reopenedGap: stop.budget?.shortfall,
+    savedUsage: stop.budget?.recognized,
     labelledCells: ordered.claims.map((x) => x.subject).join('/'),
     constructed: observedReading.claims.length,
     novel: inferred.unit,

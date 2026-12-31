@@ -58,6 +58,7 @@ it('requires reinspection for changed intervention behavior even at unchanged pa
     'scripts/reference-browser.mjs',
     'scripts/Start-ReferencePractice.ps1',
     'scripts/reference_service.py',
+    'scripts/reference-page.mjs',
     'packages/ingestion-runtime/src/reference-coordinator.ts',
     'packages/ingestion-runtime/src/reference-execution.ts',
     'packages/ingestion-runtime/src/workload-control.ts',

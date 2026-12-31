@@ -9,6 +9,7 @@ export type PauseReason =
   | 'hard_limit'
   | 'deferred'
   | 'owner_pause'
+  | 'connection_lost'
   | 'cancelled'
   | 'expired_permission'
   | 'funding_expired'

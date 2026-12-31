@@ -48,7 +48,7 @@ it('rebinds only on a browser-refused port, before sharing any origin', async ()
 // Use an inert value on a separate, never activated desktop. The child
 // has a 30-second acknowledgement limit. Allow teardown and startup too.
 it.runIf(process.platform === 'win32')(
-  'returns only the Windows display acknowledgement',
+  'checks the topmost Windows copy control in memory and returns only a redacted acknowledgement',
   async () => {
     const display = privatePresenter(true);
     try {
@@ -57,6 +57,8 @@ it.runIf(process.platform === 'win32')(
         inheritedHidden: expect.any(Boolean),
         visible: true,
         layout: true,
+        topmost: true,
+        transferRehearsedInMemory: true,
       });
     } finally {
       display.dismiss();
@@ -352,10 +354,43 @@ describe('one operator, separate observer', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+  it('binds a proposal refusal to its receipt without copying the reason into observation history', () => {
+    const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'private-practice-'));
+    try {
+      const log = journal(root, 'fiction');
+      const record = {
+        version: 'declined.v1',
+        time: 4,
+        owner: 'operator',
+        digest: 'scope',
+        confirmed: false,
+        reason: 'private explanation',
+      };
+      const file = join(root, 'study-declined.json');
+      writeFileSync(file, JSON.stringify(record));
+      log.command('goal', 'administration');
+      log.command('exposure', 'prior');
+      log.command('prediction', 'permanent');
+      log.effect('decline', 'declined', 0);
+      log.command('close');
+      log.command('reason', 'matched');
+      log.command('outcome', 'PASS');
+      expect(log.report()[0].outcome).toBe('PASS');
+      expect(JSON.stringify(log.report())).not.toContain(record.reason);
+      writeFileSync(file, JSON.stringify({ ...record, reason: 'different' }));
+      expect(log.report()[0].outcome).toBe('UNVERIFIED');
+      writeFileSync(file, JSON.stringify(record));
+      writeFileSync(join(root, 'study-grant.json'), '{}');
+      expect(log.report()[0].outcome).toBe('UNVERIFIED');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it('exposes no decision, note or display authority to the observer', async () => {
     const gate = observer(() => {});
     for (const v of [
       'authorize',
+      'decline',
       'confirm',
       'save',
       'connect',

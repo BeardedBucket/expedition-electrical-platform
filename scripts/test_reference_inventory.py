@@ -174,6 +174,30 @@ class ReferenceInventoryTest(unittest.TestCase):
         self.assertTrue(r['research_only'])
         self.assertEqual(r['denominators'],dict(human_confirmed=3,independently_corroborated=4))
 
+    def test_review_reasons_bound_to_choice_and_contract(self):
+        q,review=self.filled()
+        key=next(k for k,row in q['rows'].items() if row['claim'])
+        self.assertEqual(q['decision_contract'],'maintainer.v2')
+        old=dict(q,decision_contract='maintainer.v1')
+        for verb in ['reject','insufficient']:
+            action=review['actions'][key]=dict(action=verb,correction=None)
+            for partial in [True,False]:
+                action.pop('reason',None)
+                for raw in [None,'',' \t\n','\u200b\ufeff\u0085']:
+                    if raw is not None:
+                        action['reason']=raw
+                    with self.assertRaisesRegex(ValueError,'Explain'):
+                        decisions(q,review,draft=partial)
+                    # Historical optional reasons remain optional on old bytes.
+                    decisions(old,dict(review,queue=hash_of(old)),draft=partial)
+                action['reason']='No applicable condition'
+                self.assertNotIn(decisions(q,review,draft=partial)[key]['status'],
+                                 ['human_confirmed','independently_corroborated'])
+                with self.assertRaisesRegex(ValueError,'Stale'):
+                    decisions(old,review,draft=partial)
+        review['actions'][key]=dict(action='confirm',correction=None)
+        self.assertEqual(decisions(q,review)[key]['status'],'human_confirmed')
+
     def test_stale_owner_review_and_targeted_resolution(self):
         q,review=self.filled()
         key=next(k for k,row in q['rows'].items() if row['claim'])
@@ -183,7 +207,7 @@ class ReferenceInventoryTest(unittest.TestCase):
         self.assertEqual(decisions(legacy,dict(review,queue=hash_of(legacy)))[key]['status'],'unresolved')
         with self.assertRaisesRegex(ValueError,'Invalid action'):
             decisions(q,review)
-        review['actions'][key]=dict(action='insufficient',correction=None)
+        review['actions'][key]=dict(action='insufficient',reason='missing duty',correction=None)
         self.assertEqual(decisions(q,review)[key]['status'],'unresolved')
         review['actions'][key]=dict(action='correct',reason='p1 scope',correction=claim(scope='DC'))
         self.assertEqual(decisions(q,review)[key]['value']['scope'],'DC')
@@ -204,7 +228,7 @@ class ReferenceInventoryTest(unittest.TestCase):
     def test_draft_excludes_automatic_credit_and_foreign_actions(self):
         q,review=self.filled()
         key=next(k for k,row in q['rows'].items() if row['claim'])
-        single=dict(review,actions={key:dict(action='insufficient',reason='',correction=None)})
+        single=dict(review,actions={key:dict(action='insufficient',reason='No duty stated',correction=None)})
         held=decisions(q,single,draft=True)
         self.assertEqual(set(held),{key})
         self.assertEqual(held[key]['status'],'unresolved')
@@ -243,7 +267,7 @@ class ReferenceInventoryTest(unittest.TestCase):
                    effort=meta(b'',self.binding,'a')['effort'])
         with self.assertRaisesRegex(ValueError,'unavailable evidence'):
             decisions(q,draft,draft=True)
-        action.update(action='reject',correction=None)
+        action.update(action='reject',reason='The model is missing',correction=None)
         self.assertEqual(decisions(q,draft,draft=True)[key]['remaining'],1)
 
     def test_reject_is_targeted_and_disputed_absence_is_never_credit(self):
@@ -263,11 +287,11 @@ class ReferenceInventoryTest(unittest.TestCase):
         actions[disputed]['selection']=meaning(sibling)
         with self.assertRaisesRegex(ValueError,'wrong-subject'):
             adjudicated(q,review)
-        actions[disputed].update(action='reject',selection=None)
+        actions[disputed].update(action='reject',selection=None,reason='Other model')
         with self.assertRaisesRegex(ValueError,'Select'):
             adjudicated(q,review)
         actions[disputed]['selection']=meaning(sibling)
-        actions[absence]['action']='reject'
+        actions[absence].update(action='reject',reason='One region missed')
         final=adjudicated(q,review)
         self.assertEqual(set(final['rejected']),{absence,disputed})
         self.assertEqual(set(final['unresolved']),{absence,disputed})
@@ -312,8 +336,14 @@ class ReferenceInventoryTest(unittest.TestCase):
         self.assertEqual(display['view'],digest(html))
         self.assertNotIn(b'__RESEARCH_DATA__',html)
         key=next(k for k,row in queue['rows'].items() if row['claim'])
-        single=dict(queue=hash_of(queue),actions={key:dict(action='reject',reason='',correction=None)},
+        single=dict(queue=hash_of(queue),actions={key:dict(action='reject',reason='Incorrect reading',correction=None)},
                     reviewer='fictional',effort=review['effort'])
+        for command in ('draft','review'):
+            with self.assertRaisesRegex(ValueError,'Explain'):
+                execute(self.root,self.pin,command,dict(review=dict(single if command=='draft' else
+                    dict(review,queue=hash_of(queue)),actions={
+                        **({} if command=='draft' else review['actions']),
+                        key:dict(action='reject',correction=None,reason=' ')})))
         saved=execute(self.root,self.pin,'draft',dict(review=single))
         self.assertEqual(saved,dict(queue=hash_of(queue),saved=1,
                          dispositions={key:dict(action='reject',status='rejected',remaining=0)}))
@@ -665,7 +695,7 @@ class ReferenceInventoryTest(unittest.TestCase):
             if not other['claim']:
                 review['actions'][sample]=dict(action='confirm',correction=None)
         self.assertEqual(len(adjudicated(q,review)['assertions']),1)
-        review['actions'][key].update(action='insufficient',selection=None)
+        review['actions'][key].update(action='insufficient',selection=None,reason='No unambiguous reading')
         self.assertFalse(adjudicated(q,review)['assertions'])
 
     def test_same_printed_line_can_support_two_independent_measurements(self):
@@ -699,6 +729,46 @@ class ReferenceInventoryTest(unittest.TestCase):
         b=dict(a,concept='Rail potential',unit='V',literal='12 V',meaning='12 V rated')
         self.assertFalse(any('alternatives' in r for r in
             reconcile(self.binding,original(a),original(b),challenge({}))['rows'].values()))
+
+    def test_unattended_evidence_screen_and_deferred_scope(self):
+        from reference_study import absence_questions, disclosure_check
+        left = dict(original(claim()), rendered_pages=[1,2],
+                    absences=[dict(page=2,locator='Supplement',reason='Mounting option uncertain')])
+        validate_original(left, 2)
+        def reading(session, doc):
+            return dict(meta=dict(session=session),seal=hash_of(doc),inventory=doc)
+        pair={'A':reading('a',left),'B':reading('b',left)}
+        report=coverage(self.study, {'1':pair})
+        self.assertEqual(report['concerns'],[])
+        self.assertEqual(report['review_pages']['1']['B'],left['absences'])
+        disclosure_check(report)
+        rows, checked=absence_questions(pair,lambda n:dict(page=n,empty=False))
+        self.assertEqual(list(rows),['p2-scope'])
+        self.assertEqual(set(rows['p2-scope']['absences']),{'A','B'})
+        self.assertFalse(checked['2']['no_marks'])
+        row=dict(rows['p2-scope'],publication='1',binding=dict(self.binding,pages=2))
+        from reference_inventory import DECISION_CONTRACT
+        q=dict(rows={'gap':row},decision_contract=DECISION_CONTRACT)
+        for verb,remaining in [('confirm',0),('insufficient',1),('reject',1)]:
+            choice=dict(queue=hash_of(q),reviewer='test',effort=meta(b'',self.binding,'A')['effort'],
+                        actions=dict(gap=dict(action=verb,correction=None,reason='Check scope')))
+            result=decisions(q,choice)['gap']
+            self.assertEqual(result['remaining'],remaining)
+            self.assertIsNone(result['value'])
+        # Clearing a mechanically empty page does not attest to a fact.
+        rows, checked=absence_questions(pair,lambda n:dict(page=n,empty=True))
+        self.assertFalse(rows)
+        self.assertTrue(checked['2']['no_marks'])
+        one=dict(original(claim(),claim('frequency','50 Hz',unit='Hz',
+                 evidence=[dict(page=2,locator='footnote',passage='50 Hz',box=[.1,.2,.3,.4])])),
+                 rendered_pages=[1,2])
+        validate_original(one,2)
+        pair['B']=reading('b',one)
+        rows,checked=absence_questions(pair,lambda n:dict(page=n,empty=True))
+        self.assertTrue(checked['2']['cited'])
+        self.assertIn('p2-scope',rows)
+        with self.assertRaisesRegex(ValueError,'prevent disclosure'):
+            disclosure_check(coverage(self.study,{'1':pair}))
 
     def test_screen_hash_never_waives_an_absence(self):
         from reference_service import screen

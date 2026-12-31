@@ -17,7 +17,13 @@
           system-ui,
           sans-serif;
         color: #173347;
-        background: #f4f7f8;
+        /* Only tint the workspace. The original and its evidence overlays
+           must use the same image bytes and coordinate system in any theme. */
+        --workspace: #dde2e5;
+        --evidence-panel: #e9edef;
+        --page-surround: #9099a0;
+        --page-edge: #43515a;
+        background: var(--workspace);
       }
       body {
         margin: 0;
@@ -125,9 +131,25 @@
         color: white;
         font-weight: 650;
       }
+      #findings {
+        gap: .8rem;
+        padding: .7rem 1rem;
+        justify-content: space-between;
+      }
+      #progress {
+        font-size: .88rem;
+        margin-left: .35rem;
+        font-variant-numeric: tabular-nums;
+      }
+      .paging { display: flex; }
+      .paging button { display: inline-flex; gap: .55rem; align-items: center; }
+      .paging span { font-size: 1.35rem; line-height: 1; }
+      #prev { border-radius: .45rem 0 0 .45rem; }
+      #next { border-radius: 0 .45rem .45rem 0; margin-left: -1px; }
+      #findings button:focus-visible { z-index: 1; }
       #list {
-        flex: 1;
-        min-width: 10rem;
+        flex: 1 1 14rem;
+        min-width: 0;
       }
       #location,
       #why,
@@ -140,13 +162,66 @@
         font-size: 1.2rem;
         font-weight: 650;
       }
+      #receipt:not(:empty) {
+        border-left: 4px solid #006556;
+        padding: 0.55rem 1rem;
+        background: #dbf4e9;
+        color: #07493f;
+        font-weight: 600;
+      }
+      #inspect {
+        width: min(92vw, 58rem);
+        max-height: 94vh;
+        border: 1px solid var(--page-edge);
+        background: var(--evidence-panel);
+        color: inherit;
+        border-radius: 0.5rem;
+      }
+      #inspect::backdrop {
+        background: #16293880;
+      }
+      #inspect header {
+        justify-content: space-between;
+        gap: 0.5rem;
+        padding: 0 0 0.5rem;
+        background: transparent;
+      }
+      #inspect .paper {
+        margin: 0.6rem 0;
+        height: 50vh;
+        overflow: auto;
+        background: var(--page-surround);
+        border: 6px solid var(--page-surround);
+      }
+      #inspectSheet {
+        position: relative;
+        min-width: 100%;
+      }
+      #inspectPage {
+        width: 100%;
+        display: block;
+      }
+      #inspectBox {
+        position: absolute;
+        outline: 3px solid #c45200;
+        background: #ffdf5f33;
+        pointer-events: none;
+      }
       #source {
         height: clamp(220px, 53vh, 780px);
         overflow: auto;
-        border: 1px solid #9fb6c3;
+        border: 1px solid #747f87;
+        /* An inset on the viewport stays visible when the page is zoomed.
+           Do not pad the page itself or shift its citation coordinates. */
+        box-shadow: 0 0 0 6px var(--page-surround);
+        border-radius: 2px;
         margin: 0.56rem 0;
         position: relative;
-        background: #eef4f6;
+        background: var(--page-surround);
+      }
+      #source:focus-visible {
+        outline: 3px solid #075b94;
+        outline-offset: 6px;
       }
       #sheet {
         position: relative;
@@ -154,6 +229,9 @@
       }
       #pdf {
         display: block;
+        /* Keep the border outside the source so even edge text stays visible. */
+        outline: 1px solid var(--page-edge);
+        background: white;
         width: 100%;
       }
       #region {
@@ -163,6 +241,8 @@
         pointer-events: none;
       }
       #original {
+        background: var(--evidence-panel);
+        border-color: #abb6bd;
         position: sticky;
         top: 0;
       }
@@ -193,6 +273,56 @@
         background: #e2f6ef;
         border-color: #006556;
       }
+      #ownership {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        margin-block-end: .4rem;
+        font-size: .95rem;
+      }
+      #fixedModel { margin-inline-start: .35rem; }
+      #modelHelp { position: relative; display: inline-flex; }
+      #modelHelp #ownershipHelp {
+        display: grid;
+        place-items: center;
+        inline-size: 1.75rem;
+        block-size: 1.75rem;
+        border: 0;
+        padding: 0;
+        border-radius: 50%;
+        color: inherit;
+        background: transparent;
+      }
+      #ownershipHelp span {
+        display: grid;
+        place-items: center;
+        width: 1.12rem;
+        height: 1.12rem;
+        border: 1.5px solid currentColor;
+        border-radius: 50%;
+        font: 600 .8rem/1 system-ui, sans-serif;
+        opacity: .78;
+      }
+      #ownershipHelp:is(:hover, :focus-visible, [aria-expanded="true"]) span {
+        opacity: 1;
+        color: var(--study-accent, #006564);
+      }
+      #ownershipNote {
+        position: absolute;
+        z-index: 5;
+        bottom: 100%;
+        width: min(18rem, calc(100vw - 5rem));
+        background: var(--study-field, #fff);
+        color: var(--study-text, #193449);
+        border: 1px solid var(--study-line, #adc0cc);
+        padding: .6rem .75rem;
+        border-radius: .5rem;
+        box-shadow: 0 .25rem .95rem #0d24341f;
+        font-size: .875rem;
+        line-height: 1.45;
+      }
+      #ownershipNote.below { bottom: auto; top: 100%; }
+      #ownershipStatus:not(:empty) { flex-basis: 100%; }
       #actions .choice {
         flex: 1 1 43%;
       }
@@ -301,6 +431,11 @@
           overflow: auto;
         }
       }
+      @media (max-width: 46rem) {
+        #findings { gap: .5rem; padding: .65rem; }
+        #list { order: 1; flex-basis: 100%; }
+        .paging button { gap: .25rem; padding: .35rem; font-size: .9rem; }
+      }
     </style>
   </head>
   <body>
@@ -309,12 +444,15 @@
       the study is unavailable, reconnect before making any decisions.
     </aside>
     <div id="workspace" hidden>
-      <header><strong>Check the original specification</strong><span id="progress"></span></header>
-      <nav aria-label="Find a specification">
-        <button id="prev">Previous</button
-        ><select id="list" aria-label="Review item"></select
-        ><button id="next">Next</button>
+      <nav id="findings" aria-label="Find a specification">
+        <div><strong>Findings</strong> <span id="progress"></span></div>
+        <select id="list" aria-label="Review item"></select>
+        <div class="paging">
+          <button id="prev"><span aria-hidden="true">‹</span> Previous</button>
+          <button id="next">Next <span aria-hidden="true">›</span></button>
+        </div>
       </nav>
+      <div id="receipt" role="status" tabindex="-1"></div>
       <main>
         <section id="original" aria-label="Original evidence">
           <h2 id="model"></h2>
@@ -344,10 +482,21 @@
           <div id="compare"></div>
           <fieldset id="decisions" disabled>
             <legend>Your assessment</legend>
+            <div id="ownership" hidden>
+              <span>Part or variant <strong id="fixedModel"></strong></span>
+              <span id="modelHelp">
+                <button type="button" id="ownershipHelp" aria-label="About the locked part or variant"
+                  aria-describedby="ownershipNote" aria-controls="ownershipNote" aria-expanded="false">
+                  <span aria-hidden="true">?</span>
+                </button>
+                <span id="ownershipNote" role="tooltip" hidden>This value is locked. If the part or model doesn’t match, select Reject and give the reason “Incorrect part or model”.</span>
+              </span>
+              <span id="ownershipStatus"></span>
+            </div>
             <div id="actions" class="row"></div>
             <div id="editor"></div>
             <label
-              >Clarification or question (optional)<textarea id="reason" rows="2"></textarea>
+              ><span id="reasonLabel">Clarification or question (optional)</span><textarea id="reason" rows="2"></textarea>
             </label>
             <div id="impact" aria-live="polite"></div>
           </fieldset>
@@ -361,6 +510,22 @@
       </main>
       <details id="audit"><summary id="counts"></summary></details>
     </div>
+    <dialog id="inspect" aria-labelledby="inspectTitle">
+      <header>
+        <strong id="inspectTitle">Supporting evidence</strong>
+        <button id="dismiss" autofocus>Return to my decision</button>
+      </header>
+      <p id="inspectCaption"></p>
+      <blockquote id="inspectPassage"></blockquote>
+      <div id="inspectStatus" role="status"></div>
+      <div class="paper" tabindex="0" aria-label="Supporting source page" hidden>
+        <div id="inspectSheet">
+          <img id="inspectPage" alt="Original page for this reading" />
+          <div id="inspectBox"></div>
+        </div>
+      </div>
+      <button id="inspectZoom" disabled>Enlarge page</button>
+    </dialog>
     <script type="application/json" id="payload">
       __RESEARCH_DATA__
     </script>
@@ -388,7 +553,7 @@
         )
           return;
         const { queue, digest } = JSON.parse(el('payload').textContent);
-        ensure(queue.decision_contract === 'maintainer.v1' && /^[a-f0-9]{64}$/.test(digest));
+        ensure(queue.decision_contract === 'maintainer.v2' && /^[a-f0-9]{64}$/.test(digest));
         const rows = queue.rows,
           keys = Object.keys(rows).filter((k) => rows[k].reasons.length);
         const labels = {
@@ -460,7 +625,7 @@
               ' · ' +
               r.binding.identity.model +
               ' · ' +
-              (r.claim?.concept ?? 'Section sample');
+              (r.claim?.concept ?? (r.page_question ? 'Page '+r.page+' · Check applicability' : 'Section sample'));
           }
         }
         // Decode only hash-matched bytes. A late fetch may never replace a newer row.
@@ -557,6 +722,64 @@
             gate(false);
           }
         }
+        // A comparison can have the same page number as the selected reading
+        // in another publication. Keep the document key, region and request
+        // lifetime together. No comparison can change the draft or its source.
+        const inspector = el('inspect'),
+          paper = inspector.querySelector('.paper'),
+          image = el('inspectPage'),
+          box = el('inspectBox');
+        let inspection = 0, inspectURL;
+        function releaseInspection() {
+          ++inspection;
+          paper.hidden = true;
+          image.removeAttribute('src');
+          if (inspectURL) URL.revokeObjectURL(inspectURL);
+          inspectURL = undefined;
+          el('inspectZoom').disabled = true;
+        }
+        function inspectScale(enlarge) {
+          el('inspectSheet').style.width = enlarge ? '200%' : '100%';
+          el('inspectZoom').textContent = enlarge ? 'Fit width' : 'Enlarge page';
+          paper.scrollTop = box.offsetTop - (paper.clientHeight - box.offsetHeight) / 2;
+          paper.scrollLeft = box.offsetLeft - (paper.clientWidth - box.offsetWidth) / 2;
+        }
+        el('inspectZoom').onclick = () => inspectScale(el('inspectSheet').style.width !== '200%');
+        el('dismiss').onclick = () => inspector.close();
+        inspector.onclose = () => { if (!inspector.open) releaseInspection(); };
+        function supporting(parent, row, c) {
+          for (const e of c.evidence) {
+            const link = add(parent, 'button', 'Inspect page ' + e.page + ' · ' + e.locator);
+            link.onclick = async () => {
+              releaseInspection();
+              const ticket = inspection;
+              el('inspectTitle').textContent = 'Supporting evidence · ' + row.binding.identity.model;
+              el('inspectCaption').textContent = title(c) + ' · Page ' + e.page + ' · ' + e.locator;
+              el('inspectPassage').textContent = e.passage;
+              el('inspectStatus').textContent = 'Checking original…';
+              inspector.showModal();
+              try {
+                const blob = await fetchPage(row.publication + '-' + e.page + '.png');
+                if (ticket !== inspection || !inspector.open) return;
+                inspectURL = URL.createObjectURL(blob);
+                image.src = inspectURL;
+                await image.decode();
+                if (ticket !== inspection || !inspector.open) return;
+                ensure(image.naturalWidth && image.naturalHeight);
+                [box.style.left, box.style.top, box.style.width, box.style.height] =
+                  e.box.map((x) => 100 * x + '%');
+                paper.hidden = false;
+                inspectScale(false);
+                el('inspectZoom').disabled = false;
+                el('inspectStatus').textContent = 'Highlighted original · For comparison only';
+              } catch {
+                if (ticket !== inspection || !inspector.open) return;
+                releaseInspection();
+                el('inspectStatus').textContent = 'This original could not be verified. Reopen it before relying on this reading.';
+              }
+            };
+          }
+        }
         function citations(c) {
           for (const e of c.evidence) {
             const button = add(el('citations'), 'button', 'Page ' + e.page + ' · ' + e.locator);
@@ -564,14 +787,87 @@
             add(el('citations'), 'blockquote', e.passage);
           }
         }
+        const pendingNotes = new Map();
+        // Help never selects a judgment, edits a reason or marks the form dirty.
+        // Hover and keyboard focus give a preview. Click or tap keeps it open.
+        const help = el('ownershipHelp'), tip = el('ownershipNote'), anchor = el('modelHelp');
+        let pinned = false;
+        function hideHelp() {
+          pinned = false;
+          tip.hidden = true;
+          help.setAttribute('aria-expanded', 'false');
+        }
+        function positionHelp() {
+          if (tip.hidden) return;
+          const bounds = anchor.getBoundingClientRect();
+          const area = el('ownership').getBoundingClientRect();
+          const left = Math.max(area.left, Math.min(area.right - tip.offsetWidth,
+            bounds.left + (bounds.width - tip.offsetWidth) / 2));
+          tip.style.left = left - bounds.left + 'px';
+          // Prefer the space above the field so choices remain visible.
+          tip.classList.toggle('below', bounds.top < tip.offsetHeight && innerHeight - bounds.bottom > bounds.top);
+        }
+        function showHelp() {
+          tip.hidden = false;
+          help.setAttribute('aria-expanded', 'true');
+          positionHelp();
+        }
+        anchor.onpointerenter = (e) => { if (e.pointerType === 'mouse') showHelp(); };
+        anchor.onpointerleave = () => { if (!pinned) hideHelp(); };
+        help.onfocus = () => { if (help.matches(':focus-visible')) showHelp(); };
+        help.onblur = hideHelp;
+        help.onclick = () => {
+          if (pinned) return hideHelp();
+          pinned = true;
+          showHelp();
+        };
+        document.addEventListener('pointerdown', (e) => {
+          if (!anchor.contains(e.target)) hideHelp();
+        });
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && !tip.hidden) hideHelp();
+        });
+        window.addEventListener('resize', positionHelp);
+        window.addEventListener('blur', hideHelp);
         function preview() {
           const p = el('impact'),
             row = current(),
             value = decision(),
             c = selected();
+          const model = row.binding.identity.model;
+          el('ownership').hidden = !row.claim;
+          el('fixedModel').textContent = model;
+          const mismatch = c && c.subject !== model;
+          const gap = c && c.kind === 'unavailable';
+          el('ownershipStatus').textContent = mismatch
+            ? 'This reading names another part.'
+            : gap ? 'No assertion is available for this reading.' : '';
+          for (const radio of document.querySelectorAll('[name=action]')) {
+            if (radio.value === 'correct') radio.disabled = !c || !!mismatch || !!gap;
+            if (radio.value === 'confirm') radio.disabled = !!row.claim && (!c || !!mismatch || !!gap || !!c.uncertainty.trim());
+          }
+          // A reason belongs to this decision on this reading. Do not carry
+          // an earlier rejection into a different action or alternative.
+          const reason = el('reason');
+          const required = value === 'reject' || value === 'insufficient';
+          const next = JSON.stringify([keys[index], selection(), value]);
+          if (reason.dataset.owner !== next) {
+            const before = reason.dataset.owner;
+            if (before) pendingNotes.set(before, reason.value);
+            const saved = actions[keys[index]];
+            const restored = saved && saved.action === value && (saved.selection ?? null) === selection();
+            reason.value = pendingNotes.get(next) ?? (restored ? saved.reason ?? '' : '');
+            reason.dataset.owner = next;
+            reason.removeAttribute('aria-invalid');
+          }
+          reason.required = required;
+          el('reasonLabel').textContent = value === 'reject'
+            ? 'Reason for rejection (required) · What is wrong with this reading?'
+            : value === 'insufficient'
+              ? 'Reason for uncertainty (required) · What can’t you determine?'
+              : 'Clarification or question (optional)';
           p.replaceChildren();
           if (!value) return;
-          const model = row.binding.identity.model;
           add(p, 'strong', 'Before saving · ' + model);
           const consequence = !row.claim
             ? value === 'confirm'
@@ -630,6 +926,8 @@
             'Keep the original quotation and page intact. Use one line per condition or exception. Leave unknowns unresolved.',
           );
           for (const [key, label] of Object.entries(fields)) {
+            // The immutable request owns subject. Never offer a cross-model edit.
+            if (key === 'subject') continue;
             const a = Array.isArray(c[key]),
               f = add(add(root, 'label', label), 'textarea');
             f.rows = a ? 2 : 1;
@@ -655,7 +953,6 @@
             'option',
             'description',
             'identification',
-            'unavailable',
           ])
             add(kind, 'option', k).value = k;
           kind.value = c.kind;
@@ -680,7 +977,9 @@
           }
         }
         function openRow(i) {
+          hideHelp();
           index = i;
+          el('receipt').textContent = '';
           dirty = false;
           gate(false);
           message('');
@@ -707,8 +1006,9 @@
             'Original · ' + r.binding.pages + ' pages. Inspect the model heading and any notes.';
           el('question').textContent = r.claim
             ? 'Does this apply to ' + person.model + '?'
-            : 'Is anything missing for ' + person.model + '?';
-          el('reason').value = prior?.reason ?? '';
+            : r.page_question ? 'Does page ' + r.page + ' affect ' + person.model + '?' : 'Is anything missing for ' + person.model + '?';
+          pendingNotes.clear();
+          delete el('reason').dataset.owner;
           el('why').textContent = r.reasons
             .map((t) =>
               t === 'Engineering exception or interpretation outside routine scope'
@@ -756,15 +1056,16 @@
             for (const k of r.related) {
               const other = rows[r.publication + '-' + k];
               if (other?.claim) {
-                add(el('compare'), 'strong', 'Also printed or disputed');
+                add(el('compare'), 'strong', 'Separate reading · This decision applies only to the proposal above.');
                 reading(el('compare'), other.claim);
-                citations(other.claim);
+                supporting(el('compare'), other, other.claim);
               }
             }
             const d = details(el('others'), 'Original interpretations and evidence');
             for (const [name, c] of Object.entries(r.readings)) {
               add(d, 'strong', name);
               reading(d, c);
+              supporting(d, r, c);
               for (const e of c.evidence)
                 add(d, 'p', 'Page ' + e.page + ' · ' + e.locator + ' · ' + e.passage);
             }
@@ -772,13 +1073,19 @@
             const e = (selected() ?? r.claim).evidence[0];
             show(e.page, e.box, e.locator);
           } else {
-            add(
-              el('claim'),
-              'p',
-              'Check the highlighted section for missed information. Confirm only if no follow-up is needed. Reject a claim of absence or leave it unresolved to flag a gap.',
-            );
-            for (const items of Object.values(r.absences))
-              for (const item of items) add(el('claim'), 'p', item.locator + ' · ' + item.reason);
+            add(el('claim'), 'p', r.page_question
+              ? 'This page was set aside during reading. Check the original for a limit, condition or exception. No specification was created from the reported gap.'
+              : 'Check the highlighted section for missed information. Confirm only if no follow-up is needed. Reject a claim of absence or leave it unresolved to flag a gap.');
+            const reports = new Map();
+            for (const [reader, items] of Object.entries(r.absences))
+              for (const item of items) {
+                const text = item.locator + ' · ' + item.reason;
+                reports.set(text, [...(reports.get(text) ?? []), reader]);
+              }
+            for (const [text, readers] of reports)
+              add(el('claim'), 'p', 'Reading ' + readers.join(' and ') + ' · ' + text);
+            if (r.page_question)
+              add(el('claim'), 'p', 'Confirm if no follow-up is needed. Reject the omission or leave it unresolved to flag it for investigation. This review starts no further AI work.');
             show(r.page, r.box, 'Check for an omission');
           }
           for (const radio of document.querySelectorAll('[name=action]')) {
@@ -803,6 +1110,7 @@
           f.onchange = () => {
             if (current().alternatives && value !== 'insufficient' && !selection()) {
               f.checked = false;
+              preview();
               message('Select a reading first or leave the question unresolved.');
               return;
             }
@@ -852,6 +1160,7 @@
         };
         el('page').onchange = () => show(Number(el('page').value));
         el('retry').onclick = () => show(...focus);
+        el('reason').oninput = () => el('reason').removeAttribute('aria-invalid');
         el('save').onclick = () => {
           const r = current(),
             a = decision();
@@ -883,6 +1192,12 @@
             return message(
               'Check the exact variant and unresolved conditions. Correct, reject or leave unresolved.',
             );
+          const note = el('reason');
+          if (note.required && !/[^\s\u0085\u001c-\u001f\u200b]/u.test(note.value)) {
+            note.setAttribute('aria-invalid', 'true');
+            note.focus();
+            return message('Enter a brief reason before saving.');
+          }
           attempted = {
             action: a,
             reason: el('reason').value.trim(),
@@ -937,12 +1252,7 @@
               for (const r of routine) {
                 const item = details(el('audit'), title(r.claim));
                 reading(item, r.claim);
-                for (const x of r.claim.evidence) {
-                  const link = add(item, 'a', 'Inspect page ' + x.page + ' · ' + x.locator);
-                  link.href = './' + r.publication + '-' + x.page + '.png';
-                  link.target = '_blank';
-                  link.rel = 'noopener noreferrer';
-                }
+                supporting(item, r, r.claim);
               }
               active = true;
               el('problem').hidden = true;
@@ -968,12 +1278,28 @@
               );
               revision = m.revision;
               history.push({ key: m.key, action: m.action, revision });
+              const firstSave = !actions[m.key];
               actions[m.key] = m.action;
               saving = dirty = false;
               document.body.inert = false;
-              message('Saved in this study.', true);
-              progress();
-              previous();
+              // Only an exact, persisted first save advances. Revisions stay
+              // in place and a lost acknowledgment never navigates the user.
+              const savedIndex = index;
+              const next = keys.findIndex((key, i) => i > index && !actions[key]);
+              const target = next < 0 ? keys.findIndex((key) => !actions[key]) : next;
+              if (firstSave && target >= 0) {
+                openRow(target);
+                window.scrollTo(0, 0);
+              } else {
+                progress();
+                previous();
+                message('Saved in this study.', true);
+              }
+              el('receipt').textContent =
+                'Saved item ' + (savedIndex + 1) + ' · ' + labels[m.action.action] + '. ' +
+                (index !== savedIndex ? 'Now reviewing item ' + (index + 1) + '.' :
+                  target < 0 ? 'All draft decisions saved.' : 'Your revision is saved.');
+              el('receipt').focus();
             }
           } catch {
             fail();
