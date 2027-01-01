@@ -1,6 +1,7 @@
 """Local, append-only publication research. Run from the consolidated checkout."""
 import argparse
 from collections import Counter
+from functools import lru_cache
 from io import BytesIO
 import json
 from pathlib import Path
@@ -130,7 +131,7 @@ def initialize(root, parent, schedule, selected):
         items[key] = dict(identity=identity, pages=pages, sha256=digest(source),
                           package=digest(body), plan=row['hash'])
     require(items, 'Empty study')
-    study = dict(version='reference.v11', implementation=protocol(), prior=schedule, sampling=SAMPLING,
+    study = dict(version='reference.v12', implementation=protocol(), prior=schedule, sampling=SAMPLING,
                  protocol=digest(read(RUBRIC)), instructions=digest(read(READER)), items=items)
     write_json(root / 'study.json', study)
     return hash_of(study)
@@ -138,7 +139,7 @@ def initialize(root, parent, schedule, selected):
 
 def reopen(root, expected):
     study = get(root / 'study.json')
-    require(study.get('version') == 'reference.v11' and study.get('implementation') == protocol()
+    require(study.get('version') == 'reference.v12' and study.get('implementation') == protocol()
             and expected == hash_of(study) and study['protocol'] == digest(read(RUBRIC))
             and study['sampling'] == SAMPLING and study['instructions'] == digest(read(READER)),
             'Stale study or changed sampling')
@@ -244,6 +245,52 @@ def disclosure_check(report):
     require(not report['concerns'], 'Empty or uneven inventories prevent disclosure')
 
 
+@lru_cache(maxsize=1)
+def font_catalog_notices():
+    """Identify *local* catalog notices using an unrelated built-in font.
+
+    Some Windows Poppler distributions enumerate missing display fonts at
+    first text use, even for a standard Helvetica sample. Reproduce the
+    complete diagnostics in this process. No list of tolerated font names
+    or per-document PDF errors can bypass rendering validation.
+    """
+    stream=b'BT /F1 12 Tf 8 8 Td (ABC) Tj ET\n'
+    parts=[b'<< /Type /Catalog /Pages 2 0 R >>',
+           b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+           b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 36] /Resources '
+           b'<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> '
+           b'/Contents 4 0 R >>',
+           b'<< /Length %d >>\nstream\n'%len(stream)+stream+b'endstream']
+    raw=b'%PDF-1.4\n'
+    offsets=[]
+    for index,body in enumerate(parts,1):
+        offsets.append(len(raw))
+        raw+=b'%d 0 obj\n'%index+body+b'\nendobj\n'
+    table=len(raw)
+    raw+=b'xref\n0 5\n0000000000 65535 f \n'+b''.join(b'%010d 00000 n \n'%n for n in offsets)
+    raw+=b'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n'%table
+    probe=subprocess.run(['pdftoppm','-singlefile','-r','72','-'],input=raw,check=True,capture_output=True)
+    require(probe.stdout.startswith(b'P6\n72 36\n255\n') and
+            len(set(probe.stdout[-72*36*3:]))>1,'Font diagnostic failed to render')
+    return probe.stderr
+
+
+def verify_renderer(stderr,survey):
+    if not stderr.strip():return
+    # Both exact reproduction and disjoint used fonts are required. A
+    # malformed page, unknown font, or genuine missing glyph stops recovery.
+    require(stderr==font_catalog_notices(),'Document-specific rendering warning')
+    names=[re.fullmatch(rb"Syntax Error: No display font for '([^']+)'",line)
+           for line in stderr.splitlines()]
+    require(all(names) and survey and survey.get('fonts') and all(survey['fonts']),
+            'Unresolved display font. Check the local renderer.')
+    def family(name):
+        return re.sub('[^a-z0-9]','',name.split('+')[-1].casefold())
+    require(not any(family(font).startswith(family(match[1].decode('ascii')))
+                    for match in names for font in survey['fonts']),
+            'Missing display font used in this publication')
+
+
 def inspect_absence(source, page, pages):
     # Compare a full review-scale raster with a second decoder. For example,
     # white-on-white text, annotations or clipped drawings still need review.
@@ -252,7 +299,9 @@ def inspect_absence(source, page, pages):
                            '-r','144','-gray','-'], input=source, capture_output=True, check=True)
     marker, size, scale, data = scan.stdout.split(b'\n', 3)
     width, height = map(int, size.split())
-    require(not scan.stderr and marker == b'P5' and scale == b'255' and
+    if scan.stderr:
+        verify_renderer(scan.stderr,source_survey(source,pages,fonts_only=True))
+    require(marker == b'P5' and scale == b'255' and
             width > 0 and height > 0 and len(data) == width*height, 'Incomplete review image')
     proof = dict(page=page, raster=digest(scan.stdout), empty=False)
     if data.count(255) != len(data):
@@ -263,9 +312,9 @@ def inspect_absence(source, page, pages):
         parsed = subprocess.run(['node', str(HERE/'reference-page.mjs'), str(page)],
                                 input=source, capture_output=True, check=True)
         info = parse_json(parsed.stdout)
-        fields(info, 'version pages page operations items annotations emptyScan')
+        fields(info, 'version pages page operations items annotations emptyScan setupOnly')
         proof.update(structure=info, empty=not parsed.stderr and info['page']==page and
-                     info['pages']==pages and (info['operations']==0 or info['emptyScan'] is True) and
+                     info['pages']==pages and (info['setupOnly'] is True or info['emptyScan'] is True) and
                      info['items']==info['annotations']==0)
     except (OSError, subprocess.CalledProcessError, ValueError):
         proof.update(uncertain=True)
@@ -294,7 +343,7 @@ def absence_questions(pair, inspect):
     return questions, audits
 
 
-def compile_queue(root, study):
+def compile_queue(root, study, *, cached_checks=None):
     rows, metrics, lineage, effort = {}, {}, {}, {}
     sessions = set()
     for key, binding in study['items'].items():
@@ -305,6 +354,11 @@ def compile_queue(root, study):
             sessions.add(session)
         challenge = receipt(root, study, key, 'C', pair)
         def inspect(page):
+            if cached_checks is not None:
+                # The service reopens the sealed source and every rendered
+                # member on draft edits. Repeat the independent absence
+                # render at closure, not after every keystroke.
+                return cached_checks[key]['page_checks'][str(page)]['check']
             with ZipFile(BytesIO(read(root/(key+'.zip')))) as archive_file:
                 source = archive_file.read('publication.pdf')
             require(digest(source)==binding['sha256'], 'Substituted review source')
@@ -407,7 +461,40 @@ def adjudicated(queue, review):
                  unresolved=[k for k,v in result.items() if v['status'] == 'unresolved' or v.get('remaining')])
     if 'decision_contract' in queue:
         final.update(rejected=list(rejected), decision_contract=queue['decision_contract'])
+    if queue.get('surveys') and queue.get('decision_contract')==DECISION_CONTRACT:
+        # A successful workflow can still have a very incomplete reference.
+        # Keep independent accounting, including all automatically excluded
+        # rows, without creating new facts or claiming operator time.
+        final['coverage']={}
+        for key,stats in queue['diagnostics'].items():
+            audit=stats['region_audit']
+            semantic=audit['semantic']
+            local={k:r for k,r in queue['rows'].items() if r['publication']==key}
+            final['coverage'][key]=dict(
+                pages=dict(Counter(semantic['page_status'].values())),
+                bands=dict(Counter(audit['bands'].values())),
+                statuses=dict(Counter(result[k]['status'] for k in local)),
+                reviewed_rows=sum(k in review['actions'] for k in local),
+                failed_readings=sum(len({h['reader'] for h in row.get('quality_holds',[]) if 'reader' in h})
+                                    for row in local.values()),
+                unclaimed_sites=len(semantic['unclaimed']),
+                inaccessible=semantic['inaccessible'],semantic_completeness=None,
+                unique_assertions=sum(value['source']==queue['publications'][key]['sha256']
+                                      for value in retained.values()))
     return final
+
+
+def source_survey(source, count, *, fonts_only=False):
+    # Early renderer checks may request font metadata alone. The text survey
+    # is independent QA and must never be sent to the readers. A missing
+    # decoder is a recovery issue, never a "no evidence" finding.
+    result=subprocess.run(['node',str(HERE/'reference-page.mjs'),'--fonts' if fonts_only else '--audit'],
+                          input=source,capture_output=True,check=True)
+    survey=parse_json(result.stdout)
+    fields(survey,'version pages fonts')
+    require(len(survey['pages'])==(0 if fonts_only else count) and not result.stderr.strip(),
+            'Incomplete source audit. Check the local PDF decoder.')
+    return dict(survey,source=digest(source))
 
 
 def present(root, queue, sources, persist=put):
@@ -416,29 +503,39 @@ def present(root, queue, sources, persist=put):
     expected = {k:r['sha256'] for k,r in queue['publications'].items()}
     require(expected and {k: digest(raw) for k, raw in sources.items()} == expected,
             'Missing or substituted publication')
-    pages = {}
+    pages,surveys={},{}
     for key, source in sources.items():
         count = queue['publications'][key]['pages']
+        surveys[key]=source_survey(source,count)
         for page in range(1, count + 1):
             scan=subprocess.run(['pdftoppm','-f',str(page),'-l',str(page),'-singlefile',
                                  '-r','144','-'],input=source,capture_output=True,check=True)
-            require(not scan.stderr.strip(),'PDF renderer reported a problem. Check the original before rebuilding.')
+            verify_renderer(scan.stderr,surveys[key])
             png=display_image(scan.stdout)
             file = f'{key}-{page}.png'
             persist(root / file, png)
             pages[file] = digest(png)
-    inspect_pages(root,queue,pages)
+    inspect_pages(root,queue,pages,surveys)
     persist(root / 'pages.json', json_bytes(pages))
     persist(root / 'queue.json', json_bytes(queue))
     persist(root / 'review.html', review_view(queue))
 
 
-def inspect_pages(root, queue, pages):
+def inspect_pages(root, queue, pages, surveys=None):
     def page_bytes(name):
         image=read(root/name)
         require(digest(image)==pages[name],'Changed rendered evidence')
         return image
     bind_pages(queue,pages)
+    if surveys is None:
+        old=get(root/'queue.json')
+        require(old['study']==queue['study'] and old['rendered_pages']==pages,
+                'Stale source survey')
+        surveys=old['surveys']
+    require({k:survey['source'] for k,survey in surveys.items()}==
+            {k:binding['sha256'] for k,binding in queue['publications'].items()},
+            'Source survey refers to another publication')
+    queue.update(surveys=surveys)
     screen_regions(queue,page_bytes)
     shared_premises(queue['rows'])
 
@@ -458,10 +555,12 @@ def review_view(queue):
     return template.replace(b'__RESEARCH_DATA__', content.encode())
 
 
-def checked_queue(root, study):
-    queue = compile_queue(root, study)
+def checked_queue(root, study, *, draft=False):
+    queue = compile_queue(root, study, cached_checks=get(root/'queue.json')['diagnostics'] if draft else None)
     pages = get(root / 'pages.json')
-    inspect_pages(root,queue,pages)
+    surveys=None if draft else {
+        k:source_survey(raw,study['items'][k]['pages']) for k,raw in reopen(root,hash_of(study))[1].items()}
+    inspect_pages(root,queue,pages,surveys)
     require(get(root / 'queue.json') == queue and read(root / 'review.html') == review_view(queue),
             'Stale evidence queue or review display')
     return queue

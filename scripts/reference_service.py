@@ -12,7 +12,8 @@ import tempfile
 from reference_inventory import decisions
 from reference_study import (archive, reopen, read, get, digest, hash_of, json_bytes, require,
                              parse_json, first_pair, receipt, coverage, disclosure_check, challenge_brief,
-                             compile_queue, present, checked_queue, adjudicated, READER)
+                             compile_queue, present, checked_queue, adjudicated, READER,
+                             source_survey, verify_renderer)
 
 
 def publish(path, raw):
@@ -33,7 +34,7 @@ def publish(path, raw):
     require(read(path)==raw,'Changed study member')
 
 
-def complexity(raw, page):
+def complexity(raw, page, fonts=None):
     # Content-blind planning only. At 36 dpi two-pixel strokes still
     # distinguish dense rasters from whitespace. Never classify a page
     # as read, blank or irrelevant from this low-resolution proxy.
@@ -41,7 +42,8 @@ def complexity(raw, page):
                          '-gray','-r','36','-'],input=raw,check=True,capture_output=True)
     fmt,dimensions,scale,pixels=scan.stdout.split(b'\n',3)
     width,height=map(int,dimensions.split())
-    require(not scan.stderr and fmt==b'P5' and scale==b'255' and
+    verify_renderer(scan.stderr,fonts)
+    require(fmt==b'P5' and scale==b'255' and
             len(pixels)==width*height and width*height,'Missing planning raster')
     mask=pixels.translate(bytes(int(i<224) for i in range(256)))
     # A single measure (such as dark area) would miss tables of fine print
@@ -59,13 +61,17 @@ def publication(raw, item):
     # This is a low-resolution decode preflight only. Full original bytes go
     # to the reader and the owner workflow renders again at inspection scale.
     screens=[]
+    fonts=None
     for page in range(1,pages+1):
         image=subprocess.run(['pdftoppm','-f',str(page),'-l',str(page),'-singlefile',
                               '-png','-r','72','-'],input=raw,check=True,capture_output=True)
-        require(not image.stderr.strip() and image.stdout.startswith(b'\x89PNG') and
+        if image.stderr and fonts is None:
+            fonts=source_survey(raw,pages,fonts_only=True)
+        verify_renderer(image.stderr,fonts)
+        require(image.stdout.startswith(b'\x89PNG') and
                 image.stdout.endswith(b'IEND\xaeB\x60\x82'), 'Incomplete render')
         screens.append(digest(image.stdout))
-    return dict(**item,render=screens,layout=[complexity(raw,p) for p in range(1,pages+1)],pdf=base64.b64encode(raw).decode('ascii'))
+    return dict(**item,render=screens,layout=[complexity(raw,p,fonts) for p in range(1,pages+1)],pdf=base64.b64encode(raw).decode('ascii'))
 
 
 def screen(root, study, sources=None):
@@ -103,9 +109,12 @@ def execute(root, pin, command, payload):
             briefs[key]=brief
         return briefs
     screen(root,study,sources)
-    if command=='queue':
+    if command=='queue' and not (root/'review.html').exists():
         present(root,compile_queue(root,study),sources,publish)
-    q=checked_queue(root,study)
+    # The rendered originals are immutable. All revision saves bind the
+    # original queue hash. Final resolution and acceptance read and derive
+    # the source survey again even when all stored hashes match.
+    q=checked_queue(root,study,draft=command in ('queue','draft'))
     if command=='queue':
         return dict(queue=hash_of(q),view=digest(read(root/'review.html')),
                     pages=get(root/'pages.json'),pending=sum(bool(row['reasons']) for row in

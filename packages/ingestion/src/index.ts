@@ -116,3 +116,4 @@ export {
 
 export * from './visual-evidence.js';
 export { visualFactLocators } from './engineering-verification.js';
+export * from './current-rendering.js';

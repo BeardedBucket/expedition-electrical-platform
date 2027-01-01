@@ -49,6 +49,17 @@ it('requires reinspection for changed intervention behavior even at unchanged pa
   }
   const members = [
     ...collect('apps'),
+    'scripts/benchmark.py',
+    'scripts/benchmark_admin.py',
+    'scripts/benchmark_plan.py',
+    'scripts/benchmark_scoring.py',
+    'scripts/benchmark-budget.mjs',
+    'scripts/benchmark-browser.mjs',
+    'packages/ingestion/src/visual-evidence.ts',
+    'packages/ingestion/src/evidence-premises.ts',
+    'packages/ingestion/src/printed-lines.ts',
+    'packages/ingestion/src/rendered-text.ts',
+    'packages/ingestion/src/current-rendering.ts',
     'scripts/reference_queue.html',
     'scripts/operator-acceptance.ts',
     'docs/operator-acceptance.json',

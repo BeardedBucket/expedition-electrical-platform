@@ -18,11 +18,23 @@ import type { compileEngineeringEvidence } from './production-engineering-rating
 import { electricalOperand, operand as point, type Operand } from './document-reconciliation.js';
 import { deterministicRestrictions } from './battery-class-scope.js';
 import type { SourceGroundedFact } from '@expedition/engineering-core/source-grounded-draft';
+import { authoredReviewProgress, type AuthoredFactReviewEvent } from './authored-fact-review.js';
+import { premiseVersion, type PremiseIssue } from './evidence-premises.js';
+import type { VisualCase } from './visual-evidence.js';
+import type { AuthoredDraftImport } from './source-grounded-authoring.js';
 
 type Rating = ReturnType<typeof compileEngineeringEvidence>['ratings'][number];
 export const EVIDENCE_VERSION = 'publication-scope.v1' as const;
 export type ProductScope = { manufacturer: string; model: string; part: string | null };
 type Locator = { capture: string; locator: string; quote: string };
+type ReviewDispute = {
+  version: typeof premiseVersion;
+  digest: string;
+  locator: string;
+  quantity: string;
+  issue: PremiseIssue;
+  decision: string;
+};
 type Observation = Locator & {
   applicability: readonly unknown[];
   maximum: boolean;
@@ -122,6 +134,8 @@ export type PublicationInventory = {
   product: ProductScope;
   observations: Observation[];
   exceptions: Exception[];
+  disputes?: ReviewDispute[];
+  visual_support?: { digest: string; locator: string; point: string; value: number }[];
   publications: {
     capture: string;
     url: string;
@@ -130,6 +144,31 @@ export type PublicationInventory = {
     state: string;
   }[];
 };
+// Cross-job objections attach to the disputed witness, never to every
+// publication of the same quantity or to an independently headed schedule.
+// Keep the exact decision receipt. A replacement decision is evaluated from
+// the current snapshot, leaving the original consent and record untouched.
+export function authoredEvidenceDisputes(
+  entry: AuthoredDraftImport,
+  history: readonly AuthoredFactReviewEvent[],
+): ReviewDispute[] {
+  const progress = authoredReviewProgress(entry, history);
+  const reviews = new Map(progress.map((x) => [x.fact.id, x.review]));
+  return progress.flatMap(({ fact, review, disputes }) => {
+    const source = entry.proposal.draft.sources.find((s) => s.id === fact.source_id);
+    if (!source || !factObservation(fact)) return [];
+    const shared = [...(disputes ?? [])];
+    if (review?.decision.issue) shared.push({ id: fact.id, issue: review.decision.issue });
+    return shared.map(({ id, issue }) => ({
+      version: premiseVersion,
+      digest: source.content_digest,
+      locator: fact.locator,
+      quantity: fact.quantity,
+      issue,
+      decision: reviews.get(id)!.decision_digest,
+    }));
+  });
+}
 function add(rows: Observation[], m: ConsumerMeaning, where: Locator, id?: string) {
   const row = observation(m, m.value, where, id ? 'table_or_statement' : 'retained_passage', id);
   if (row) rows.push(row);
@@ -141,6 +180,7 @@ export function publicationInventory(
   p: Preparation,
   ratings: Rating[],
   held: string[] = [],
+  visuals: VisualCase[] = [],
 ): PublicationInventory {
   const observations: Observation[] = [],
     exceptions: Exception[] = [];
@@ -307,11 +347,44 @@ export function publicationInventory(
   }
   for (const r of deterministicRestrictions(p))
     exceptions.push({ ...r, quantity: 'charge_power_limit', reason: 'source_restriction' });
+  const support = visuals.flatMap((v) => {
+    if (
+      !v.locator ||
+      !v.meaning ||
+      typeof v.meaning.value !== 'number' ||
+      v.history.at(-1)?.support?.state !== 'supported'
+    )
+      return [];
+    return [
+      { digest: v.digest, locator: v.locator, point: point(v.meaning), value: v.meaning.value },
+    ];
+  });
+  const disputes: ReviewDispute[] = [];
+  for (const item of visuals) {
+    const event = item.history.at(-1);
+    if (!event || !['hold', 'reject'].includes(event.action)) continue;
+    const issue = event.issue ?? 'applicability';
+    for (const id of item.relatedByIssue?.[issue] ?? []) {
+      if (event.independent && Object.hasOwn(event.independent, id)) continue;
+      const row = ratings.find((r) => r.id === id);
+      if (row)
+        disputes.push({
+          version: premiseVersion,
+          digest: row.source.content_digest,
+          locator: row.proof.locator,
+          quantity: row.meaning.quantity,
+          issue,
+          decision: event.digest,
+        });
+    }
+  }
   return {
     product: productScope(p),
     observations: unique(observations),
     exceptions: unique(exceptions),
     publications: unique(publications),
+    ...(support.length ? { visual_support: unique(support) } : {}),
+    ...(disputes.length ? { disputes: unique(disputes) } : {}),
   };
 }
 // The same canonical operating axes apply to proposed and approved rows.
@@ -348,6 +421,31 @@ export function reconcilePublications(
     throw Error('Mixed product scopes');
   const observations = unique([...inventories.flatMap((x) => x.observations), ...extra]);
   const publications = unique(inventories.flatMap((x) => x.publications));
+  const disputes = unique(inventories.flatMap((x) => x.disputes ?? []));
+  const supports = unique(inventories.flatMap((x) => x.visual_support ?? []));
+  const reviewed = (row: Observation) => {
+    const digest = publications.find((x) => x.capture === row.capture)?.digest ?? row.capture;
+    const linked = disputes.filter(
+      (d) => d.digest === digest && d.quantity === row.quantity && d.locator === row.locator,
+    );
+    // A historic visual approval remains replayable but can never substitute
+    // for the still-active event and its rendered, content-bound support.
+    const stale =
+      row.source === 'approved' &&
+      row.locator.startsWith('visual.v1/') &&
+      !supports.some(
+        (s) =>
+          s.digest === digest &&
+          s.locator === row.locator &&
+          s.point === row.point &&
+          s.value === row.value,
+      );
+    return {
+      ...row,
+      ...(linked.length ? { disputes: linked } : {}),
+      ...(stale ? { stale_visual: true as const } : {}),
+    };
+  };
   const exceptions = unique<Exception>([
     ...inventories.flatMap((x) => x.exceptions),
     ...extra.flatMap((x): Exception[] =>
@@ -433,16 +531,18 @@ export function reconcilePublications(
               first.nominal_v === e.nominal_v),
         ),
       ];
+      const bound = members.map(reviewed);
       const reasons = [
         ...new Set([
           ...(members.some((m) => m.value !== first.value) ? ['contradictory_values'] : []),
           ...issues.map((e) => e.reason),
+          ...(bound.every((m) => m.disputes?.length || m.stale_visual) ? ['scope_disputed'] : []),
         ]),
       ].sort();
       return {
         id: artifactDigest({ product, point: id }),
         quantity: first.quantity,
-        members,
+        members: bound,
         issues,
         reasons,
         disposition: reasons.length ? ('withheld' as const) : ('uncontested' as const),

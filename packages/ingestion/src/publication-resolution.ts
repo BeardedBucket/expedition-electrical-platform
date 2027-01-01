@@ -15,6 +15,8 @@ import {
   titledPublication,
 } from './pdf-edition-publisher.js';
 import { hasCompletePdfText } from './pdf-layout-structure.js';
+import { directedPowerScope, printedChargePair } from './battery-class-scope.js';
+import { ownsNotice } from './publication-applicability.js';
 import { pdfPublisherEvidence, publisherFromPdfProof } from './pdf-publisher-evidence.js';
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
 
@@ -166,8 +168,15 @@ export function publicationRestrictionFor(
   const m = fact.metadata;
   const wording = [m.source_label, m.source_wording, '1' + (m.source_unit ?? '')].join(' ');
   return restrictions
-    .filter(({ text, limit }) => {
+    .filter(({ text, limit, continuation }) => {
       if (!limit) return false;
+      const directive = [text, continuation?.text].join(' ');
+      const scope = directedPowerScope(directive);
+      if (scope) {
+        if (!ownsNotice(directive, publication.model, true)) return false;
+        const pair = printedChargePair(m.source_label ?? m.source_wording, m.raw_value);
+        if (pair && scope.nominal_v !== undefined && pair.voltage !== scope.nominal_v) return false;
+      }
       const owner = /^(?:model\s+)?([a-z][a-z0-9-]*\d[a-z0-9-]*)\s*(?:only\b|:)/i.exec(text)?.[1];
       if (
         owner &&

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
+import { hiddenRuns } from './rendered-text.js';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { DefaultTreeAdapterTypes } from 'parse5';
 import {
@@ -8,7 +9,7 @@ import {
 } from './pdf-positioned-specifications.js';
 import { pdfVectorStructure } from './pdf-vector-structure.js';
 import { pdfSourceLayout, type PdfLayoutItem } from './pdf-layout-structure.js';
-import { referencePageText } from './pdf-geometry-encoding.js';
+import { referencePageText, REDACTED_PDF_RUN } from './pdf-geometry-encoding.js';
 import type {
   CapturedSource,
   DiagnosticCode,
@@ -365,6 +366,37 @@ export const extractPdfDocument = async (
             // retained geometry and source item links, never a fresh PDF parse.
             try {
               const operators = await page.getOperatorList();
+              const hidden = await hiddenRuns(pdf, page, operators.fnArray, positionedItems);
+              if (hidden.size) {
+                // Preserve the source locator, ordinal and geometric slot.
+                // Dropping a cell would shift a neighbour into its column.
+                // The original text stays recoverable in the immutable PDF.
+                const paths = new Set([...hidden].map((item) => item.location.path));
+                const marker = REDACTED_PDF_RUN;
+                for (let i = start; i < blocks.length; i++) {
+                  const block = blocks[i]!;
+                  if (!paths.has(block.locator.path)) continue;
+                  blocks[i] = { ...block, text: marker.slice(0, block.text.length) };
+                  if (imprint) imprint[imprint.length - blocks.length + i]![2] = blocks[i]!.text;
+                }
+                for (const list of [positionedItems, layoutItems]) {
+                  for (const item of list)
+                    if (paths.has(item.location.path))
+                      Object.assign(item, { text: marker.slice(0, item.text.length) });
+                }
+                diagnostics.push(
+                  toDiagnostic(
+                    'unverified_rendering',
+                    'Visible support unresolved for ' +
+                      hidden.size +
+                      ' runs on page ' +
+                      pageNumber +
+                      ' including ' +
+                      [...paths].slice(0, 8).join(', ') +
+                      '. Inspect the original for clipping, coverage or rendering failure.',
+                  ),
+                );
+              }
               const structure = pdfVectorStructure(
                 positionedItems,
                 operators,

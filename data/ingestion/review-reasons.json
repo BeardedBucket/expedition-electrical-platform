@@ -5,6 +5,8 @@
   "column": "Wrong table column",
   "heading": "Wrong section heading",
   "condition": "Operating condition",
+  "restriction": "Shared restriction or exception",
+  "source": "Publication source",
   "revision": "Publication revision",
   "applicability": "Applicability",
   "unavailable": "Missing or unreadable evidence"

@@ -7,7 +7,7 @@ from zipfile import ZipFile
 
 from owner_review import (
     BLIND_SECTIONS, BUILD_ROOTS, DATA, FREEZE, MANIFEST, MARKDOWN, SOURCE_GROUPS, ZIP,
-    build, digest, freeze_paths, json_bytes, verify,
+    deliver, read_transfer, build, digest, freeze_paths, json_bytes, verify,
 )
 
 
@@ -143,6 +143,29 @@ class OwnerReviewTest(unittest.TestCase):
 
     def verify(self):
         return verify(self.folder, (self.head, self.tree))
+
+    @patch('owner_review.checked_archive')
+    def test_unique_standalone_without_producer_or_previous_delivery(self, guard):
+        self.pack()
+        run, expected = self.folder.parent, (self.head, self.tree)
+        result = deliver(run.parent, run, expected, 'PR91-20270101-Inspection')
+        guard.assert_called_once_with(run.parent, run)
+        with self.assertRaises(FileExistsError):
+            deliver(run.parent, run, expected, 'PR91-20270101-Inspection')
+        with self.assertRaises(ValueError):
+            deliver(run.parent, run, expected, '../elsewhere')
+        self.assertEqual(len(list(self.folder.iterdir())), 2)
+        with tempfile.TemporaryDirectory() as workspace:
+            source = Path(result['transfer']['path'])
+            isolated = Path(workspace).resolve() / source.name
+            isolated.write_bytes(source.read_bytes())
+            self.folder.rename(run / 'hidden')
+            self.assertEqual(result['standalone'],read_transfer(isolated,expected)['standalone'])
+            with self.assertRaises(ValueError):
+                read_transfer(isolated,(self.head,'c'*40))
+            isolated.write_bytes(isolated.read_bytes()+b'changed')
+            with self.assertRaises(ValueError):
+                read_transfer(isolated,expected)
 
     def test_reopen_without_sources_and_check_both_link_forms(self):
         self.pack()
@@ -324,6 +347,8 @@ class OwnerReviewTest(unittest.TestCase):
 # The contributor and hosted packaging gate also owns the offline research
 # lifecycle. A clean reader package must never become an authority channel.
 def load_tests(loader, tests, pattern):
+    from test_benchmark import Benchmark
+    tests.addTests(loader.loadTestsFromTestCase(Benchmark))
     from test_recovery import RecoveryTest
     tests.addTests(loader.loadTestsFromTestCase(RecoveryTest))
     from test_reference_review import DependencyChecks

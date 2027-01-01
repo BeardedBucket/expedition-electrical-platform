@@ -4,12 +4,19 @@ import {
   type DocumentBlock,
 } from './production-contracts.js';
 import { publicationRequest, type Representation } from './publication-request.js';
-import { citedClasses, nominalBatteryClasses } from './battery-class-scope.js';
+import {
+  citedClasses,
+  nominalBatteryClasses,
+  directedPowerScope,
+  printedChargePair,
+} from './battery-class-scope.js';
+import { ownsNotice } from './publication-applicability.js';
 import { controllerRating, type ConsumerMeaning } from './consumer-rating-meaning.js';
 import type { ProductionIngestWorkflowResult as Prepared } from './production-ingest-workflow.js';
 import type { compileEngineeringEvidence } from './production-engineering-ratings.js';
 import { interpretationWitness, type LocalInterpretation } from './interpretation-replay.js';
 import type { evidenceIndex } from './product-evidence.js';
+import { visualPremises } from './evidence-premises.js';
 
 type Rating = ReturnType<typeof compileEngineeringEvidence>['ratings'][number];
 type Pending = ReturnType<typeof evidenceIndex>['pending_meanings'][number];
@@ -98,6 +105,18 @@ export function electricalOperand(text: string, model: string) {
     .replace(/\.$/, '')
     .split(/\s*[;|]\s*/);
   if (clauses.length === 1) {
+    const schedule = /^([a-z ]+?)\s*[:=]?\s*(\d.*)$/i.exec(clauses[0]!);
+    const pair = schedule && printedChargePair(schedule[1]!, schedule[2]);
+    if (pair) {
+      const meaning = controllerRating('charge_power_limit', pair.watts, pair.voltage);
+      if (meaning)
+        return {
+          meaning,
+          reading: pair.reading,
+          unit: 'W',
+          conditions: ['nominal battery ' + pair.voltage + ' V'],
+        };
+    }
     const scalar =
       /^([a-zA-Z -]+?)\s*[:=]\s*((\d+(?:\.\d+)?)(?:\s*(?:to|–|-)\s*(\d+(?:\.\d+)?))?\s*([AV]))$/.exec(
         clauses[0]!,
@@ -352,6 +371,7 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
                       conditions: f.conditions,
                     },
                     source: f.visual,
+                    ...(f.citations.length > 1 ? { citations: f.citations } : {}),
                     review: action.digest,
                   }),
                 },
@@ -419,6 +439,17 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
   const blocked = new Set<string>();
   const complete = progress.every((x) => x.status === 'complete');
   const ordered = [...rows.values()].sort((a, b) => order(a.id, b.id));
+  const visuals = ordered.flatMap((x) => (x.visual ? [x.visual] : []));
+  if (visuals.length) {
+    // Settle shared premises before collecting independent competitors. A
+    // suspended reading must neither grant a pass nor manufacture a conflict.
+    visualPremises(p, visuals, source);
+    for (const row of ordered) {
+      if (!row.visual?.disputes?.length) continue;
+      delete row.meaning;
+      row.reason = 'shared_evidence_disputed';
+    }
+  }
   // A disagreeing operand may be on an uncited page. Read the complete
   // retained index for competing literal rows, independent of packet order.
   const independent = p.document_extractions.flatMap((doc) =>
@@ -542,11 +573,23 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
         (i) => operand(i.meaning) === operand(m) && !same(i.meaning.value, m.value),
       );
       if (
-        publication?.publication_authority?.technical_restrictions.some((x) =>
-          /\b(?:charg(?:e|ing)|output|current|watts?|power|derat\w*)\b/i.test(
-            [x.text, x.continuation?.text].join(' '),
-          ),
-        )
+        publication?.publication_authority?.technical_restrictions.some((x) => {
+          const directive = [x.text, x.continuation?.text].join(' ');
+          const scope = directedPowerScope(directive);
+          if (scope)
+            return (
+              m.quantity === 'charge_power_limit' &&
+              ownsNotice(directive, p.intake.product_model, true) &&
+              !m.conditions.some(
+                (c) =>
+                  c.key === 'battery_voltage_v' &&
+                  c.unit === 'V' &&
+                  scope.nominal_v !== undefined &&
+                  c.value !== scope.nominal_v,
+              )
+            );
+          return /\b(?:charg(?:e|ing)|output|current|watts?|power|derat\w*)\b/i.test(directive);
+        })
       )
         diagnostic.reason = 'unresolved_publication_restriction';
       else if (!complete) diagnostic.reason = 'missing_companion_or_section';
@@ -651,7 +694,7 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
     leads,
     diagnostics,
     rejected: [] as { index: number; reason: string }[],
-    visuals: ordered.flatMap((x) => (x.visual ? [x.visual] : [])),
+    visuals,
     coverage: progress,
     withheld: [...blocked],
   };

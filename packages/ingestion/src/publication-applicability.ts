@@ -281,10 +281,14 @@ export function noticeClauses(quote: string) {
 export function noticeQuantity(text: string) {
   const load = /\b(?:discharge|discharging|load|accessor(?:y|ies))\b/i.test(text);
   const charging = /\bcharg(?:e|ing)\b/i.test(text);
-  if (/\bpower\b/i.test(text)) {
+  if (/\bpower\b|\d\s*(?:k?W|watts?)\b/i.test(text)) {
     // An input voltage can qualify output power. Only an input power
     // instruction is disjoint from the battery output.
-    if (!charging && (load || /\b(?:input|array|pv)\s+(?:rated\s+)?power\b/i.test(text))) return;
+    if (
+      !charging &&
+      (load || /\b(?:input|array|pv)\s+(?:rated\s+)?(?:power|limit|cap)\b/i.test(text))
+    )
+      return;
     return 'charge_power_limit';
   }
   if (load && /\bcurrent\b/i.test(text)) return 'rated_discharge_current';

@@ -620,6 +620,13 @@ describe('independent PDF layout production mechanisms', () => {
     const historical = await prepare(layout, 'engineering-ingestion-contract.v12');
     const voltage = (result: typeof current) =>
       result.qualified_facts.find((fact) => fact.metadata.source_label === 'DC output voltage');
+    const opaque = await prepare({ ...layout, blackBackground: true });
+    expect(voltage(opaque)).toBeUndefined();
+    expect(
+      opaque.document_extractions.some((d) =>
+        d.diagnostics?.some((x) => x.code === 'unverified_rendering'),
+      ),
+    ).toBe(true);
     expect(voltage(current)).toMatchObject({
       qualifier_version: '2.1.0',
       metadata: {

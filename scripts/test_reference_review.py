@@ -37,6 +37,159 @@ def pixels(*marks):
 
 
 class DependencyChecks(unittest.TestCase):
+    def test_one_heading_with_two_roles_and_mixed_restriction_in_both_orders(self):
+        rows=build()['rows']
+        for c in rows['current']['readings'].values():c['restrictions']=[]
+        for key in ['current','voltage']:
+            for c in rows[key]['readings'].values():
+                c['evidence'][0]['passage']+=' dry only'
+        for order in (rows,dict(reversed(rows.items()))):
+            self.assertIn('restriction',shared_premises(order)['current']['dependencies']['voltage'])
+        for key in ['current','voltage']:
+            for c in rows[key]['readings'].values():
+                c['evidence'][0]['passage']=c['literal']
+                c['conditions']=['40 C']
+                c['evidence'].append(dict(page=1,box=[.1,.2,.2,.04],passage='QX 40 C',locator=key))
+        links=shared_premises(rows)['current']['dependencies']['voltage']
+        self.assertTrue({'model','condition'}<=set(links))
+        self.assertNotIn('restriction',links)
+
+    def test_renderer_notices_need_exact_reproduction_and_disjoint_fonts(self):
+        from unittest.mock import patch
+        from reference_study import verify_renderer
+        catalog=b"Syntax Error: No display font for 'Example'\n"
+        with patch('reference_study.font_catalog_notices',return_value=catalog):
+            verify_renderer(b'',None)
+            verify_renderer(catalog,dict(fonts=['Different']))
+            for text,fonts in [(catalog,[]),(catalog,[None]),(catalog,['ABCDEF+Example-Bold']),
+                    (catalog+b'Syntax Error: Bad page', ['Different'])]:
+                with self.assertRaises(ValueError):verify_renderer(text,dict(fonts=fonts))
+
+    def test_named_tick_alignment_and_positive_independent_context(self):
+        from reference_regions import axis_site
+        voltage=claim('output','3.2',unit='V',evidence=[
+            dict(page=1,box=[.38,.3,.05,.06]),dict(page=1,box=[0,0,1,1])])
+        ticks=[dict(text=s,box=[x,y,.04,.03]) for s,x,y in
+               [('3.2',.1,.32),('1',.1,.46),('4',.38,.7),('12',.68,.7)]]
+        self.assertEqual(axis_site(voltage,ticks),ticks[0])
+        self.assertIsNone(axis_site(voltage,ticks[:-1]))
+        voltage['evidence'][0]['box'][0]=.15
+        self.assertIsNone(axis_site(voltage,ticks))
+        voltage['evidence']=voltage['evidence'][:1]
+        self.assertIsNone(axis_site(voltage,ticks))
+
+    def test_blank_notice_needs_paired_absence_and_no_distant_ink(self):
+        from reference_regions import page_status
+        note=dict(text='This sheet is deliberately blank.',box=[.35,.42,.3,.11])
+        info=dict(reports=dict(A=[],B=[]))
+        text=dict(spans=[note],unlocated=0,onlyText=True)
+        marked=3*(4*12+5)
+        self.assertEqual(page_status(info,raster(pixels(marked)),[note],text),'blank_notice_only')
+        self.assertNotEqual(page_status(info,raster(pixels(marked,0)),[note],text),'blank_notice_only')
+        self.assertNotEqual(page_status(info,raster(pixels(marked)),[note],dict(text,onlyText=False)),
+                            'blank_notice_only')
+        self.assertNotEqual(page_status({},raster(pixels(marked)),[note],text),'blank_notice_only')
+        self.assertEqual(page_status({},raster(pixels()),[],{}),'no_visible_support')
+        self.assertEqual(page_status({'no_marks':True},raster(pixels()),[],{}),'verified_blank')
+
+    def test_column_from_secondary_support_not_location_or_generic_label(self):
+        q=build()
+        rows=q['rows']
+        for key,y in [('current',.2),('voltage',.3),('temperature',.6)]:
+            for c in rows[key]['readings'].values():
+                c['evidence']=[dict(page=1,box=[.2,y,.2,.08],passage=c['literal'],locator='page 1')]
+                if key!='temperature':
+                    c['evidence'].append(dict(page=1,box=[.2,.1,.2,.08],passage='QX',locator=key))
+        shared_premises(rows)
+        self.assertEqual(set(rows['current']['dependencies']),{'voltage'})
+        self.assertIn('Shared owner',rows['current']['dependency_evidence']['voltage'][0])
+        self.assertEqual(assess(q,'column')['unresolved'],['voltage'])
+        self.assertEqual(assess(q,'source')['unresolved'],['voltage','temperature'])
+        self.assertFalse(assess(q,'condition')['unresolved'])
+        for c in rows['voltage']['readings'].values():
+            c['evidence'][1]['box']=[.52,.1,.2,.08]
+        shared_premises(rows)
+        self.assertFalse(assess(q,'column')['unresolved'])
+        # Even identical rectangles and labels cannot create an owner.
+        for c in rows['temperature']['readings'].values():
+            c['evidence'][0]['box']=[.2,.2,.2,.08]
+        shared_premises(rows)
+        self.assertFalse(assess(q,'column')['unresolved'])
+
+    def test_distant_restriction_is_scoped_to_the_named_rating(self):
+        q=build()
+        current=q['rows']['current']
+        limit=q['rows']['temperature']
+        for c in current['readings'].values():
+            c['evidence'][0]['passage']='5 A'
+            c['conditions']=['if R-62 applies']
+            c['evidence'].append(dict(page=2,box=[0,.01,1,.30],passage='R-62',locator='note'))
+        for c in limit['readings'].values():
+            c['concept']='R-62 charge temperature'
+        shared_premises(q['rows'])
+        for issue in ['condition','restriction']:
+            self.assertEqual(assess(q,issue)['unresolved'],['temperature'])
+        self.assertFalse(assess(q,'heading')['unresolved'])
+        self.assertFalse(assess(q,'measurement')['unresolved'])
+        # A second publication needs both a bound product identity and
+        # its own explicit witness. Repetition of a note number is insufficient.
+        limit.update(publication='b',binding=q['rows']['other']['binding'])
+        shared_premises(q['rows'])
+        self.assertFalse(assess(q,'condition')['unresolved'])
+        for r in (current,limit):r['binding']['identity'].update(manufacturer='Invented',part='AA')
+        for c in limit['readings'].values():c['evidence'][0]['passage']='QX R-62 40 C'
+        shared_premises(q['rows'])
+        self.assertEqual(assess(q,'condition')['unresolved'],['temperature'])
+        self.assertEqual(assess(q,'revision')['unresolved'],['voltage'])
+        self.assertFalse(assess(q,'condition',{'temperature':'Different drawing 12'})['unresolved'])
+
+    def test_blocked_decoy_conflict_and_named_omission_do_not_score(self):
+        def prepare(passage,spans,where=[.1,.1,.3,.2]):
+            q=build()
+            row=q['rows']['current']
+            q['rows']={'current':row}
+            for c in row['readings'].values():
+                c['evidence']=[dict(page=1,passage=passage,locator='p.1',box=where)]
+            q['surveys']={'a':dict(pages=[dict(spans=spans,unlocated=0),dict(spans=[],unlocated=0)])}
+            image=display_image(b'P6\n12 9\n255\n'+bytes(3*12*9))
+            screen_regions(q,lambda _:image)
+            return q
+        measurement=dict(box=[.15,.1,.2,.05],text='5 A')
+        restriction=dict(box=[.13,.18,.22,.03],text='Read exception K9 on page 2')
+        for cause,q in [
+                 ('literal_conflicts_with_cited_passage',prepare('8 A',[measurement])),
+                 ('value_located_outside_citation',prepare('5 A',[measurement],[.7,.7,.2,.1])),
+                 ('unaccounted_named_exception',prepare('5 A',[measurement,restriction]))]:
+            self.assertIn(cause,{h['cause'] for h in q['rows']['current']['quality_holds']})
+            self.assertFalse(assess(q,None)['assertions'])
+            self.assertEqual(assess(q,None)['unresolved'],['current'])
+        q=prepare('5 A',[measurement,dict(box=[.12,.17,.2,.05],text='If enclosed, limit to 3 A')],[0,0,1,1])
+        audit=q['diagnostics']['a']['region_audit']
+        self.assertEqual(len(assess(q,None)['assertions']),1)
+        self.assertEqual(assess(q,None)['decisions']['a-p1-scope']['status'],'sample_inspected')
+        self.assertEqual(q['diagnostics']['a']['workload']['required'],2)
+        self.assertNotIn('claimed',audit['bands'].values())
+        self.assertEqual([m['value'] for m in audit['semantic']['unclaimed']],['3'])
+        self.assertIsNone(audit['semantic']['complete'])
+
+    def test_bridge_and_gap_keep_relationship_but_empty_margin_never_qualifies(self):
+        for mark,flanks in [(True,True),(False,True),(False,False)]:
+            q=build()
+            c=q['rows']['current']
+            for reading in c['readings'].values():
+                reading.update(kind='relationship',literal='link',unit='',meaning='path')
+                reading['evidence'][0].update(box=[.42,.45,.16,.1])
+            # 12x9 synthetic image with faint neighbouring traces. An
+            # unrelated distant mark is present in every control.
+            points=[0]+([3*(4*12+5)] if mark else [])+([3*(4*12+4),3*(4*12+7)] if flanks else [])
+            screen_regions(q,lambda _:pixels(*points))
+            context=q['diagnostics']['a']['region_audit']['semantic']['contextual']
+            self.assertEqual(bool(context),flanks)
+            if flanks:
+                self.assertEqual(context[0]['centre_marks'],mark)
+                self.assertTrue(any('legend' in v for v in c['reasons']))
+            self.assertEqual(bool(c.get('quality_only')),not flanks)
+
     def test_orders_replacement_revision_and_recovery(self):
         q=build()
         self.assertEqual(len(assess(q,None)['assertions']),4)

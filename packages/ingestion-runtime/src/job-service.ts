@@ -6,8 +6,10 @@ import {
 } from '@expedition/engineering-core';
 import {
   factObservation,
+  authoredEvidenceDisputes,
   productScope,
   reconcilePublications,
+  currentPublicationInventory,
   reconciledEngineeringEvidence,
   type PublicationInventory,
   type ProductScope,
@@ -21,6 +23,7 @@ import {
   promoteProductionCandidate,
   extendsDiscovery,
   visualPage,
+  corroborateTable,
   validateVisualDecision,
   visualFactLocators,
   type VisualCase,
@@ -294,6 +297,7 @@ export interface IngestionJob {
     preparation_digest: string;
     packet: LocalInterpretation;
     packet_digest: string;
+    screening?: { id: string; result: NonNullable<VisualEvent['support']> }[];
   }[];
   publication_reviews?: readonly PublicationEvent[];
   /** Immutable selection used to reconstruct an approved authored candidate.
@@ -514,6 +518,10 @@ export function currentEngineeringRecord(
   // never a pruned inventory or an old cached list of selectable rows.
   for (const prior of record.evidence_reconciliation?.holds ?? []) retain(prior);
   for (const d of result.decisions) {
+    for (const m of d.members) {
+      if (m.source === 'approved' && m.id && (m.disputes?.length || m.stale_visual))
+        retain({ fact_id: m.id, reasons: ['scope_disputed'] });
+    }
     if (d.disposition !== 'withheld') continue;
     const first = d.members[0]!;
     // A disputed row omitted from a partial approval has no fact ID.
@@ -585,6 +593,18 @@ async function checkVisualPages(
     [...stamps].some((s) => !inspected.includes(s))
   )
     throw Error('Inspect the original pages and verify the highlighted evidence');
+  for (const item of items) {
+    if (!item.locator) continue;
+    const event = item.history.at(-1)!;
+    const support = await corroborateTable(p, item, event.correction);
+    if (
+      support &&
+      (support.state !== 'supported' ||
+        !event.support ||
+        artifactDigest(support) !== artifactDigest(event.support))
+    )
+      throw Error('Rendered table support has changed. Check the original and current reading.');
+  }
 }
 function visualScope(job: IngestionJob, record: Record<string, unknown>) {
   const locators = visualFactLocators(record);
@@ -631,12 +651,20 @@ export class IngestionJobService {
         throw new JobStoreConflictError(
           'Visual review is stale or closed. Reopen the current publication.',
         );
+      let support: VisualEvent['support'];
       try {
         validateVisualDecision(intent);
         const item = productReviewPlan(job.preparation, { replay }).interpretation?.visuals?.find(
           (v) => v.id === intent.id,
         );
         if (!item || !actor.trim()) throw Error('Missing bound visual finding or reviewer');
+        if (
+          intent.issue &&
+          Object.keys(intent.independent ?? {}).some(
+            (id) => !item.relatedByIssue?.[intent.issue!]?.includes(id),
+          )
+        )
+          throw Error('Independent support must identify a related reading');
         if (['confirm', 'correct'].includes(intent.action)) {
           if (item.problem) throw Error(item.problem);
           if (
@@ -650,7 +678,13 @@ export class IngestionJobService {
           )
             throw Error('Describe the actual correction');
           await this.requireCurrentAttribution([job.preparation]);
-          await checkVisualPages(job.preparation, [item], intent.inspected);
+          // A replacement is evaluated independently of the previous reading.
+          await checkVisualPages(
+            job.preparation,
+            [{ ...item, locator: undefined }],
+            intent.inspected,
+          );
+          support = await corroborateTable(job.preparation, item, intent.correction);
         }
       } catch (e) {
         throw new SemanticDecisionError(400, (e as Error).message);
@@ -658,6 +692,7 @@ export class IngestionJobService {
       const history = job.visual_reviews ?? [];
       const event = {
         ...intent,
+        ...(support ? { support } : {}),
         actor,
         time: this.timestamp(),
         previous: history.at(-1)?.digest ?? artifactDigest([]),
@@ -706,7 +741,17 @@ export class IngestionJobService {
           400,
           'No complete, independently grounded offer or question',
         );
+      // This receipt routes empty referrals away from human work. Positive
+      // screens have no authority. Reconstruct support independently after
+      // a decision and at admission, even on exact replay.
+      const screening: { id: string; result: NonNullable<VisualEvent['support']> }[] = [];
+      for (const row of report.visuals ?? []) {
+        if (row.problem) continue;
+        const result = await corroborateTable(job.preparation, row);
+        if (result && result.state !== 'supported') screening.push({ id: row.id, result });
+      }
       const entry = {
+        ...(screening.length ? { screening } : {}),
         base_version: version,
         preparation_digest: artifactDigest(job.preparation),
         packet,
@@ -1051,10 +1096,13 @@ export class IngestionJobService {
         related,
       );
       if (
-        review.result.decisions.some(
-          (d) =>
-            d.disposition === 'withheld' &&
-            d.members.some((m) => m.id && request.rating_ids.includes(m.id)),
+        review.result.decisions.some((d) =>
+          d.members.some(
+            (m) =>
+              (d.disposition === 'withheld' || m.disputes?.length) &&
+              m.id &&
+              request.rating_ids.includes(m.id),
+          ),
         )
       )
         throw new JobStoreConflictError(
@@ -1473,10 +1521,17 @@ export class IngestionJobService {
         ...(job.preparation_recovery_history ?? []),
       ]) {
         if (artifactDigest(productScope(entry.preparation)) === artifactDigest(product))
-          local.push(reconciledEngineeringEvidence(entry.preparation).inventory);
+          local.push(await currentPublicationInventory(entry.preparation));
       }
-      if (p && artifactDigest(productScope(p)) === artifactDigest(product))
-        local.push(reconciledEngineeringEvidence(p, activePassageReplay(job)).inventory);
+      if (p && artifactDigest(productScope(p)) === artifactDigest(product)) {
+        const inventory = await currentPublicationInventory(p, activePassageReplay(job));
+        const active = job.authored_draft_imports?.at(-1);
+        if (active && job.authored_fact_reviews?.length) {
+          const disputes = authoredEvidenceDisputes(active, job.authored_fact_reviews);
+          if (disputes.length) inventory.disputes = [...(inventory.disputes ?? []), ...disputes];
+        }
+        local.push(inventory);
+      }
       result.push(...local);
       // Bound the worker cache to 8.2 million serialized UTF-16 units
       // (32 jobs). A tuning budget only. Large records are recomputed.

@@ -1,6 +1,7 @@
 import type { QualifiedFactArtifact } from './production-contracts.js';
 import type { SourceRatingQualifiers } from './semantic-rules.js';
 import { parseExactUnitValue } from './units.js';
+import { printedChargePair } from './battery-class-scope.js';
 import { tolerance } from './engineering-rating-meaning.js';
 import { isDeclaredStc } from './pdf-note-ownership.js';
 import { panelQuantity } from './pdf-module-schedule.js';
@@ -377,12 +378,12 @@ export function scheduleRating(fact: QualifiedFactArtifact): Meaning | undefined
       /^rated dis/i.test(label) ? 'electrical.discharge_current_a' : 'electrical.charge_current_a',
       rated,
     );
-  const pvPower = /^(\d+(?:\.\d+)?\s*W)\s*\/\s*(\d+(?:\.\d+)?)\s*V$/i.exec(raw);
-  if (electrical && /^pv rated charge power$/i.test(label) && pvPower && Number(pvPower[2]) > 0)
+  const pvPower = printedChargePair(label, raw);
+  if (electrical && pvPower)
     return scalar(
       'electrical.rated_power_w',
-      { ...rated, battery_voltage_v: Number(pvPower[2]) },
-      pvPower[1],
+      { ...rated, battery_voltage_v: pvPower.voltage },
+      pvPower.reading,
     );
   if (/^max\.? pv open circuit voltage$/i.test(label))
     return scalar('electrical.input_voltage_v', { direction: 'input', ...maximum });

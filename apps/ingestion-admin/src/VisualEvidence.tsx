@@ -3,6 +3,7 @@ import type { VisualPage, VisualCase, VisualDecision } from '@expedition/ingesti
 import { OperatorApiError, visualApi, type OperatorJobDetail } from './api.js';
 import { checkedPage, DecisionEffect, decisionName } from './SpecificationReview.js';
 import { quantityName } from './ConsumerEvidence.js';
+import reviewReasons from '../../../data/ingestion/review-reasons.json';
 type Props = {
   job: string;
   items: VisualCase[];
@@ -39,6 +40,7 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
     ? v.regions.filter((r) => r && Array.isArray(r.box) && r.box.length === 4)
     : [];
   const [target, setTarget] = useState({ capture: item.capture, page: regions[0]?.page ?? 1 });
+  const [comparison, setComparison] = useState<VisualCase>();
   const [page, setPage] = useState<VisualPage>(),
     [error, setError] = useState('');
   const [zoom, setZoom] = useState(100),
@@ -47,6 +49,8 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
   const [ack, setAck] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [action, setAction] = useState<VisualDecision['action'] | ''>('');
+  const [issue, setIssue] = useState<keyof typeof reviewReasons | ''>('');
+  const [exceptions, setExceptions] = useState<Record<string, string>>({});
   const [uncertain, setUncertain] = useState(false);
   const [reason, setReason] = useState(''),
     [busy, setBusy] = useState(false);
@@ -55,7 +59,9 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
     [unit, setUnit] = useState(original.unit),
     [conditions, setConditions] = useState(original.conditions.join('\n'));
   const verify = !!onInspection;
-  const editable = !verify && !!onSaved && !!version;
+  const screen = item.history.at(-1)?.support ?? item.screening;
+  const disposed = screen?.state === 'empty' || screen?.state === 'unavailable';
+  const editable = !verify && !!onSaved && !!version && !disposed;
   const required = [
     ...new Set(
       (verify ? items.flatMap((t) => t.finding.visual.regions ?? []).filter(Boolean) : regions).map(
@@ -65,6 +71,14 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
   ];
   const all = required.length > 0 && required.every((k) => !!seen[k]);
   const inspecting = action === 'confirm' || action === 'correct';
+  const negative = action === 'hold' || action === 'reject';
+  const peers = negative && issue ? (item.relatedByIssue?.[issue] ?? []) : [];
+  const independent = Object.fromEntries(
+    peers.flatMap((id) => {
+      const note = exceptions[id]?.trim();
+      return note ? [[id, note]] : [];
+    }),
+  );
   const edited = {
     literal,
     unit,
@@ -85,8 +99,9 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
     setAck(false);
     onInspection?.([]);
   };
-  const go = (capture: string, n: number) => {
+  const go = (capture: string, n: number, peer?: VisualCase) => {
     if (busy || uncertain) return;
+    setComparison(peer);
     setTarget({ capture, page: n });
     setPage(undefined);
     setLoaded(false);
@@ -121,6 +136,8 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
     const a = row.finding;
     setIndex(i);
     setAction('');
+    setIssue('');
+    setExceptions({});
     setReason('');
     const prior = row.history.at(-1)?.correction ?? a;
     setLiteral(prior.literal);
@@ -140,6 +157,7 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
           id: item.id,
           expected_job_version: version,
           rationale: reason.trim(),
+          ...(negative && issue ? { issue, independent } : {}),
           ...(inspecting ? { inspected: required.map((k) => seen[k]!) } : {}),
           ...(action === 'correct'
             ? {
@@ -292,7 +310,7 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
                 />
                 {loaded &&
                   !clean &&
-                  regions.map(
+                  (comparison?.finding.visual.regions ?? regions).map(
                     (r, i) =>
                       r.page === visible.page &&
                       r.capture === visible.capture && (
@@ -321,6 +339,12 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
             )}
           </div>
           <nav aria-label="Related visual evidence">
+            {comparison && (
+              <p role="status">
+                Highlighting {quantityName(comparison.finding.concept)} for comparison. Choose a
+                citation below to return to the current reading.
+              </p>
+            )}
             {regions.map((r, i) => (
               <button type="button" key={i} onClick={() => go(r.capture, r.page)}>
                 {i + 1}. {r.figure} · {r.role} · p{r.page}
@@ -380,6 +404,22 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
               'Check the complete source, model column, legends and later restrictions.'}
           </p>
           {item.problem && <p role="alert">{item.problem}</p>}
+          {screen && (disposed || item.history.length > 0) && (
+            <p role="status">
+              {screen.reason}{' '}
+              {disposed ? 'Recorded automatically for quality review. No decision required.' : ''}
+            </p>
+          )}
+          {item.disputes?.map((d) => {
+            const row = items.find((x) => x.id === d.id);
+            return (
+              <p key={d.id} role="status">
+                Engineering use on hold · {reviewReasons[d.issue]} disputed for{' '}
+                {row ? quantityName(row.finding.concept) : d.id}. This reading can be saved. Its use
+                depends on resolving the shared evidence.
+              </p>
+            );
+          })}
           {item.history.map((e, i) => (
             <p key={e.digest}>
               <strong>
@@ -390,6 +430,13 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
               · {e.actor} · {e.time}
               <br />
               {e.rationale}
+              {e.issue && <> · {reviewReasons[e.issue]}</>}
+              {Object.entries(e.independent ?? {}).map(([id, note]) => (
+                <span key={id}>
+                  {' '}
+                  · Separate support for {id} · {note}
+                </span>
+              ))}
             </p>
           ))}
           {item.meaning && (
@@ -413,6 +460,8 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
                   disabled={busy}
                   onChange={(e) => {
                     setAction(e.target.value as typeof action);
+                    setIssue('');
+                    setExceptions({});
                     reset();
                   }}
                 >
@@ -423,6 +472,73 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
                   <option value="hold">Unable to determine</option>
                 </select>
               </label>
+              {negative && (
+                <label>
+                  What is in doubt? (required)
+                  <select
+                    value={issue}
+                    disabled={busy || uncertain}
+                    onChange={(e) => {
+                      setIssue(e.target.value as typeof issue);
+                      setExceptions({});
+                    }}
+                  >
+                    <option value="">Choose a reason</option>
+                    {Object.entries(reviewReasons).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {peers.length > 0 && (
+                <div>
+                  <strong>These readings share the disputed evidence</strong>
+                  <p>
+                    Saving suspends their engineering use. Existing decisions remain saved. Identify
+                    separate support only if a reading is independent.
+                  </p>
+                  {peers.map((id) => {
+                    const visual = items.find((x) => x.id === id);
+                    const rating = item.relatedRatings?.find((x) => x.id === id);
+                    const prior = visual?.history.at(-1);
+                    const value = prior?.correction ?? visual?.finding;
+                    return (
+                      <details key={id}>
+                        <summary>
+                          {quantityName(visual?.finding.concept ?? rating?.quantity ?? id)} ·{' '}
+                          {value ? value.literal + ' ' + value.unit : rating?.literal} ·{' '}
+                          {prior
+                            ? decisionName(prior.action)
+                            : rating
+                              ? 'Automatic proposal'
+                              : 'Open'}
+                        </summary>
+                        {value && <p>{value.conditions.join(' · ') || 'No conditions proposed'}</p>}
+                        {rating && <p>{rating.locator}</p>}
+                        {visual?.finding.visual.regions?.map((region, i) => (
+                          <button
+                            type="button"
+                            key={i}
+                            onClick={() => go(region.capture, region.page, visual)}
+                          >
+                            {region.figure} · {region.role} · p{region.page}
+                          </button>
+                        ))}
+                        <label>
+                          Independent passage and explanation, if applicable
+                          <textarea
+                            value={exceptions[id] ?? ''}
+                            disabled={busy || uncertain}
+                            onChange={(e) => setExceptions({ ...exceptions, [id]: e.target.value })}
+                          />
+                        </label>
+                      </details>
+                    );
+                  })}
+                </div>
+              )}
               {action === 'correct' && (
                 <fieldset onChange={reset}>
                   <legend>Corrected reading</legend>
@@ -465,7 +581,7 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
             <label>
               <input
                 type="checkbox"
-                disabled={!all || !visible || !loaded || !!item.problem}
+                disabled={!all || !visible || !loaded || !!item.problem || !!comparison}
                 checked={ack}
                 onChange={(e) => {
                   setAck(e.target.checked);
@@ -483,6 +599,7 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
               disabled={
                 !version ||
                 !action ||
+                (negative && !issue) ||
                 busy ||
                 uncertain ||
                 (action !== 'hold' && (!visible || !loaded || !all)) ||
@@ -495,15 +612,20 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
             </button>
           )}
           {error && <p role="alert">{error}</p>}
-          <p>
-            When the indicated model, region or figure is wrong, reject or hold it for a new
-            nomination. A correction changes the reading only.
-          </p>
-          <p>
-            Save before switching findings. Reopen this job to review or revise saved readings.
-            Product approval is a later, separate decision. The software checks the admitted content
-            against that exact approval.
-          </p>
+          {!disposed && (
+            <>
+              {' '}
+              <p>
+                When the indicated model, region or figure is wrong, reject or hold it for a new
+                nomination. A correction changes the reading only.
+              </p>
+              <p>
+                Save before switching findings. Reopen this job to review or revise saved readings.
+                Product approval is a later, separate decision. The software checks the admitted
+                content against that exact approval.
+              </p>
+            </>
+          )}
         </aside>
       </div>
     </section>

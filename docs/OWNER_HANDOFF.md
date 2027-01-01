@@ -206,3 +206,18 @@ For changes to current evidence include both original and current decision IDs, 
 ## Interaction evidence at continuation
 
 Carry the [interaction register](OPERATOR_READINESS.md#interaction-reuse), scope of prior acceptance, changed actions, automated receipts, missing human checks and evidence dependencies into continuation. Distinguish technical stops, quality sampling and actual review. Preserve closed sessions, unknown effort and the limits of first submitted action evidence. Never infer live authority from fictional practice.
+
+## One transfer per assignment
+
+This rule applies to all workers, including Cloud, Windows and independent inspection. Supply one self-contained ZIP for each recipient and assignment. Include PR, date, purpose, short revision and a run identifier or digest in the filename. Do not select a previous delivery by download name or timestamp. Bind predecessor evidence to the manifest by hash or supply a verified equivalent. Separate instructions for the current recipient from historical assignments. Check every required relative reference. Keep sensitive working inputs private under the scoped inspection and licensing rules.
+
+For a standard delivery use the verified internal pair unchanged and run the following from the checkout with the expected full head and tree.
+
+```powershell
+python -B scripts/owner_review.py deliver $run --label PR91-20270101-Visual --head $head --tree $tree
+python -B scripts/owner_review.py read-transfer $transfer --head $head --tree $tree
+```
+
+Use the actual assignment number, date and purpose. The exclusive copy lives beside the private handoff directory. Readback in a fresh empty directory reconstructs the matching Markdown from the copied ZIP and requires no original files. Inspect the pair independently as well. Give the recipient the unique attachment link first and one copyable instruction. The private pair links, exact folder, byte counts, SHA-256 values and verification totals remain the local audit receipt. Do not add another public copy for a second destination of the same assignment.
+
+When multiple independent inputs are necessary, package them under distinct directories in a single verified wrapper outside the pair. Include a start note, authoritative work order, exact content identities, internal manifests and path-safe readback instructions. Retain the complete inbound transfer and both levels of evidence in private storage, check hashes, members, scopes and source revisions before execution, then tell the owner when the download can be discarded. Preserve original failures and active dependencies. Retention or removal requires the existing scoped authority. A transfer grants no new execution, spending or disclosure rights.

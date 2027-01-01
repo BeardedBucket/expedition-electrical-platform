@@ -398,6 +398,7 @@ const labels: Record<string, string> = {
   rejected: 'Rejected',
   unresolved: 'Unresolved',
   sample_inspected: 'Sample checked',
+  automatic_absence: 'Blank notice · no assertion',
 };
 const text = (v: string) => labels[v] ?? v.replaceAll('_', ' ');
 function Rating({ claim }: { claim: Row['value'] }) {
@@ -538,8 +539,8 @@ export function StudyResults({
             ))}
             {!!active.quality?.length && (
               <p>
-                No visible support at the cited location. Check the page mapping and reader output
-                before using this statement.
+                Check the cited region, exact part and applicable exceptions. The reading is held
+                until its supporting evidence is resolved.
               </p>
             )}
             <p>{active.reason ? 'Reason or note · ' + active.reason : ''}</p>

@@ -201,3 +201,9 @@ Risk-Based Acceptance, Reusable Interaction Verification and Resource Efficiency
 | Accepted reference | Follow the link to the original request and compare its retained versions. | Only a matching reference can be used after discovery seals. It grants no product authority. |
 
 Follow [Related Evidence Consistency and Meaningful Evidence Review and Automated Empty-Region Disposition](ARCHITECTURE.md#review-integrity). Use a structured reason for rejection or uncertainty with optional explanation. Preserve the earlier accepted contextual help and visible boundaries around the white document. Explain why a field is locked and which changes can be saved before the person begins editing. Never select an answer on their behalf.
+
+## Consequential retest scope
+
+Preserve closed fictional assessment results for unchanged navigation, contextual help, inspection and submission. Target only the optional entry, exact eligibility and return to ingestion, related evidence previews and exceptions, recovery of held work, separate research and product decisions, [offline comparison administration](BENCHMARK.md) and inert disclosure and spending explanations. Verify that the operator can distinguish simulated activity, remaining authority, quality exceptions and approved technical scope. Use the actual built screens, preserve genuine participant observations separately, and wait for an authorized participant exercise. A scripted browser result supplies no human decision. Require real approved scope before live use.
+
+Keep technical evidence issues recoverable. Explain a shared consequence before action. Do not offer a decision on a verified blank. An unavailable cell means no stated value. Keep failed rendering, uncertain context, actual prohibitions and exceeded ratings distinguishable. Use the existing neutral compact help treatment. Give the operator the full retained sheet and each relevant secondary reference.

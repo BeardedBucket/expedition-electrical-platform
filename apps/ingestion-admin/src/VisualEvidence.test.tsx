@@ -157,13 +157,57 @@ it('distinguishes a disputed interpretation from an uncertain reading and requir
   decision('reject');
   expect(save()).toBeDisabled();
   decision('hold');
+  expect(save()).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(/What is in doubt/), { target: { value: 'unavailable' } });
   expect(save()).toBeEnabled();
   fireEvent.click(save());
   await waitFor(() =>
     expect(visualApi.decide).toHaveBeenCalledWith(
       'test',
-      expect.objectContaining({ action: 'hold', rationale: '' }),
+      expect.objectContaining({ action: 'hold', rationale: '', issue: 'unavailable' }),
     ),
   );
   expect(vi.mocked(visualApi.decide).mock.calls[0][1]).not.toHaveProperty('correction');
+});
+it('previews shared consequences and clears independent exceptions on a change to a local dispute', async () => {
+  render(
+    <VisualEvidence
+      job="test"
+      version="1"
+      items={[
+        {
+          ...item,
+          relatedByIssue: { column: ['automatic'] },
+          relatedRatings: [
+            {
+              id: 'automatic',
+              quantity: 'rated_charge_current',
+              literal: '28 A',
+              locator: '/pdf/page/1/text/22',
+            },
+          ],
+        },
+      ]}
+      onSaved={vi.fn()}
+    />,
+  );
+  await open();
+  decision('hold');
+  const reason = screen.getByLabelText(/What is in doubt/);
+  fireEvent.change(reason, { target: { value: 'column' } });
+  expect(screen.getByText(/28 A/)).toBeVisible();
+  fireEvent.click(screen.getByText(/28 A/));
+  fireEvent.change(screen.getByLabelText(/Independent passage/), {
+    target: { value: 'Additional label on page 2' },
+  });
+  expect(visualApi.decide).not.toHaveBeenCalled();
+  fireEvent.change(reason, { target: { value: 'measurement' } });
+  expect(screen.queryByText(/28 A/)).toBeNull();
+  fireEvent.click(save());
+  await waitFor(() =>
+    expect(visualApi.decide).toHaveBeenCalledWith(
+      'test',
+      expect.objectContaining({ action: 'hold', issue: 'measurement', independent: {} }),
+    ),
+  );
 });

@@ -500,3 +500,9 @@ Exercise the [current publication contract](ARCHITECTURE.md#current-publication-
 ## Review dependency regression
 
 Carry [review integrity](ARCHITECTURE.md#review-integrity) and [interaction reuse](OPERATOR_READINESS.md#interaction-reuse) through interpretation, selection, admission, verification, scoring and continuation. Identify the shared evidence, affected decision, operator-visible consequence, independent support and unaffected controls. Recompute from the durable action sequence. Treat quality checks, volunteer decisions, exact approval, technical readback and operational credit separately.
+
+## Visual integrity checks
+
+Apply [rendered support and shared premises](ARCHITECTURE.md#rendered-support-and-shared-premises) across every evidence route. Inspect visible glyph contribution, exact printed scope, repeated support and remote notes before granting use. Exercise adjacent, covered and reordered headings, explicit missing values, faint connections and negative space. Recompute shared and local disputes in either order, with selective withdrawal, restoration, stale history and unaffected capabilities. Account for the first lost premise by stable ID, numerical inputs and authority. Separate a pre-installation stop from installed results.
+
+Use the [benchmark contract](BENCHMARK.md) only on exposed material with sealed simulated responses until a new exact grant. Distinguish corroboration from completeness, empirical effort from estimates and the financial maximum from an expected workload. Keep the existing scoring and discovery freeze separate. Include one independently verified [recipient transfer](OWNER_HANDOFF.md#one-transfer-per-assignment) with current evidence and exact continuation.

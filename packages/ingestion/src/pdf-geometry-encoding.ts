@@ -66,3 +66,7 @@ export function readGeometry(document: DocumentExtractionArtifact, block: Docume
   }
   return { ...rest, items: expanded };
 }
+
+// Preserve a slot without assigning text to it. U+FFFC designates an
+// opaque object, including when already present in malformed source text.
+export const REDACTED_PDF_RUN = '\uFFFC';

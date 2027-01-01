@@ -36,6 +36,8 @@ import { DETAILED_RATING_ROW } from './model-column-qualification.js';
 import { declaredStc } from './pdf-note-ownership.js';
 import { sharedModuleReference } from './pdf-module-schedule.js';
 import { dcSideWitness } from './publication-binding-review.js';
+import { preparedRatingFactId } from './evidence-premises.js';
+export { preparedRatingFactId } from './evidence-premises.js';
 
 type ReviewScope = NonNullable<ConsumerMeaning['review']>;
 const reviewQuestions: Record<ReviewScope, string> = {
@@ -79,17 +81,17 @@ export function reconciledEngineeringEvidence(
     ? reconcileInterpretation(preparation, evidence.ratings, replay)
     : undefined;
   const all = evidence.ratings.concat(packet?.additional ?? []);
-  const inventory = publicationInventory(preparation, all, packet?.withheld);
+  const inventory = publicationInventory(preparation, all, packet?.withheld, packet?.visuals);
   const result = reconcilePublications([inventory, ...related]);
   const held = new Set(packet?.withheld ?? []);
   for (const decision of result.decisions)
-    if (decision.disposition === 'withheld')
-      for (const member of decision.members)
-        if (
-          member.id &&
-          inventory.observations.some((r) => r.point === member.point && member.id === r.id)
-        )
-          held.add(member.id);
+    for (const member of decision.members)
+      if (
+        (decision.disposition === 'withheld' || member.disputes?.length) &&
+        member.id &&
+        inventory.observations.some((r) => r.point === member.point && member.id === r.id)
+      )
+        held.add(member.id);
   const ratings = all.filter((r) => !held.has(r.id));
   const missing = result.exceptions.filter((e) => e.reason === 'missing_companion');
   const reconciliation = packet && {
@@ -702,11 +704,6 @@ function moduleReference(
 }
 
 // The same prepared row can yield several distinct engineering quantities.
-// Reopening a partial selection must identify each by the original row and
-// quantity, never by a coincident number, unit or sibling model.
-export const preparedRatingFactId = (fact: string, quantity: string) =>
-  'prepared-rating.' + artifactDigest({ fact, quantity }).slice(7, 31);
-
 /** Copies only production-owned values/conditions into the existing authored
  * contract. The caller answers the exact printed scope question and uses the
  * normal fact review, admission and separate engineering verification steps. */

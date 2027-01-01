@@ -177,7 +177,7 @@ class ReferenceInventoryTest(unittest.TestCase):
     def test_review_reasons_bound_to_choice_and_contract(self):
         q,review=self.filled()
         key=next(k for k,row in q['rows'].items() if row['claim'])
-        self.assertEqual(q['decision_contract'],'maintainer.v3')
+        self.assertEqual(q['decision_contract'],'maintainer.v4')
         q['decision_contract']='maintainer.v2'
         review['queue']=hash_of(q)
         old=dict(q,decision_contract='maintainer.v1')
@@ -328,8 +328,11 @@ class ReferenceInventoryTest(unittest.TestCase):
         self.assertEqual(restored['rejected'],[])
         self.assertEqual(q['rows'][disputed]['readings']['B0'],sibling)
 
-    def test_service_binds_exact_pages_reopens_final_and_rejects_damaged_evidence(self):
+    @patch('reference_study.source_survey')
+    def test_service_binds_exact_pages_reopens_final_and_rejects_damaged_evidence(self,survey):
         q,review=self.filled()
+        survey.return_value=dict(source=self.binding['sha256'],version='test',
+                                 pages=[dict(spans=[],unlocated=0)])
         from reference_regions import display_image
         ppm=b'P6\n8 8\n255\n'+bytes(8*8*3)
         png=display_image(ppm)
@@ -340,6 +343,9 @@ class ReferenceInventoryTest(unittest.TestCase):
             run.return_value.stderr=b""
             display=execute(self.root,self.pin,'queue',{})
         queue=get(self.root/'queue.json')
+        with patch('reference_study.subprocess.run',side_effect=AssertionError('Re-rendered review')):
+            self.assertEqual(display,execute(self.root,self.pin,'queue',{}))
+        self.assertEqual(survey.call_count,1)
         self.assertEqual(display['queue'],hash_of(queue))
         self.assertEqual(queue['rendered_pages'],{'1-1.png':digest(png)})
         self.assertEqual(queue['rendered'],hash_of(queue['rendered_pages']))
@@ -376,6 +382,11 @@ class ReferenceInventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Stale review'):
             execute(self.root,self.pin,'accept',dict(review=review,reference=rejected['reference']))
         preview=execute(self.root,self.pin,'review',dict(review=review))
+        before=survey.return_value
+        survey.return_value=dict(before,version='changed')
+        with self.assertRaisesRegex(ValueError,'Stale evidence'):
+            execute(self.root,self.pin,'accept',dict(review=review,reference=preview['reference']))
+        survey.return_value=before
         accepted=execute(self.root,self.pin,'accept',dict(review=review,reference=preview['reference']))
         self.assertEqual(accepted,preview)
         self.assertEqual((accepted['held'],accepted['rejected'],accepted['assertions']),(0,0,1))

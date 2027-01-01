@@ -1,8 +1,15 @@
 // @vitest-environment node
+import { controllerLayoutPdf } from './fixtures/controller-layout-pdf.js';
+import {
+  recordProof,
+  verifyObservations,
+  type Observation,
+} from '../../../scripts/architecture-proof.js';
 import { beforeAll, it, expect } from 'vitest';
 import { visualManual, visualNominations } from './fixtures/visual-publication.js';
 import {
   artifactDigest,
+  corroborateTable,
   prepareProductionIngestReview,
   expectedPublications,
   documentReplay,
@@ -15,8 +22,7 @@ import {
   type ProductionIngestWorkflowResult,
 } from '../src/index.js';
 
-async function prepare(rotate = 0) {
-  const source = visualManual(rotate);
+async function prepare(rotate = 0, source = visualManual(rotate)) {
   const p = await prepareProductionIngestReview({
     preparation_revision: 'engineering-ingestion-contract.v24',
     intake: {
@@ -174,13 +180,28 @@ function fictionalEvent(input: ReturnType<typeof documentReplay>, id: string): V
   };
   return { ...e, digest: artifactDigest(e) };
 }
-it('withholds a late conflict and invalidates consent for a changed nomination', () => {
+it('withholds a late conflict and invalidates consent for a changed nomination', async () => {
   const f = visualNominations(cap)[0]!;
   f.literal = '960';
   const { input, items, reply } = testView([f]);
   const event = fictionalEvent(input, items[0]!.id);
   expect(() => validateVisualHistory([{ ...event, actor: 'changed' }])).toThrow();
-  const active = productReviewPlan(p, { replay: { ...input, visual_reviews: [event] } });
+  expect(
+    productReviewPlan(p, { replay: { ...input, visual_reviews: [event] } }).interpretation!
+      .incremental,
+  ).toEqual([]);
+  const supported = async (e: VisualEvent, item: (typeof items)[number]) => {
+    const { digest, ...rest } = e;
+    expect(digest).toBe(artifactDigest(rest));
+    rest.inspected = [];
+    for (const page of new Set(item.finding.visual.regions.map((r) => r.page)))
+      rest.inspected.push((await visualPage(p, cap, page)).stamp);
+    const support = await corroborateTable(p, item);
+    expect(support?.state).toBe('supported');
+    return { ...rest, support, digest: artifactDigest({ ...rest, support }) };
+  };
+  const checked = await supported(event, items[0]!);
+  const active = productReviewPlan(p, { replay: { ...input, visual_reviews: [checked] } });
   expect(active.interpretation!.incremental).toHaveLength(1);
   const conflict = structuredClone(f);
   conflict.kind = 'restriction';
@@ -189,7 +210,7 @@ it('withholds a late conflict and invalidates consent for a changed nomination',
     reply,
     { ...reply, revision: 1, previous: artifactDigest(reply), findings: [f, conflict] },
   ]);
-  const after = productReviewPlan(p, { replay: { ...revised, visual_reviews: [event] } });
+  const after = productReviewPlan(p, { replay: { ...revised, visual_reviews: [checked] } });
   expect(after.interpretation!.incremental).toHaveLength(0);
   expect(after.groups.flatMap((g) => g.ratings).map((v) => v.value)).toEqual(
     expect.arrayContaining([390, 780, 30]),
@@ -198,7 +219,17 @@ it('withholds a late conflict and invalidates consent for a changed nomination',
     revised,
     after.interpretation!.visuals!.find((v) => v.finding.kind === 'assertion')!.id,
   );
-  const contested = productReviewPlan(p, { replay: { ...revised, visual_reviews: [amended] } });
+  const contested = productReviewPlan(p, {
+    replay: {
+      ...revised,
+      visual_reviews: [
+        await supported(
+          amended,
+          after.interpretation!.visuals!.find((v) => v.id === amended.id)!,
+        ),
+      ],
+    },
+  });
   expect(contested.interpretation!.incremental).toEqual([]);
   expect(
     contested.interpretation!.diagnostics!.some((r) => r.reason === 'applicability_contested'),
@@ -256,3 +287,69 @@ it('rejects a restriction context borrowed from another edition', async () => {
   };
   expect(testView([f], combined).items[0]!.problem).toBeUndefined();
 });
+
+// A display-only partial cover must not move another printed operating
+// class into the missing slot, or disable the independent schedule.
+it('checks actual page contributions and exact reviewed readings [renderedsupport]', async ({
+  task,
+}) => {
+  const rows: Observation[] = [];
+  for (const [id, painting] of [
+    ['plain', ''],
+    ['covered', 'q 1 g 275 516 50 17 re f Q'],
+    ['clipped', 'clip'],
+    ['invisible', 'hide'],
+  ] as const) {
+    const source = controllerLayoutPdf('equal-outputs', { display: painting });
+    const ready = await prepare(0, source);
+    const ratings = productReviewPlan(ready).groups.flatMap((g) => g.ratings.map((r) => r.value));
+    expect(ratings).toEqual(expect.arrayContaining([780, 30]));
+    rows.push({
+      scenario: 'schedule',
+      id,
+      result: ratings.includes(390),
+      evidence: [source.content_hash, JSON.stringify(ratings)],
+    });
+  }
+  const f = visualNominations(cap)[0]!;
+  const { items } = testView([f]);
+  for (const [id, alter] of Object.entries({
+    error: { literal: '1190' },
+    corrected: { literal: '960' },
+    class: { literal: '960', conditions: ['nominal battery 24 V'] },
+    wrongUnit: { literal: '960', unit: 'A' },
+    adjacent: { literal: '1190' },
+    margin: { literal: '960' },
+    missingNotes: { literal: '960' },
+    unrelated: { literal: '960' },
+  })) {
+    const item = structuredClone(items[0]!);
+    const regions = item.finding.visual.regions;
+    if (id === 'adjacent') {
+      regions[0]!.box = [0.71, 0.37, 0.22, 0.18];
+      regions[1]!.box = [0.71, 0.22, 0.22, 0.14];
+    }
+    if (id === 'margin') regions[0]!.box = [0.72, 0.94, 0.12, 0.04];
+    if (id === 'missingNotes') regions.pop();
+    if (id === 'unrelated') regions.at(-1)!.box = [0.02, 0.7, 0.96, 0.1];
+    const support = await corroborateTable(p, item, {
+      unit: 'W',
+      conditions: ['nominal battery 48 V'],
+      ...alter,
+    });
+    rows.push({
+      scenario: 'raster',
+      id,
+      result: support?.state,
+      evidence: [cap, support!.binding],
+    });
+  }
+  expect(() => verifyObservations('renderedsupport', rows.slice(1))).toThrow();
+  expect(() =>
+    verifyObservations(
+      'renderedsupport',
+      rows.map((r) => ({ ...r, result: true })),
+    ),
+  ).toThrow();
+  recordProof(task, 'renderedsupport', rows);
+}, 30000);

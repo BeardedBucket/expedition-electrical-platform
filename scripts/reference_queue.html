@@ -513,6 +513,7 @@
         </article>
       </main>
       <details id="audit"><summary id="counts"></summary></details>
+      <details id="coverageAudit"><summary>Coverage and source checks</summary></details>
     </div>
     <dialog id="inspect" aria-labelledby="inspectTitle">
       <header>
@@ -557,7 +558,7 @@
         )
           return;
         const { queue, digest } = JSON.parse(el('payload').textContent);
-        ensure(queue.decision_contract === 'maintainer.v3' && /^[a-f0-9]{64}$/.test(digest));
+        ensure(queue.decision_contract === 'maintainer.v4' && /^[a-f0-9]{64}$/.test(digest));
         const rows = queue.rows,
           keys = Object.keys(rows).filter((k) => rows[k].reasons.length);
         const labels = {
@@ -597,6 +598,8 @@
         const selection = () => document.querySelector('[name=option]:checked')?.value ?? null;
         const selected = () =>
           current().alternatives ? current().alternatives[selection()] : current().claim;
+        const contradictory = (row) =>
+          row.alternatives ? row.contradictory_choices.includes(selection()) : row.contradiction;
         const decision = () => document.querySelector('[name=action]:checked')?.value;
         function message(text, saved = false) {
           el('msg').textContent = text;
@@ -791,12 +794,41 @@
             add(el('citations'), 'blockquote', e.passage);
           }
         }
+        function sourceChecks() {
+          const area=el('coverageAudit');
+          add(area,'p','These checks look for possible omissions. A page visit, a marked region or agreement between readers cannot establish complete recovery.');
+          for (const [publication,diagnostic] of Object.entries(queue.diagnostics)) {
+            const {withheld,semantic}=diagnostic.region_audit;
+            const binding=queue.publications[publication];
+            const section=details(area,binding.identity.model+' · '+binding.pages+' pages');
+            add(section,'p',semantic.unclaimed.length+' unmatched number sites, including possible labels and axis ticks. '+withheld.length+' readings with a failed source check.');
+            for (const key of withheld) {
+              const row=rows[key];
+              const entry=details(section,row.claim?title(row.claim):'Page '+row.page);
+              for (const reason of new Set(row.quality_holds.map(h=>h.detail))) add(entry,'p',reason);
+              if (row.claim) supporting(entry,row,row.claim);
+            }
+            const sites=semantic.unclaimed.filter(s=>s.unit);
+            if (sites.length) {
+              const group=details(section,'Quantities to investigate separately');
+              add(group,'p','These locations are for quality checks only. They create no assertion or decision.');
+              for (const site of sites) {
+                const label=site.value+' '+site.unit;
+                supporting(group,{publication,binding},{
+                  subject:binding.identity.model,concept:'Unmatched quantity',literal:label,scope:'Unconfirmed',
+                  evidence:[{page:site.page,box:site.span.box,passage:site.span.text,locator:label}],
+                });
+              }
+            }
+          }
+        }
         const pendingNotes = new Map();
         const pendingScope = new Map();
         for (const [key,name] of Object.entries(queue.reasons)) add(el('issue'),'option',name).value=key;
         function impacted(row,issue) {
           return Object.keys(rows).filter(k=>k!==keys[index] && !rows[k].quality_only && rows[k].claim &&
             (issue==='revision' ? rows[k].binding.sha256===row.binding.sha256 :
+              issue==='source' ? rows[k].publication===row.publication :
               row.dependencies?.[k]?.includes(issue)));
         }
         function linked(row,issue,independent={}) {
@@ -806,6 +838,7 @@
             if(key===keys[index]||!action.issue||action.independent?.[keys[index]])continue;
             const origin=rows[key];
             if((action.issue==='revision' && origin.binding.sha256===row.binding.sha256) ||
+               (action.issue==='source' && origin.publication===row.publication) ||
                origin.dependencies?.[keys[index]]?.includes(action.issue)){
               add(panel,'p','On hold because '+title(origin.claim)+' disputes '+queue.reasons[action.issue]+
                 '. Your decision is saved separately. Revisit that reading to resolve the shared issue.');
@@ -818,6 +851,9 @@
           for(const key of targets){
             const other=rows[key];
             const block=details(panel,title(other.claim)+' · '+(labels[actions[key]?.action]??(other.reasons.length?'Awaiting review':'Corroborated')));
+            if (issue === 'revision') add(block,'p','Both readings use this edition of the publication.');
+            else if (issue === 'source') add(block,'p','Both readings rely on the same source capture.');
+            else for (const premise of row.dependency_evidence[key]) add(block,'p',premise);
             reading(block,other.claim);
             supporting(block,other,other.claim);
             if(actions[key]?.reason)add(block,'p',actions[key].reason);
@@ -883,10 +919,10 @@
           el('ownershipStatus').textContent = mismatch
             ? 'This reading names another part.'
             : gap ? 'No assertion is available for this reading.'
-            : row.contradiction && !row.alternatives ? 'The printed endpoint differs. Confirmation requires a corrected reading.' : '';
+            : contradictory(row) ? 'The printed endpoint differs. Confirmation requires a corrected reading.' : '';
           for (const radio of document.querySelectorAll('[name=action]')) {
             if (radio.value === 'correct') radio.disabled = !c || !!mismatch || !!gap;
-            if (radio.value === 'confirm') radio.disabled = !!row.claim && (!c || !!mismatch || !!gap || !!c.uncertainty.trim() || (row.contradiction && !row.alternatives));
+            if (radio.value === 'confirm') radio.disabled = !!row.claim && (!c || !!mismatch || !!gap || !!c.uncertainty.trim() || contradictory(row));
           }
           // A reason belongs to this decision on this reading. Do not carry
           // an earlier rejection into a different action or alternative.
@@ -943,12 +979,10 @@
           const related = new Set();
           if (c)
             for (const [k, v] of Object.entries(rows)) {
-              if (k === keys[index] || v.publication !== row.publication || !v.claim) continue;
+              if (k === keys[index] || !v.claim || v.quality_only) continue;
               if (
-                row.related.includes(v.id) ||
-                v.claim.evidence.some((e) =>
-                  c.evidence.some((x) => JSON.stringify(x) === JSON.stringify(e)),
-                )
+                (v.publication===row.publication && row.related.includes(v.id)) ||
+                row.dependencies?.[k]
               )
                 related.add(v.claim.subject + ' · ' + v.claim.concept);
             }
@@ -1113,8 +1147,9 @@
             for (const [name, c] of Object.entries(r.readings)) {
               add(d, 'strong', name);
               reading(d, c);
-              if (r.quality_holds?.some(item => item.reader === name))
-                add(d, 'p', 'Withheld from comparison. The cited region has no visible marks.');
+              const failures=r.quality_holds?.filter(item=>item.reader===name);
+              if (failures?.length)
+                for (const item of failures) add(d, 'p', 'Withheld from comparison. '+item.detail);
               else supporting(d, r, c);
               for (const e of c.evidence)
                 add(d, 'p', 'Page ' + e.page + ' · ' + e.locator + ' · ' + e.passage);
@@ -1123,9 +1158,16 @@
             const e = (selected() ?? r.claim).evidence[0];
             show(e.page, e.box, e.locator);
           } else {
-            add(el('claim'), 'p', r.page_question
+            add(el('claim'), 'p', r.unmatched_limits
+              ? 'Does this limit apply to the requested model and operation? Check the original and its headings. No specification is added by this inspection.'
+              : r.page_question
               ? 'This page was set aside during reading. Check the original for a limit, condition or exception. No specification was created from the reported gap.'
               : 'Check the highlighted section for missed information. Confirm only if no follow-up is needed. Reject a claim of absence or leave it unresolved to flag a gap.');
+            for (const site of r.unmatched_limits??[]) {
+              const button=add(el('citations'),'button','Inspect '+site.value+' '+site.unit+' on page '+r.page);
+              button.onclick=()=>show(r.page,site.span.box,'Check the printed limit and its applicability');
+              add(el('citations'),'blockquote',site.span.text);
+            }
             const reports = new Map();
             for (const [reader, items] of Object.entries(r.absences))
               for (const item of items) {
@@ -1219,7 +1261,7 @@
           const c = selected();
           if (r.alternatives && a !== 'insufficient' && !c)
             return message('Select the reading you are assessing.');
-          if (a === 'confirm' && r.contradiction && !r.alternatives)
+          if (a === 'confirm' && contradictory(r))
             return message(
               'Printed endpoint conflicts with this reading. Correct it, reject it or leave it unresolved.',
             );
@@ -1295,7 +1337,8 @@
               revision = m.revision;
               history.push(...m.history);
               Object.assign(actions, m.actions);
-              const routine = Object.values(rows).filter((r) => !r.reasons.length && !r.quality_only);
+              sourceChecks();
+              const routine = Object.values(rows).filter((r) => !r.reasons.length && r.claim && !r.quality_only);
               el('counts').textContent =
                 routine.length + ' corroborated readings outside this sample';
               for (const r of routine) {

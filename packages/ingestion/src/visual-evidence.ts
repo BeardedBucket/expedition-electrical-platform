@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
+import { printedLines } from './printed-lines.js';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { artifactDigest } from './production-contracts.js';
 import type { ProductionIngestWorkflowResult as Prepared } from './production-ingest-workflow.js';
 import type { DiscoveryFinding } from './document-reconciliation.js';
 import { controllerRating, type ConsumerMeaning } from './consumer-rating-meaning.js';
+import reasons from '../../../data/ingestion/review-reasons.json' with { type: 'json' };
+import type { PremiseDispute, PremiseIssue, RelatedReadings } from './evidence-premises.js';
 
 // Coordinates are fractions of the complete displayed PDF crop box, top left,
 // after intrinsic rotation. They never describe a thumbnail or a server crop.
@@ -38,11 +41,21 @@ export interface VisualDecision {
   action: 'confirm' | 'correct' | 'reject' | 'hold';
   /** An empty string records that the reviewer supplied no clarification. */
   rationale: string;
+  issue?: PremiseIssue;
+  independent?: Record<string, string>;
   // The original geometry, model and publication are never editable in place.
   correction?: { literal: string; unit: string; conditions: string[] };
   inspected?: string[];
 }
+export type RenderedSupport = {
+  version: 'rendered.v1';
+  state: 'supported' | 'unavailable' | 'empty' | 'unresolved';
+  reason: string;
+  binding: string;
+  observations: string[];
+};
 export type VisualEvent = VisualDecision & {
+  support?: RenderedSupport;
   actor: string;
   time: string;
   packet: string;
@@ -58,6 +71,10 @@ export type VisualCase = {
   pages: number;
   finding: DiscoveryFinding & { visual: VisualProposal };
   history: VisualEvent[];
+  screening?: RenderedSupport;
+  relatedByIssue?: RelatedReadings;
+  relatedRatings?: { id: string; quantity: string; literal: string; locator: string }[];
+  disputes?: PremiseDispute[];
   problem?: string;
   locator?: string;
   meaning?: ConsumerMeaning;
@@ -86,7 +103,17 @@ export function retainedPdf(p: Prepared, capture: string) {
 // Node's PDF.js canvas factory uses the installed local renderer. Pass an
 // owned copy because PDF.js can transfer the buffer. No URL, scripts, actions,
 // remote fonts or operator file paths are accepted. A failed page stays held.
-export async function visualPage(p: Prepared, capture: string, page: number) {
+export async function visualPage(
+  p: Prepared,
+  capture: string,
+  page: number,
+  observe?: (
+    g: CanvasRenderingContext2D,
+    scratch: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+  ) => void,
+) {
   const c = retainedPdf(p, capture);
   const task = pdfjs.getDocument({
     data: Uint8Array.from(c.source!.body.bytes),
@@ -124,6 +151,14 @@ export async function visualPage(p: Prepared, capture: string, page: number) {
     try {
       await sheet.render({ canvas: surface.canvas, canvasContext: surface.context, viewport })
         .promise;
+      if (observe) {
+        const scratch = factory.create(72, 72);
+        try {
+          observe(surface.context, scratch.context, width, height);
+        } finally {
+          factory.destroy(scratch);
+        }
+      }
       const image = surface.canvas.toBuffer('image/png');
       const binding = {
         capture,
@@ -147,6 +182,178 @@ export async function visualPage(p: Prepared, capture: string, page: number) {
     await task.destroy();
   }
 }
+
+// Compute from original pages in the backend. The request contract has no
+// receipt field. A later proof must reproduce both content and selection.
+// A negative result preserves the person's observation and keeps it out of
+// the electrical profile. This verifier only supports printed column tables.
+export async function corroborateTable(
+  p: Prepared,
+  item: VisualCase,
+  correction?: VisualDecision['correction'],
+) {
+  const f = item.finding;
+  if (f.visual.medium !== 'table' || f.kind !== 'assertion' || f.visual.nature !== 'rating') return;
+  const { literal, unit, conditions } = correction ?? f;
+  const regions = f.visual.regions;
+  const value = regions[0]!;
+  const heading = regions.find((r) => r.role === 'variant' || r.role === 'heading');
+  const condition = regions.find((r) => r.role === 'condition');
+  const observed = new Map<VisualRegion, ReturnType<typeof printedLines>>();
+  const pages: string[] = [];
+  const observations: string[] = [];
+  let unavailable = false;
+  const result = (state: RenderedSupport['state'], reason: string): RenderedSupport => ({
+    version: 'rendered.v1',
+    state,
+    reason,
+    observations,
+    binding: artifactDigest({
+      id: item.id,
+      literal,
+      unit,
+      conditions,
+      pages: [...pages].sort(),
+      observations,
+      state,
+    }),
+  });
+  const visited = new Set<string>();
+  for (const region of regions) {
+    const key = region.capture + '/' + region.page;
+    if (visited.has(key)) continue;
+    visited.add(key);
+    const sheet = await visualPage(p, region.capture, region.page, (g, scratch, w, h) => {
+      for (const r of regions) {
+        if (r.page !== region.page || r.capture !== region.capture || r.role === 'context')
+          continue;
+        const [x, y, b, d] = r.box as [number, number, number, number];
+        const printed = printedLines(
+          g.getImageData(
+            Math.floor(x * w),
+            Math.floor(y * h),
+            Math.max(1, Math.floor(b * w)),
+            Math.max(1, Math.floor(d * h)),
+          ),
+          scratch,
+          r.role,
+        );
+        observed.set(r, printed);
+        observations.push(key + ' ' + r.role + ' ' + printed.lines.join('|'));
+        if (r === value && !printed.lines.length) {
+          // A missing cell alone says nothing. Look for an explicit legend
+          // elsewhere on the same page. This can only withhold a rating.
+          const context = printedLines(g.getImageData(0, 0, w, h), scratch);
+          const legend = context.lines.find((x) =>
+            /(empty|blank)(=|means)(unava[iIl][iIl]ab[iIl]e|notava[iIl][iIl]ab[iIl]e)/i.test(x),
+          );
+          if (legend) {
+            unavailable = true;
+            observations.push(key + ' legend ' + legend);
+          }
+        }
+      }
+    });
+    pages.push(sheet.stamp);
+  }
+  const primary = observed.get(value);
+  if (!primary?.lines.length)
+    return unavailable
+      ? result(
+          'unavailable',
+          'The table explicitly marks empty cells unavailable. No rating or prohibition inferred.',
+        )
+      : primary?.uniformWhite
+        ? result(
+            'empty',
+            'No visible value in the cited area. Keep the unsupported referral for audit.',
+          )
+        : result(
+            'unresolved',
+            'No legible rating in this cell. Check marks, damage and the table legend.',
+          );
+  const text = (r: VisualRegion) => observed.get(r)?.lines.join('|');
+  const same = (r: VisualRegion) => r.capture === value.capture && r.page === value.page;
+  const contains = (r: VisualRegion, axis: number) => {
+    const centre = value.box[axis]! + value.box[axis + 2]! / 2;
+    return centre >= r.box[axis]! && centre <= r.box[axis]! + r.box[axis + 2]!;
+  };
+  if (
+    !heading ||
+    !same(heading) ||
+    !contains(heading, 0) ||
+    heading.box[1]! >= value.box[1]! ||
+    text(heading) !== item.model.replaceAll(' ', '')
+  )
+    return result('unresolved', 'The printed column heading does not establish this exact model.');
+  if (text(value) !== literal + unit)
+    return result('unresolved', 'The printed cell does not establish the selected value and unit.');
+  if (
+    !condition ||
+    !same(condition) ||
+    !contains(condition, 1) ||
+    condition.box[0]! >= value.box[0]!
+  )
+    return result(
+      'unresolved',
+      'The printed row and its operating conditions must be established.',
+    );
+  const row = text(condition)?.toLowerCase() ?? '';
+  const nominal =
+    conditions.length === 1 && /^nominal battery (\d+(?:\.\d+)?) V$/.exec(conditions[0]!);
+  if (f.concept === 'charge_power_limit') {
+    if (
+      !nominal ||
+      !(
+        row === 'ratedpower/' + nominal[1] + 'v' ||
+        row === 'ratedpowerat' + nominal[1] + 'v' ||
+        row === nominal[1] + 'vratedpower'
+      )
+    )
+      return result(
+        'unresolved',
+        'Rated power and the selected nominal class are not established on this row.',
+      );
+  } else if (f.concept === 'rated_charge_current' && !/^ratedcharg(?:e|ing)current$/.test(row))
+    return result('unresolved', 'No rated charge current on this row.');
+  // Ink in an unrelated footer or a sibling exception cannot establish
+  // operating scope. For class ratings require the printed class on a
+  // substantive applicability line. A second limit requires explicit
+  // support for this model retaining its rating. Deterministic adverse
+  // passages elsewhere in the publication still take precedence.
+  const notes = regions
+    .filter((r) => r.role === 'restriction')
+    .flatMap((r) => observed.get(r)?.lines ?? []);
+  const scoped = nominal
+    ? notes.filter((line) =>
+        new RegExp('(?:^|[^0-9.])' + nominal[1]!.replace('.', '\\.') + 'V', 'i').test(line),
+      )
+    : notes;
+  const owner = item.model.replaceAll(' ', '').toUpperCase();
+  const named = scoped.some(
+    (line) =>
+      line.toUpperCase().startsWith(owner) &&
+      /^(?:retains|keeps)/i.test(line.slice(owner.length)) &&
+      /namep[li]ate|rating/i.test(line),
+  );
+  const exception = scoped.some((line) =>
+    /limit|[il]imit|exceed|reduc|derat|cap|[0-9]W/i.test(line),
+  );
+  if (
+    !scoped.length ||
+    (exception && !named) ||
+    (!named && !scoped.some((line) => /class|rated|rating|nominal|charg/i.test(line)))
+  )
+    return result(
+      'unresolved',
+      'Applicable restrictions have not been established. Inspect the referenced notes.',
+    );
+  return result(
+    'supported',
+    'Rendered value, row and exact model agree. Publication restrictions remain independently applicable.',
+  );
+}
+
 export type VisualPage = Awaited<ReturnType<typeof visualPage>>;
 const text = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
 const exact = (x: object, keys: string[]) =>
@@ -159,12 +366,24 @@ export function validateVisualDecision(x: VisualDecision) {
       'id',
       'action',
       'rationale',
+      ...(x.issue !== undefined ? ['issue'] : []),
+      ...(x.independent !== undefined ? ['independent'] : []),
       ...(x.inspected ? ['inspected'] : []),
       ...(x.correction ? ['correction'] : []),
     ]) ||
     ![x.id, x.expected_job_version].every(text) ||
     typeof x.rationale !== 'string' ||
     !['confirm', 'correct', 'reject', 'hold'].includes(x.action) ||
+    (x.issue !== undefined &&
+      (typeof x.issue !== 'string' ||
+        !Object.hasOwn(reasons, x.issue) ||
+        !['reject', 'hold'].includes(x.action))) ||
+    (x.independent !== undefined &&
+      (!x.issue ||
+        !x.independent ||
+        typeof x.independent !== 'object' ||
+        Array.isArray(x.independent) ||
+        !Object.values(x.independent).every(text))) ||
     (x.action === 'correct') !== !!x.correction ||
     (x.correction &&
       (!exact(x.correction, ['literal', 'unit', 'conditions']) ||
@@ -181,7 +400,15 @@ export function validateVisualHistory(history: readonly VisualEvent[]) {
   let previous = artifactDigest([]);
   for (const event of history) {
     const { digest, actor, time, packet, previous: prior, ...decision } = event;
-    validateVisualDecision(decision);
+    const { support, ...submitted } = decision;
+    validateVisualDecision(submitted);
+    if (
+      support &&
+      (support.version !== 'rendered.v1' ||
+        !text(support.binding) ||
+        !Array.isArray(support.observations))
+    )
+      throw Error('Invalid rendered proof');
     if (
       ![actor, time, packet].every(text) ||
       prior !== previous ||
@@ -327,7 +554,29 @@ export function resolveVisual(
     r.box.join(',') +
     '/event/' +
     event.digest;
-  // A human reading of pixels establishes the operand. Only a supported
+  if (
+    v.medium === 'table' &&
+    v.nature === 'rating' &&
+    finding.kind === 'assertion' &&
+    ['W', 'A'].includes(unit)
+  ) {
+    const proof = event.support;
+    if (
+      proof?.state !== 'supported' ||
+      proof.binding !==
+        artifactDigest({
+          id: c.id,
+          literal,
+          unit,
+          conditions,
+          pages: [...(event.inspected ?? [])].sort(),
+          observations: proof.observations,
+          state: proof.state,
+        })
+    )
+      return { ...c, locator: undefined };
+  }
+  // A human reading of pixels records the proposed operand. Only a supported
   // structured use can obtain a typed consumer. No interpolation, inferred
   // junction, recommended value or example becomes a guaranteed rating.
   if (
@@ -339,8 +588,8 @@ export function resolveVisual(
     v.direction === 'output' &&
     v.measurement === 'battery output' &&
     v.mode === 'charging' &&
-    v.medium !== 'graph' &&
-    v.medium !== 'diagram' &&
+    v.medium === 'table' &&
+    event.support?.state === 'supported' &&
     /^\d+(?:\.\d+)?$/.test(literal)
   ) {
     const nominal =

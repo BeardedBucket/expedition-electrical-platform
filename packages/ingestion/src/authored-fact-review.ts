@@ -4,6 +4,7 @@ import {
   type SourceGroundedFact,
 } from '@expedition/engineering-core/source-grounded-draft';
 import { artifactDigest } from './production-contracts.js';
+import { authoredPremises } from './evidence-premises.js';
 import { authoredDraftCoverage } from './source-grounded-authoring.js';
 import { authoredScopeBasis } from './authored-source-inventory.js';
 import type { AuthoredDraftImport, AuthoredDraftProposal } from './source-grounded-authoring.js';
@@ -159,33 +160,30 @@ function sourceSnapshotPrefix(
   return through < 0 ? undefined : history.slice(0, through + 1);
 }
 
-// A shared publication alone links a revision dispute. Other disputes
-// require a shared locator or retained context. A local transcription
-// error never suspends an adjacent specification by numeric coincidence.
-export function relatedAssertions(draft: SourceGroundedDraft, f: SourceGroundedFact, issue: Issue) {
-  if (issue === 'measurement' || issue === 'unit') return [];
-  const bytes = (id: string) => draft.sources.find((s) => s.id === id)?.content_digest;
-  return draft.facts
-    .filter(
-      (g) =>
-        f.id !== g.id &&
-        bytes(f.source_id) &&
-        bytes(f.source_id) === bytes(g.source_id) &&
-        (issue === 'revision' ||
-          f.locator === g.locator ||
-          (!!f.context_digest &&
-            f.context_digest !== bytes(f.source_id) &&
-            f.context_digest === g.context_digest)),
-    )
-    .map((g) => g.id);
+export function relatedAssertions(
+  draft: SourceGroundedDraft,
+  f: SourceGroundedFact,
+  issue: Issue,
+  preparations: AuthoredDraftImport['supporting_preparations'] = [],
+) {
+  return authoredPremises(draft, preparations).peers(f.id, issue);
+}
+
+export function authoredDisputePreview(entry: AuthoredDraftImport) {
+  const index = authoredPremises(entry.proposal.draft, entry.supporting_preparations);
+  return (id: string) => index.preview(id);
 }
 
 function boundItems(
   entry: AuthoredDraftImport,
   decisions: AuthoredFactDecision[],
   history: readonly AuthoredFactReviewEvent[],
+  historical = false,
 ) {
   const draft = entry.proposal.draft;
+  const index = decisions.some((d) => d.independent)
+    ? authoredPremises(draft, entry.supporting_preparations)
+    : undefined;
   return decisions.map((decision) => {
     const f = draft.facts.find((f) => f.id === decision.fact_id);
     if (!f) throw Error('Unknown authored fact identity');
@@ -196,9 +194,29 @@ function boundItems(
       .at(-1);
     if ((prior?.decision_digest ?? null) !== decision.prior_decision_digest)
       throw Error('Fact decision changed; refresh before replacing it');
-    if (decision.issue) {
-      const peers = relatedAssertions(draft, f, decision.issue);
-      if (Object.keys(decision.independent ?? {}).some((id) => !peers.includes(id)))
+    if (decision.issue && index) {
+      const peers = index.peers(f.id, decision.issue);
+      // Historical v2 forms offered exceptions for shared locator strings
+      // and context digests. Preserve the receipt but never use this former
+      // rule to decide today's dependency graph or accept a new exception.
+      const priorPeer = (id: string) => {
+        if (!historical || decision.issue === 'measurement' || decision.issue === 'unit')
+          return false;
+        const other = draft.facts.find((x) => x.id === id && x.id !== f.id);
+        const bytes = draft.sources.find((s) => s.id === f.source_id)?.content_digest;
+        return (
+          other &&
+          bytes &&
+          draft.sources.find((s) => s.id === other.source_id)?.content_digest === bytes &&
+          (other.locator === f.locator ||
+            (f.context_digest &&
+              f.context_digest !== bytes &&
+              f.context_digest === other.context_digest))
+        );
+      };
+      if (
+        Object.keys(decision.independent ?? {}).some((id) => !peers.includes(id) && !priorPeer(id))
+      )
         throw Error('Independent support must identify a related reading');
     }
     const corrected = decision.corrected_fact;
@@ -261,6 +279,17 @@ export function makeAuthoredReviewEvent(
   id: string,
   now: string,
 ): AuthoredFactReviewEvent {
+  return bindReviewEvent(jobId, entry, history, request, id, now, false);
+}
+function bindReviewEvent(
+  jobId: string,
+  entry: AuthoredDraftImport,
+  history: readonly AuthoredFactReviewEvent[],
+  request: AuthoredFactReviewRequest,
+  id: string,
+  now: string,
+  historical: boolean,
+): AuthoredFactReviewEvent {
   validateAuthoredReviewRequest(request);
   if (
     request.proposal_digest !== entry.proposal_digest ||
@@ -277,7 +306,7 @@ export function makeAuthoredReviewEvent(
     method: 'local_operator',
     request,
     preparation_digest: entry.preparation_digest,
-    items: boundItems(entry, request.decisions, history),
+    items: boundItems(entry, request.decisions, history, historical),
   };
 }
 export function validateAuthoredReviewHistory(
@@ -326,13 +355,14 @@ export function validateAuthoredReviewHistory(
       e.job_id !== jobId
     )
       throw Error('Foreign authored review history');
-    const replay = makeAuthoredReviewEvent(
+    const replay = bindReviewEvent(
       jobId,
       entry,
       events.slice(0, index),
       e.request,
       e.id,
       e.recorded_at,
+      true,
     );
     if (artifactDigest(replay) !== artifactDigest(e))
       throw Error('Authored review source/history replay mismatch');
@@ -566,17 +596,17 @@ export function authoredReviewProgress(
   }
   for (const e of events.filter((e) => e.request.proposal_digest === entry.proposal_digest))
     for (const item of e.items) latest.set(item.decision.fact_id, item);
-  const held = new Map<string, { id: string; issue: Issue }[]>();
-  for (const f of entry.proposal.draft.facts) {
-    const d = latest.get(f.id)?.decision;
-    if (!d?.issue) continue;
-    for (const id of relatedAssertions(entry.proposal.draft, f, d.issue)) {
-      if (d.independent && Object.hasOwn(d.independent, id)) continue;
-      held.set(id, [...(held.get(id) ?? []), { id: f.id, issue: d.issue }]);
-    }
-  }
+  const disputes = new Map(
+    entry.proposal.draft.facts.flatMap((fact) => {
+      const decision = latest.get(fact.id)?.decision;
+      return decision?.issue ? [[fact.id, decision] as const] : [];
+    }),
+  );
+  const held = disputes.size
+    ? authoredPremises(entry.proposal.draft, entry.supporting_preparations).disputes(disputes)
+    : undefined;
   return entry.proposal.draft.facts.map((f) => ({
-    ...(held.has(f.id) ? { disputes: held.get(f.id) } : {}),
+    ...(held?.has(f.id) ? { disputes: held.get(f.id) } : {}),
     fact: f,
     review: latest.get(f.id) ?? null,
     effective_fact: latest.get(f.id)?.decision.corrected_fact ?? f,

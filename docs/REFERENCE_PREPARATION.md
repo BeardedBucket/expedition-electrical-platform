@@ -128,6 +128,18 @@ The recoverable example simulates an unavailable connection before authorization
 
 The results dashboard derives row history and specification membership from adjudication. Each originating row retains its evidence, status and reason. The denominator comes from distinct supported assertions. The dashboard and the source pages are read-only after finalization. Research acceptance remains separate from every product or installation decision.
 
-## Prospective v11 review
+## Historical v11 review
 
 Use [review integrity](ARCHITECTURE.md#review-integrity). Preserve v10 and earlier binaries and queues with their original studies. Re-pin v11 inputs and implementation independently. No older grant transfers. The new decision contract uses shared structured reasons and optional explanations. Bind the optional ingestion request to its exact inventory, source versions and requester and keep the discovery process independent. A render failure stops technical completion. A blank claim or failed location contributes no corroboration. Retain quality failures, independent audit samples and full publication access. No human duty to decide whether an empty box contains a specification.
+
+## Prospective v12 review
+
+Start from the sealed originals in a fresh private study. Pin reference.v12 with maintainer.v4 and risk.bands.v7. Preserve every earlier implementation, study, queue, permission, revision and result for replay. A protocol change grants no new authority and changes no past score. Keep the independent reference study, frozen discovery and separate offline model benchmark distinct.
+
+The coordinator checks the exact package, page inventory and originals before comparison. Before disclosure, a renderer may inspect installed fonts to diagnose a failed local rendering. Keep reader input independent of those findings. Only after all seals, derive a separate [source and coverage audit](REFERENCE_SCORING.md#prospective-v12-source-and-coverage-audit) from the same PDFs. It never supplies candidate readings, reference answers or authorization.
+
+On Windows, Poppler can report missing display fonts when loading the local catalog for an unrelated document. Compare the entire diagnostic stream with the result from an independently generated standard Helvetica page. Require a successful render, matching diagnostics and a disjoint inventory of actual PDF fonts. Keep unknown or conflicting fonts, document warnings, changed bytes and damaged or incomplete images as recovery failures. Do not suppress warnings by message prefix. The renderer and PDF.js metadata checks are independent of reader or owner judgments.
+
+Bind the audit, images, originals, interpretations, structured reason vocabulary, shared support and review behavior to the queue. Reopen the study, sealed responses and hash-checked display images on every save. Reuse the bound text survey and page absence checks for draft edits to avoid a new document render on each action. Recompute them from the originals at final review and acceptance. A change requires recovery or a freshly pinned study. Keep the owner's decisions distinct from any current withholding of comparison credit.
+
+Use the ordinary review to preview the affected readings before a shared dispute. Give an independent passage and explain the scope only for an actual exception. A local transcription error leaves unrelated findings intact. A technical failure or an unsupported citation is recorded separately from human work. Research results cannot approve a product, establish a fitted observation or authorize spending.

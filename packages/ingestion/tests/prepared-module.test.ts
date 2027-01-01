@@ -38,6 +38,8 @@ type Options = {
   noIssuer?: boolean;
   withdrawn?: boolean;
   shifted?: boolean;
+  obscured?: boolean;
+  reordered?: boolean;
 };
 
 /** A complete fictional single-page PDF. Its repeated columns fit inside
@@ -56,7 +58,8 @@ function moduleSource(options: Options) {
   put(36, 740, 'Photovoltaic modules', 15);
   put(36, 700, 'Electrical Data | STC*', 10);
   put(36, 680, 'XR4');
-  put(195, 680, '160LX 180LX 200LX', 13);
+  put(195, 680, options.reordered ? '160LX 200LX 180LX' : '160LX 180LX 200LX', 13);
+  if (options.obscured) stream += 'q 1 g 190 674 135 22 re f Q\n';
   const row = (y: number, label: string, values: string[]) => {
     put(36, y, label);
     values.forEach((value, index) => put(195 + 42 * index, y, value));
@@ -512,6 +515,21 @@ describe('fictional PV module through ordinary preparation, binding and function
       current,
       differentSpectrum,
     });
+  });
+  it('does not let a covered model axis authorize Voc or Isc', async () => {
+    const masked = await prepare({ obscured: true });
+    expect(
+      preparedEngineeringRatings(masked).filter((r) => /^pv_/.test(r.meaning.quantity)),
+    ).toEqual([]);
+    expect(
+      masked.document_extractions[0]?.diagnostics?.some((d) => d.code === 'unverified_rendering'),
+    ).toBe(true);
+    const moved = proposal(await prepare({ reordered: true }));
+    expect(checkString(moved.draft)).toMatchObject({
+      status: 'blocked',
+      voc: { inputs: { actual_voc: 24, limit: 22 } },
+    });
+    expect(moved.draft.facts.find((f) => f.quantity === 'pv_isc')?.normalized.value).toBe(12);
   });
   it('keeps sibling, withdrawal and reference failures distinct', async () => {
     const sibling = proposal(await prepare({ model: 'XR4-200LX' }));

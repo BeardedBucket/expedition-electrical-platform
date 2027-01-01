@@ -1,3 +1,4 @@
+import { REDACTED_PDF_RUN } from './pdf-geometry-encoding.js';
 import {
   sameLine,
   type PdfLayoutItem as Item,
@@ -405,15 +406,24 @@ export function paintedParameters(
           slot.length !== expected ||
           slot.some(
             (i, k) =>
+              // A censored slot retains its original geometry. It can
+              // establish spacing but cannot lend its text to any fact.
               !centered([i], [columns[index]]) ||
-              (power
-                ? !/^\d+(?:\.\d+)?\s*W\s*\/\s*\d+(?:\.\d+)?\s*V$/.test(i.text) || i.y !== label[k].y
-                : !amps.test(i.text) || i.y > label[0].y || i.y < last.y || i.y !== slots[0][0].y),
+              (i.text.includes(REDACTED_PDF_RUN) && i.y === label[k].y
+                ? false
+                : power
+                  ? !/^\d+(?:\.\d+)?\s*W\s*\/\s*\d+(?:\.\d+)?\s*V$/.test(i.text) ||
+                    i.y !== label[k].y
+                  : !amps.test(i.text) ||
+                    i.y > label[0].y ||
+                    i.y < last.y ||
+                    i.y !== slots[0][0].y),
           ),
       )
     )
       continue;
     for (const point of slots[selected]) {
+      if (point.text.includes(REDACTED_PDF_RUN)) continue;
       rows.push({
         ...common,
         label,
@@ -421,7 +431,8 @@ export function paintedParameters(
         // Presentation only. Keep adjacent model/value pairs on the already
         // validated axis, outside qualified facts and their replay digests.
         adjacent: [selected - 1, selected + 1].flatMap((index) =>
-          slots[index]
+          slots[index] &&
+          !slots[index][slots[selected].indexOf(point)]!.text.includes(REDACTED_PDF_RUN)
             ? [
                 {
                   model: names[index],
@@ -434,7 +445,12 @@ export function paintedParameters(
         // Each printed operating point has its own locator. Keep the
         // neighboring alternative available as context, never as its value.
         ...(power
-          ? { scopedNotes: [...common.scopedNotes, ...slots[selected].filter((i) => i !== point)] }
+          ? {
+              scopedNotes: [
+                ...common.scopedNotes,
+                ...slots[selected].filter((i) => i !== point && !i.text.includes(REDACTED_PDF_RUN)),
+              ],
+            }
           : {}),
         proof:
           'complete electrical row, one centered quantity per printed model column and operating point',

@@ -14,12 +14,13 @@ KINDS = ('rating', 'restriction', 'relationship', 'instruction', 'warning', 'opt
 # action set and mandatory explanation rules when replayed.
 OPTIONAL_NOTES = 'maintainer.v1'
 REQUIRED_NOTES = 'maintainer.v2'
-DECISION_CONTRACT = 'maintainer.v3'
+SCOPED_DISPUTES = 'maintainer.v3'
+DECISION_CONTRACT = 'maintainer.v4'
 LEGACY_ACTIONS = ('confirm', 'correct', 'insufficient', 'clarification')
 ACTIONS = ('confirm', 'correct', 'reject', 'insufficient')
 # Three routine checks and two unoccupied bands bound the extra inspection
 # effort per publication. Mandatory disputes and exceptions have no quota.
-SAMPLING = {'version': 'risk.bands.v6', 'bands': 3, 'agreements': 3, 'empty': 2}
+SAMPLING = {'version': 'risk.bands.v7', 'bands': 3, 'agreements': 3, 'empty': 2}
 
 
 def compact(value):
@@ -408,6 +409,7 @@ def alternatives(rows):
         options = {k: rows[k]['claim'] for k in sorted(keys)}
         first = dict(result[keys[0]])
         first.update(id=alias, alternatives=options, agreement=False,
+                     contradictory_choices=sorted(k for k,v in options.items() if ownership(v)=='contradiction'),
                      reasons=['Choose one interpretation or hold the disputed passage'] +
                              sorted({reason for k in keys for reason in rows[k]['reasons']}),
                      readings={n:r for k in keys for n,r in rows[k]['readings'].items()},
@@ -521,37 +523,115 @@ REASON_FILE=Path(__file__).resolve().parents[1]/'data'/'ingestion'/'review-reaso
 REASONS=json.loads(REASON_FILE.read_bytes())
 
 
+def names(sentence, term):
+    # Opaque identifiers are case sensitive. Part X, X-A and X1 are different.
+    return bool(term and re.search(r'(?<![\w-])'+re.escape(term)+r'(?![\w-])', sentence))
+
+
+def same_site(a,b):
+    # Two narrow crops can straddle the same heading. A shared edge or a
+    # broad enclosing page is insufficient. Require both centres inside.
+    def contains(box, other):
+        x,y,w,h=box
+        u,v,s,t=other
+        return x<u+s/2<x+w and y<v+t/2<y+h
+    return (a['page']==b['page'] and contains(a['box'],b['box']) and
+            contains(b['box'],a['box']))
+
+
+def premise_sites(c):
+    """Role of a passage within the reading, independent of locator wording."""
+    for index,e in enumerate(c['evidence']):
+        passage=' '.join(e['passage'].split())
+        if not index:
+            yield 'statement',passage,e
+            continue
+        # A printed heading can identify a model and constrain all values
+        # beneath it. Preserve each applicable role independently.
+        if names(passage,c['subject']):
+            yield 'owner',passage,e
+        if any(names(q,passage) or names(passage,q) for q in c['restrictions']):
+            yield 'restriction',passage,e
+        if (any(names(q,passage) or names(passage,q) for q in c['conditions']) or
+            any(names(q,measured) for q in c['conditions']
+                for measured in re.findall(rf'{NUMBER}\s*(?:deg\s+|°)?[A-Za-z]+\b',passage))):
+            yield 'qualification',passage,e
+
+
 def shared_premises(rows):
-    '''Build a review graph before any action. Link physical citations across
-    quantities without declaring them to be the same technical assertion.'''
-    def sites(row):
-        # Use primary regions. An incidental cross-reference or the publication
-        # title alone cannot make all of its measurements depend on one cell.
-        invalid={e.get('reader') for e in row.get('quality_holds',[])}
-        return [v['evidence'][0] for name,v in row.get('readings',{}).items()
-                if v['evidence'] and name not in invalid]
+    """Direct, typed provenance edges. Do not take a transitive closure.
+
+    A current and voltage can share a heading without sharing their digit,
+    unit, or a footnote attached only to current. A repeated claim is one
+    assertion but its independently cited passages remain separate sites.
+    """
+    by_passage=defaultdict(list)
+    by_model=defaultdict(list)
+    edges=defaultdict(set)
+    proof=defaultdict(set)
+
+    def link(left,right,issues,why):
+        if left==right:return
+        for a,b in [(left,right),(right,left)]:
+            edges[a,b].update(issues)
+            proof[a,b].add(why)
+
     for key,row in rows.items():
-        row['dependencies']={}
+        row.update(dependencies={},dependency_evidence={})
         if not row.get('claim') or row.get('quality_only'):continue
-        for other,peer in rows.items():
-            if (other==key or peer['binding']['sha256']!=row['binding']['sha256']
-                    or not peer.get('claim') or peer.get('quality_only')):continue
-            shared=set()
-            for a in sites(row):
-                for b in sites(peer):
-                    if a['page']!=b['page']:continue
-                    if a['box']==b['box'] or (a['locator']==b['locator'] and a['passage']==b['passage']):
-                        shared.update(['model','applicability','column','heading','condition','unavailable'])
-                    if a['locator']==b['locator']:
-                        shared.update(['heading','column'])
-            if shared:
-                row['dependencies'][other]=sorted(shared)
-            # A revision dispute concerns the publication, not just a nearby
-            # measurement. The UI can restrict it to a selected subset.
+        binding=row['binding']
+        invalid={e.get('reader') for e in row.get('quality_holds',[])}
+        for reader,c in row.get('readings',{}).items():
+            if reader in invalid:continue
+            identity=binding['identity']
+            owner=(identity.get('manufacturer'),identity.get('part'),c['subject'])
+            by_model[owner].append((key,c,binding['sha256']))
+            for kind,passage,e in premise_sites(c):
+                family=(binding['sha256'],c['subject'],e['page'],passage,kind)
+                for other,prior,previous in by_passage[family]:
+                    if not same_site(prior,e):continue
+                    issues={'applicability','unavailable'}
+                    if kind in ('statement','owner'):issues.update(['model','heading','column'])
+                    if kind!='owner':issues.add('condition')
+                    if kind=='restriction' or (kind=='statement' and any(
+                            item['kind']=='restriction' or any(names(passage,q) for q in item['restrictions'])
+                            for item in (c,previous))):
+                        issues.add('restriction')
+                    link(key,other,issues,f"Shared {kind} on page {e['page']} · {passage}")
+                by_passage[family].append((key,e,c))
+
+    for owner,entries in by_model.items():
+        for key,c,source in entries:
+            # Require an explicit cited identifier in the qualification and
+            # the corresponding named restriction. A locator, shared page
+            # number, repeated unit or coincidentally equal value won't do.
+            for e in c['evidence'][1:]:
+                refs=re.findall(r'(?<![\w-])[A-Za-z]+-?\d+[A-Za-z]*(?![\w-])',e['passage'])
+                for ref in refs:
+                    if ref==c['subject'] or not any(names(q,ref) for q in c['conditions']+c['restrictions']):
+                        continue
+                    for other,related,target in entries:
+                        if not names(related['concept'],ref):continue
+                        if target==source:
+                            if not any(same_site(v,e) for v in related['evidence']):continue
+                        elif (not owner[0] or not owner[1] or
+                              not any(names(v['passage'],ref) and names(v['passage'],c['subject'])
+                                      for v in related['evidence'])):
+                            continue
+                        link(key,other,{'condition','restriction','applicability','unavailable'},
+                             f"Named qualification {ref} · page {e['page']}")
+    for (a,b),types in sorted(edges.items()):
+        rows[a]['dependencies'][b]=sorted(types)
+        rows[a]['dependency_evidence'][b]=sorted(proof[a,b])
     return rows
 
 
 def disputes(rows, key, code):
+    if code=='source':
+        # One sealed source per research publication. A separately retained
+        # edition or document cannot inherit this source dispute.
+        return {k for k,r in rows.items() if k!=key and r.get('claim') and not r.get('quality_only')
+                and rows[key]['publication']==r['publication']}
     if code=='revision':
         return {k for k,r in rows.items() if k!=key and r.get('claim') and not r.get('quality_only')
                 and rows[key]['binding']['sha256']==r['binding']['sha256']}
@@ -586,7 +666,8 @@ def decisions(queue, review, *, draft=False):
     fields(review, 'queue actions effort reviewer')
     require(hash_of(queue) == review['queue'] and text(review['reviewer']), 'Stale or unsigned review')
     current = 'decision_contract' in queue
-    require(not current or queue['decision_contract'] in (OPTIONAL_NOTES, REQUIRED_NOTES, DECISION_CONTRACT), 'Unknown decision contract')
+    scoped=queue.get('decision_contract') in (SCOPED_DISPUTES,DECISION_CONTRACT)
+    require(not current or scoped or queue['decision_contract'] in (OPTIONAL_NOTES, REQUIRED_NOTES), 'Unknown decision contract')
     measure(review['effort'])
     actions = review['actions']
     pending = {k for k, row in queue['rows'].items() if row['reasons']}
@@ -595,6 +676,10 @@ def decisions(queue, review, *, draft=False):
     results = {}
     for key, row in queue['rows'].items():
         if draft and key not in actions:
+            continue
+        if row.get('disposition')=='blank_notice_only' and queue.get('decision_contract')==DECISION_CONTRACT:
+            results[key]=dict(status='automatic_absence',value=None,source=row['binding']['sha256'],
+                              remaining=0,disposition=row['disposition'])
             continue
         if row.get('quality_only'):
             results[key]=dict(status='unresolved', value=None, source=row['binding']['sha256'],
@@ -610,10 +695,9 @@ def decisions(queue, review, *, draft=False):
             # The queue hash selects the decision rules. Keep old optional notes
             # replayable without silently filling a gap in a new judgment.
             note = ' reason' if not current or isinstance(action, dict) and 'reason' in action else ''
-            scoped=queue.get('decision_contract')==DECISION_CONTRACT
             extra=''
             if scoped and isinstance(action,dict) and action.get('action') in ('reject','insufficient'):
-                require(isinstance(action.get('issue'),str) and action['issue'] in REASONS,
+                require(isinstance(action.get('issue'),str) and action['issue'] in queue.get('reasons',REASONS),
                         'Explain which evidence is disputed')
                 extra=' issue'+(' independent' if 'independent' in action else '')
             fields(action, 'action correction' + note + extra + (' selection' if options else ''))
@@ -645,6 +729,9 @@ def decisions(queue, review, *, draft=False):
                 if current:
                     require(action['correction']['evidence'] == value['evidence'],
                             'Correction changed original evidence')
+                if queue.get('decision_contract')==DECISION_CONTRACT:
+                    require(action['correction']['subject']==value['subject'],
+                            'A correction cannot change the cited model')
                 require(action['correction'] != value, 'Unchanged correction')
                 value = action['correction']
             else:
@@ -673,7 +760,7 @@ def decisions(queue, review, *, draft=False):
                 remaining = (len(options) - 1 if options else
                              int(value is None or value['kind'] == 'unavailable'))
             results[key].update(action=verb, remaining=remaining)
-    return apply_disputes(queue,actions,results) if queue.get('decision_contract')==DECISION_CONTRACT else results
+    return apply_disputes(queue,actions,results) if scoped else results
 
 def assessment(results, scores):
     """Post-discovery analysis only. Stage diagnosis is explicit and evidence backed."""

@@ -24,6 +24,7 @@ export function controllerLayoutPdf(
     footer?: string[];
     additionalPages?: string[];
     chargePower12?: number;
+    display?: '' | 'clip' | 'hide' | 'q 1 g 275 516 50 17 re f Q';
     chargeCurrent?: number;
     repeatedChargePower12?: number;
     raster?: { stream: string; rotate: number }[];
@@ -126,6 +127,11 @@ export function controllerLayoutPdf(
         : []),
     );
   }
+  if (labels.display === 'clip' || labels.display === 'hide') {
+    const n = stream.findIndex((x) => x.includes('(390W/12V)'));
+    stream[n] =
+      'q ' + (labels.display === 'clip' ? '295 516 35 17 re W n ' : '3 Tr ') + stream[n] + ' Q\n';
+  } else if (labels.display) stream.push(labels.display + '\n');
   const table = stream.join('');
   if (!labels.withoutImprint)
     stream.push(

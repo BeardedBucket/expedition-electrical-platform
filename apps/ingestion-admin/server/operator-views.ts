@@ -20,7 +20,7 @@ import {
   artifactDigest,
   authoredReviewSnapshot,
   authoredReviewProgress,
-  relatedAssertions,
+  authoredDisputePreview,
   retainedAuthoredSource,
   preparedProtectionRevisions,
   authoredFactRepresentation,
@@ -800,7 +800,14 @@ export const jobDetail = (
                 passage_audit: plan.interpretation?.diagnostics,
                 document_coverage: plan.interpretation?.coverage,
                 ...(plan.interpretation?.visuals?.length
-                  ? { visuals: plan.interpretation.visuals }
+                  ? {
+                      visuals: plan.interpretation.visuals.map((item) => {
+                        const screening = job.passage_replays
+                          ?.at(-1)
+                          ?.screening?.find((row) => row.id === item.id)?.result;
+                        return screening && !item.history.length ? { ...item, screening } : item;
+                      }),
+                    }
                   : {}),
                 product_evidence: { version, authority, stage, interfaces, observations },
                 contexts: Object.fromEntries(
@@ -814,6 +821,7 @@ export const jobDetail = (
       ? (() => {
           const entry = job.authored_draft_imports.at(-1)!;
           const facts = authoredReviewProgress(entry, job.authored_fact_reviews ?? []);
+          const preview = authoredDisputePreview(entry);
           const projectedProfile = projectAuthoredComponent(
             entry.proposal.draft,
             projectionForPreparation(r?.preparation_revision),
@@ -862,8 +870,7 @@ export const jobDetail = (
               );
               return {
                 ...f,
-                related: relatedAssertions(entry.proposal.draft, f.fact, 'model'),
-                publicationPeers: relatedAssertions(entry.proposal.draft, f.fact, 'revision'),
+                relatedByIssue: preview(f.fact.id),
                 representation: authoredFactRepresentation(
                   entry.proposal.draft,
                   f.effective_fact,

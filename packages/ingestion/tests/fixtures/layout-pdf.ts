@@ -8,6 +8,7 @@ export function layoutPdfSource(
       'complete' | 'wrong_capacity' | 'missing_cutoff' | 'missing_note' | 'foreign_site';
     method?: 'aligned' | 'painted' | 'ruled';
     paintedShared?: boolean;
+    blackBackground?: boolean;
     sibling?: boolean;
     familyRules?: boolean;
     duplicate?: boolean;
@@ -407,6 +408,10 @@ export function layoutPdfSource(
   // Draw in reading order so wrapping remains visible to the PDF extractor.
   for (const [index, line] of (options.publicationLines ?? []).entries())
     stream += text(40, 336 - index * 16, line);
+  // The original fixture used the default black fill behind black
+  // glyphs. Retain those exact bytes as the no-contrast counterexample.
+  if (method === 'painted' && !options.blackBackground)
+    stream = stream.replace(/^([\d. ]+ re f)$/gm, '0.9 g\n$1\n0 g');
   const hasSecondPage =
     options.secondPage || options.derating || options.splitMatrix || options.testedCapacity;
   const objects = [

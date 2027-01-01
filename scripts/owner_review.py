@@ -487,6 +487,45 @@ def verify(folder, expected):
             **checks, 'files': [receipt(markdown), receipt(archive)]}
 
 
+def read_transfer(path, expected):
+    """Recipient check. Its only data dependency is the one supplied ZIP."""
+    archive = ordinary_file(path)
+    portable = receipt(archive)
+    require(archive.name.endswith('-'+expected[0][:8]+'-'+portable['sha256'][:12]+'.zip'),
+            'Stale or renamed transfer')
+    # Use fixed destinations only, with no extraction of member paths.
+    with tempfile.TemporaryDirectory() as workspace:
+        isolated = Path(workspace).resolve() / 'handoff'
+        isolated.mkdir()
+        copy = isolated / ZIP
+        with copy.open('xb') as out:
+            out.write(archive.read_bytes())
+        require(receipt(copy)['sha256'] == portable['sha256'], 'Changed transfer during readback')
+        with ZipFile(copy) as packed, (isolated / MARKDOWN).open('xb') as note:
+            note.write(packed.read(MARKDOWN))
+        audit = verify(isolated, expected)
+        del audit['files']
+    return dict(transfer=portable, standalone=audit)
+
+
+def deliver(checkout, run, expected, label):
+    """Keep one recipient copy outside the immutable internal pair."""
+    checked_archive(checkout, run)
+    require(re.fullmatch(r'PR[1-9][0-9]*-[0-9]{8}-[A-Za-z][A-Za-z0-9-]{1,55}',label),
+            'Use PRnumber-YYYYMMDD-description')
+    audit = verify(run / 'handoff', expected)
+    item = audit['files'][1]
+    target = run / (label+'-'+expected[0][:8]+'-'+item['sha256'][:12]+'.zip')
+    # Never replace a predecessor or silently reuse a partial delivery.
+    with target.open('xb') as out:
+        out.write(ordinary_file(run / 'handoff' / ZIP).read_bytes())
+    result = read_transfer(target, expected)
+    require(result['transfer']['sha256'] == item['sha256'] and
+            result['standalone'] == {k:v for k,v in audit.items() if k != 'files'},
+            'Different standalone result')
+    return dict(result, pair=audit['files'])
+
+
 def build(checkout, run, plan_path):
     checked_archive(checkout, run)
     require(plan_path.parent == run, 'Keep the build plan in the private run')
@@ -561,6 +600,13 @@ def main():
     reader.add_argument('folder', type=Path)
     reader.add_argument('--head', required=True)
     reader.add_argument('--tree', required=True)
+    for name in ('deliver','read-transfer'):
+        action = commands.add_parser(name)
+        action.add_argument('path',type=Path)
+        action.add_argument('--head',required=True)
+        action.add_argument('--tree',required=True)
+        if name == 'deliver':
+            action.add_argument('--label',required=True)
     freezer = commands.add_parser('freeze')
     freezer.add_argument('run', type=Path)
     freezer.add_argument('settings', type=Path)
@@ -571,6 +617,11 @@ def main():
     try:
         if args.command == 'build':
             result = build(Path.cwd(), Path(os.path.abspath(args.run)), Path(os.path.abspath(args.plan)))
+        elif args.command in ('deliver','read-transfer'):
+            path = Path(os.path.abspath(args.path))
+            expected = identity({'head':args.head,'tree':args.tree})
+            result = (deliver(Path.cwd(), path, expected, args.label)
+                      if args.command == 'deliver' else read_transfer(path, expected))
         elif args.command == 'freeze':
             result = record_blind_freeze(
                 Path.cwd(), Path(os.path.abspath(args.run)), Path(os.path.abspath(args.settings)),

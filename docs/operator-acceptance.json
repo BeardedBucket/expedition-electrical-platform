@@ -142,5 +142,17 @@
     },
     "accepted": null,
     "automation": "packages/ingestion-runtime/tests/reference-study.test.ts"
+  },
+  {
+    "id": "benchmark",
+    "contract": {
+      "decision": "Inspect the proposed benchmark and its limits",
+      "interaction": "Compare document coverage and read offline results",
+      "consequence": "No provider requests or usage accounting",
+      "recovery": "Reopen the sealed offline run",
+      "authority": "Rehearsal grants no spending or product authority"
+    },
+    "accepted": null,
+    "automation": "scripts/benchmark-browser.mjs"
   }
 ]

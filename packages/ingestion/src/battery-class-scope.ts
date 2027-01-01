@@ -1,4 +1,9 @@
-import { noticeClauses, noticeQuantity, scopedNotice } from './publication-applicability.js';
+import {
+  noticeClauses,
+  noticeQuantity,
+  ownsNotice,
+  scopedNotice,
+} from './publication-applicability.js';
 import { artifactDigest } from './production-contracts.js';
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
 
@@ -7,6 +12,29 @@ import type { ProductionIngestWorkflowResult } from './production-ingest-workflo
 // identify a battery class. Keep the condition on the original statement.
 const designation =
   /^(?:nominal\s+battery(?:\s+voltage)?\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:V|volts?)|(\d+(?:\.\d+)?)\s*(?:V|volts?)\s+(?:nominal\s+battery|(?:battery\s+)?class))\b/i;
+
+// Only the qualified charging-power schedule uses W/V as an ordered pair
+// of output watts and nominal battery class. A bare voltage elsewhere is
+// not a class. Use the same pair when reconciling a contrary printed row.
+export function printedChargePair(label: string, literal: unknown) {
+  if (typeof literal !== 'string' || !/^pv rated charge power$/i.test(label.trim())) return;
+  const parts = /^((\d+(?:\.\d+)?)\s*W)\s*\/\s*(\d+(?:\.\d+)?)\s*V$/i.exec(literal.trim());
+  if (!parts || !(Number(parts[3]) > 0)) return;
+  return { reading: parts[1]!, watts: Number(parts[2]), voltage: Number(parts[3]) };
+}
+
+// A directed ceiling is adverse evidence only. Do not treat its value as
+// an independently approved replacement nameplate. For example a printed
+// limit in watts at one class does not erase the other classes or amperes.
+export function directedPowerScope(text: string) {
+  if (
+    !/\d\s*(?:k?W|watts?)\b/i.test(text) ||
+    !/\b(?:exceed(?:s|ing)?|limit(?:ed)?|cap|ceiling|maximum|derat\w*)\b/i.test(text) ||
+    noticeQuantity(text) !== 'charge_power_limit'
+  )
+    return;
+  return scopedNotice(text);
+}
 
 // A leading environmental clause is another axis, never a substitute
 // for the nominal designation. Strip only a measured altitude qualifier.
@@ -84,6 +112,13 @@ export function deterministicRestrictions(p: ProductionIngestWorkflowResult) {
     return doc.blocks.flatMap((b) => {
       const quote = b.content;
       if (!quote || !['text_block', 'paragraph', 'list_item'].includes(b.kind)) return [];
+      // An explicit subject may govern an adjacent imperative in the same
+      // printed statement. Keep the full witness, including its model. A
+      // different named variant cannot inherit the publication's subject.
+      const directive = directedPowerScope(quote);
+      if (directive && ownsNotice(quote, model, false)) {
+        return [{ model, quote, capture, locator: b.locator.path ?? b.id, ...directive }];
+      }
       const body = subjectBody(quote, model);
       if (!body) return [];
       return noticeClauses(body).flatMap(({ clause }) => {

@@ -108,10 +108,7 @@ function SourceReview({ job, client, onUpdate, view }: Props & { view: Review })
     (row) =>
       !row.fact.locator.startsWith('visual.v1/') && !view.draft.product.role_proposal?.protection,
   );
-  const peers = (row: Row) =>
-    !issue || issue === 'measurement' || issue === 'unit'
-      ? []
-      : ((issue === 'revision' ? row.publicationPeers : row.related) ?? []);
+  const peers = (row: Row) => (issue ? (row.relatedByIssue?.[issue] ?? []) : []);
   const negative = outcome === 'reject' || outcome === 'defer';
   const taking = outcome === 'accept' || outcome === 'correct';
   const decisions: AuthoredFactDecision[] = [];

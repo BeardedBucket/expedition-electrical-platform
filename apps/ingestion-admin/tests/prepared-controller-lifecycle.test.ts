@@ -591,13 +591,17 @@ async function runOperator(
         { action: 'confirm', inspected: stamps(2), rationale: 'Missing the final notes' },
         400,
       );
+      // The questions concern these readings, not the shared panel heading.
+      // Use the structured judgments the current reviewer actually submits.
       await decide('thermal ceiling', {
         action: 'hold',
+        issue: 'condition',
         rationale:
           'Does the green curve give a guaranteed ceiling or an illustrative value at 45 degrees C?',
       });
       await decide('signal relationship', {
         action: 'reject',
+        issue: 'measurement',
         rationale: 'Crossing is not a node. J2 goes to return.',
       });
       await decide('fuse example', {
