@@ -20,6 +20,7 @@ import {
   artifactDigest,
   authoredReviewSnapshot,
   authoredReviewProgress,
+  relatedAssertions,
   retainedAuthoredSource,
   preparedProtectionRevisions,
   authoredFactRepresentation,
@@ -861,6 +862,8 @@ export const jobDetail = (
               );
               return {
                 ...f,
+                related: relatedAssertions(entry.proposal.draft, f.fact, 'model'),
+                publicationPeers: relatedAssertions(entry.proposal.draft, f.fact, 'revision'),
                 representation: authoredFactRepresentation(
                   entry.proposal.draft,
                   f.effective_fact,

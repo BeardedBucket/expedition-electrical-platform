@@ -407,6 +407,28 @@ export function createOperatorApi(
             if (req.method === 'GET') return send(res, 200, await library.list(simulator));
             if (req.method !== 'POST' || !req.headers.origin) throw Error();
             const data = await jsonValue(req, true);
+            if (
+              !simulator &&
+              data &&
+              typeof data === 'object' &&
+              'intake' in data &&
+              'cursor' in data &&
+              Object.keys(data).length === 2
+            ) {
+              return send(
+                res,
+                200,
+                await library.allocate(
+                  data.cursor,
+                  'standard',
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  { selected: data.intake, owner },
+                ),
+              );
+            }
             if (simulator && data && typeof data === 'object' && 'manage' in data) {
               const { manage, revision, scopes, label } = data as Record<string, unknown>;
               return send(res, 200, library.manage(manage, revision, scopes, label));
@@ -438,6 +460,7 @@ export function createOperatorApi(
             reference[2] && library ? await library.open(Number(reference[2])) : research;
           const slot = Number(reference[2] ?? 0);
           library?.available(slot);
+          if (library) await library.verifyOrigin(slot);
           if (req.method === 'GET' && reference[3]) {
             if (reference[3].endsWith('.pdf')) {
               if (!library) throw Error();

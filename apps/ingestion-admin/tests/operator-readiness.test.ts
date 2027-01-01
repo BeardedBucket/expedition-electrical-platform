@@ -50,6 +50,12 @@ it('requires reinspection for changed intervention behavior even at unchanged pa
   const members = [
     ...collect('apps'),
     'scripts/reference_queue.html',
+    'scripts/operator-acceptance.ts',
+    'docs/operator-acceptance.json',
+    'scripts/reference_regions.py',
+    'data/ingestion/review-reasons.json',
+    'packages/ingestion/src/authored-fact-review.ts',
+    'packages/ingestion/src/authored-admission.ts',
     'scripts/reference-practice.mjs',
     'scripts/reference-observer.mjs',
     'scripts/reference_fixture.py',
@@ -73,4 +79,37 @@ it('requires reinspection for changed intervention behavior even at unchanged pa
   );
   const accepted = JSON.parse(readFileSync(resolve(root, 'docs/operator-inventory.json'), 'utf8'));
   expect(pending).toEqual(accepted);
+});
+
+import entries from '../../../docs/operator-acceptance.json';
+import { impact, effort } from '../../../scripts/operator-acceptance.js';
+
+it('requires targeted verification on any changed consequence and never grades a passive wait', () => {
+  expect(new Set(entries.map((e) => e.id)).size).toBe(entries.length);
+  for (const entry of entries) {
+    expect(readFileSync(resolve(entry.automation), 'utf8')).toBeTruthy();
+    expect(impact(entry, false).reusable).toBe(false);
+  }
+  expect(entries.filter((e) => impact(e, true).reusable).map((e) => e.id)).toEqual([
+    'navigate',
+    'help',
+    'inspect',
+    'submit',
+  ]);
+  for (const k of Object.keys(entries[0]!.contract)) {
+    const changed = structuredClone(entries[0]!);
+    Object.assign(changed.contract, { [k]: 'altered' });
+    expect(impact(changed, true)).toMatchObject({
+      material: [k],
+      reusable: false,
+      needsPerson: true,
+    });
+  }
+  expect(effort({ waiting: 25, setup: 0 })).toMatchObject({
+    waiting: 25,
+    activeReview: null,
+    setup: 0,
+    resourceIncident: null,
+  });
+  expect(() => effort({ activeReview: -1 })).toThrow();
 });

@@ -495,6 +495,10 @@
             </div>
             <div id="actions" class="row"></div>
             <div id="editor"></div>
+            <label id="issueField" hidden>What is in doubt? (required)
+              <select id="issue"><option value="">Choose a reason</option></select>
+            </label>
+            <div id="linked"></div>
             <label
               ><span id="reasonLabel">Clarification or question (optional)</span><textarea id="reason" rows="2"></textarea>
             </label>
@@ -553,7 +557,7 @@
         )
           return;
         const { queue, digest } = JSON.parse(el('payload').textContent);
-        ensure(queue.decision_contract === 'maintainer.v2' && /^[a-f0-9]{64}$/.test(digest));
+        ensure(queue.decision_contract === 'maintainer.v3' && /^[a-f0-9]{64}$/.test(digest));
         const rows = queue.rows,
           keys = Object.keys(rows).filter((k) => rows[k].reasons.length);
         const labels = {
@@ -788,6 +792,43 @@
           }
         }
         const pendingNotes = new Map();
+        const pendingScope = new Map();
+        for (const [key,name] of Object.entries(queue.reasons)) add(el('issue'),'option',name).value=key;
+        function impacted(row,issue) {
+          return Object.keys(rows).filter(k=>k!==keys[index] && !rows[k].quality_only && rows[k].claim &&
+            (issue==='revision' ? rows[k].binding.sha256===row.binding.sha256 :
+              row.dependencies?.[k]?.includes(issue)));
+        }
+        function linked(row,issue,independent={}) {
+          const panel=el('linked');
+          panel.replaceChildren();
+          for(const [key,action] of Object.entries(actions)){
+            if(key===keys[index]||!action.issue||action.independent?.[keys[index]])continue;
+            const origin=rows[key];
+            if((action.issue==='revision' && origin.binding.sha256===row.binding.sha256) ||
+               origin.dependencies?.[keys[index]]?.includes(action.issue)){
+              add(panel,'p','On hold because '+title(origin.claim)+' disputes '+queue.reasons[action.issue]+
+                '. Your decision is saved separately. Revisit that reading to resolve the shared issue.');
+            }
+          }
+          const targets=impacted(row,issue);
+          if(!targets.length)return;
+          add(panel,'strong',targets.length===1?'One other reading shares this evidence':targets.length+' other readings share this evidence');
+          add(panel,'p','Saving will put the related evidence on hold for comparison. Earlier decisions stay saved. If another passage independently supports a reading, identify it below to keep that reading separate.');
+          for(const key of targets){
+            const other=rows[key];
+            const block=details(panel,title(other.claim)+' · '+(labels[actions[key]?.action]??(other.reasons.length?'Awaiting review':'Corroborated')));
+            reading(block,other.claim);
+            supporting(block,other,other.claim);
+            if(actions[key]?.reason)add(block,'p',actions[key].reason);
+            const note=add(add(block,'label','Independent support, if any · give the passage and explain why this issue does not apply'),'textarea');
+            note.dataset.peer=key;
+            note.value=independent[key]??'';
+          }
+        }
+        const exceptions=()=>Object.fromEntries([...el('linked').querySelectorAll('[data-peer]')]
+          .filter(n=>n.value.trim()).map(n=>[n.dataset.peer,n.value.trim()]));
+        el('issue').onchange=()=>{linked(current(),el('issue').value); preview();};
         // Help never selects a judgment, edits a reason or marks the form dirty.
         // Hover and keyboard focus give a preview. Click or tap keeps it open.
         const help = el('ownershipHelp'), tip = el('ownershipNote'), anchor = el('modelHelp');
@@ -841,10 +882,11 @@
           const gap = c && c.kind === 'unavailable';
           el('ownershipStatus').textContent = mismatch
             ? 'This reading names another part.'
-            : gap ? 'No assertion is available for this reading.' : '';
+            : gap ? 'No assertion is available for this reading.'
+            : row.contradiction && !row.alternatives ? 'The printed endpoint differs. Confirmation requires a corrected reading.' : '';
           for (const radio of document.querySelectorAll('[name=action]')) {
             if (radio.value === 'correct') radio.disabled = !c || !!mismatch || !!gap;
-            if (radio.value === 'confirm') radio.disabled = !!row.claim && (!c || !!mismatch || !!gap || !!c.uncertainty.trim());
+            if (radio.value === 'confirm') radio.disabled = !!row.claim && (!c || !!mismatch || !!gap || !!c.uncertainty.trim() || (row.contradiction && !row.alternatives));
           }
           // A reason belongs to this decision on this reading. Do not carry
           // an earlier rejection into a different action or alternative.
@@ -853,19 +895,23 @@
           const next = JSON.stringify([keys[index], selection(), value]);
           if (reason.dataset.owner !== next) {
             const before = reason.dataset.owner;
-            if (before) pendingNotes.set(before, reason.value);
+            if (before) {
+              pendingNotes.set(before,reason.value);
+              pendingScope.set(before,{issue:el('issue').value,independent:exceptions()});
+            }
             const saved = actions[keys[index]];
             const restored = saved && saved.action === value && (saved.selection ?? null) === selection();
             reason.value = pendingNotes.get(next) ?? (restored ? saved.reason ?? '' : '');
+            const scope=pendingScope.get(next)??(restored?saved:null);
+            el('issue').value=scope?.issue??'';
+            linked(row,el('issue').value,scope?.independent);
             reason.dataset.owner = next;
             reason.removeAttribute('aria-invalid');
           }
-          reason.required = required;
-          el('reasonLabel').textContent = value === 'reject'
-            ? 'Reason for rejection (required) · What is wrong with this reading?'
-            : value === 'insufficient'
-              ? 'Reason for uncertainty (required) · What can’t you determine?'
-              : 'Clarification or question (optional)';
+          el('issueField').hidden=!required;
+          el('issue').required=required;
+          reason.required=false;
+          el('reasonLabel').textContent=required?'Further explanation (optional)':'Clarification or question (optional)';
           p.replaceChildren();
           if (!value) return;
           add(p, 'strong', 'Before saving · ' + model);
@@ -874,11 +920,11 @@
               ? 'Record this section as inspected. No specification is added.'
               : 'Keep this section open for follow-up. No specification is added.'
             : {
-                confirm: 'Use this reading once in the research comparison after final review.',
+                confirm: 'Save this reading for the comparison. Any unresolved shared issue keeps it on hold.',
                 correct:
                   'Use the corrected reading in the comparison. Keep the original and every saved revision.',
                 reject:
-                  'Exclude only this reading from the comparison. Other readings receive no automatic credit.',
+                  'Exclude this reading. Shared issues can also put related readings on hold.',
                 insufficient: 'Keep the question open without counting an assertion.',
               }[value];
           add(p, 'p', consequence);
@@ -907,7 +953,7 @@
                 related.add(v.claim.subject + ' · ' + v.claim.concept);
             }
           if (related.size)
-            add(p, 'p', 'Related evidence stays separate · ' + [...related].join(', '));
+            add(p, 'p', 'Related readings · ' + [...related].join(', '));
           add(
             p,
             'p',
@@ -971,6 +1017,7 @@
           for (const entry of [...entries].reverse()) {
             const a = entry.action;
             add(block, 'h3', 'Revision ' + entry.revision + ' · ' + labels[a.action]);
+            if(a.issue)add(block,'p',queue.reasons[a.issue]);
             if (a.reason) add(block, 'p', a.reason);
             const v = a.correction ?? current().alternatives?.[a.selection];
             if (v) reading(block, v);
@@ -1008,6 +1055,7 @@
             ? 'Does this apply to ' + person.model + '?'
             : r.page_question ? 'Does page ' + r.page + ' affect ' + person.model + '?' : 'Is anything missing for ' + person.model + '?';
           pendingNotes.clear();
+          pendingScope.clear();
           delete el('reason').dataset.owner;
           el('why').textContent = r.reasons
             .map((t) =>
@@ -1055,8 +1103,8 @@
             }
             for (const k of r.related) {
               const other = rows[r.publication + '-' + k];
-              if (other?.claim) {
-                add(el('compare'), 'strong', 'Separate reading · This decision applies only to the proposal above.');
+              if (other?.claim && !other.quality_only) {
+                add(el('compare'), 'strong', 'Related reading · Check the shared evidence.');
                 reading(el('compare'), other.claim);
                 supporting(el('compare'), other, other.claim);
               }
@@ -1065,7 +1113,9 @@
             for (const [name, c] of Object.entries(r.readings)) {
               add(d, 'strong', name);
               reading(d, c);
-              supporting(d, r, c);
+              if (r.quality_holds?.some(item => item.reader === name))
+                add(d, 'p', 'Withheld from comparison. The cited region has no visible marks.');
+              else supporting(d, r, c);
               for (const e of c.evidence)
                 add(d, 'p', 'Page ' + e.page + ' · ' + e.locator + ' · ' + e.passage);
             }
@@ -1192,14 +1242,14 @@
             return message(
               'Check the exact variant and unresolved conditions. Correct, reject or leave unresolved.',
             );
-          const note = el('reason');
-          if (note.required && !/[^\s\u0085\u001c-\u001f\u200b]/u.test(note.value)) {
-            note.setAttribute('aria-invalid', 'true');
-            note.focus();
-            return message('Enter a brief reason before saving.');
+          const issue=el('issue');
+          if(issue.required&&!issue.value){
+            issue.focus();
+            return message('Choose what is in doubt before saving.');
           }
           attempted = {
             action: a,
+            ...(issue.required?{issue:issue.value,independent:exceptions()}:{}),
             reason: el('reason').value.trim(),
             correction: a === 'correct' ? structuredClone(edit) : null,
             ...(r.alternatives ? { selection: selection() } : {}),
@@ -1236,8 +1286,7 @@
             ensure(m.queue === digest);
             if (m.type === 'restore' && !active) {
               ensure(
-                keys.length &&
-                  keys.length === m.pending &&
+                keys.length === m.pending &&
                   Number.isInteger(m.revision) &&
                   m.history.length === m.revision,
               );
@@ -1246,7 +1295,7 @@
               revision = m.revision;
               history.push(...m.history);
               Object.assign(actions, m.actions);
-              const routine = Object.values(rows).filter((r) => !r.reasons.length);
+              const routine = Object.values(rows).filter((r) => !r.reasons.length && !r.quality_only);
               el('counts').textContent =
                 routine.length + ' corroborated readings outside this sample';
               for (const r of routine) {
@@ -1257,6 +1306,12 @@
               active = true;
               el('problem').hidden = true;
               el('workspace').hidden = false;
+              if(!keys.length){
+                el('workspace').hidden=true;
+                el('problem').hidden=false;
+                el('problem').textContent='No supported findings to judge. Inspect coverage and the original page mapping before preparing a replacement. No review has been completed.';
+                return;
+              }
               openRow(
                 Math.max(
                   0,

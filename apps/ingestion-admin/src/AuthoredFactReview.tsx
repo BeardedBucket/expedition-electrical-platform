@@ -1,3 +1,4 @@
+import reviewReasons from '../../../data/ingestion/review-reasons.json';
 import { useCallback, useState } from 'react';
 import type { AuthoredFactDecision } from '@expedition/ingestion';
 import { OperatorApiError, type OperatorApi, type OperatorJobDetail } from './api.js';
@@ -49,6 +50,8 @@ export function AuthoredFactReview(props: Props) {
 function SourceReview({ job, client, onUpdate, view }: Props & { view: Review }) {
   const [reason, setReason] = useState(''),
     [query, setQuery] = useState('');
+  const [issue, setIssue] = useState<keyof typeof reviewReasons | ''>('');
+  const [exceptions, setExceptions] = useState<Record<string, string>>({});
   const [outcome, setOutcome] = useState<AuthoredFactDecision['outcome'] | ''>('');
   const [applicability, setApplicability] = useState<AuthoredFactDecision['applicability'] | ''>(
     '',
@@ -101,6 +104,15 @@ function SourceReview({ job, client, onUpdate, view }: Props & { view: Review })
   );
   const awaiting = chosen.filter((f) => !opened.has(f.fact.id));
   const locked = busy || stale || !view.editable;
+  const canCorrect = chosen.every(
+    (row) =>
+      !row.fact.locator.startsWith('visual.v1/') && !view.draft.product.role_proposal?.protection,
+  );
+  const peers = (row: Row) =>
+    !issue || issue === 'measurement' || issue === 'unit'
+      ? []
+      : ((issue === 'revision' ? row.publicationPeers : row.related) ?? []);
+  const negative = outcome === 'reject' || outcome === 'defer';
   const taking = outcome === 'accept' || outcome === 'correct';
   const decisions: AuthoredFactDecision[] = [];
   let problem = '';
@@ -114,6 +126,16 @@ function SourceReview({ job, client, onUpdate, view }: Props & { view: Review })
           outcome,
           applicability,
           rationale: reason.trim(),
+          ...(negative && issue
+            ? {
+                issue,
+                independent: Object.fromEntries(
+                  peers(row)
+                    .filter((k) => exceptions[k]?.trim())
+                    .map((k) => [k, exceptions[k]!.trim()]),
+                ),
+              }
+            : {}),
           prior_decision_digest: row.review?.decision_digest ?? null,
           ...(outcome === 'correct' ? correction(row.effective_fact, role, edits[id] ?? {}) : {}),
         };
@@ -148,6 +170,7 @@ function SourceReview({ job, client, onUpdate, view }: Props & { view: Review })
     outcome &&
     applicability &&
     decisions.length > 0 &&
+    (!negative || !!issue) &&
     confirmed &&
     !problem &&
     (!taking || ['exact_model', 'conditional'].includes(applicability)) &&
@@ -155,6 +178,9 @@ function SourceReview({ job, client, onUpdate, view }: Props & { view: Review })
 
   function choose(ids: string[], focus?: string) {
     setSelected(ids);
+    setExceptions({});
+    setIssue('');
+    setOutcome('');
     if (focus) setCurrent(focus);
     setConfirmed(false);
     setSaved('');
@@ -167,7 +193,7 @@ function SourceReview({ job, client, onUpdate, view }: Props & { view: Review })
     setConfirmed(false);
     try {
       const next = await client.authoredFactReview(job.summary.id, {
-        version: 'authored-fact-review-request.v1',
+        version: 'authored-fact-review-request.v2',
         expected_job_version: view.job_version,
         expected_snapshot: view.snapshot,
         proposal_digest: view.proposal_digest,
@@ -357,16 +383,44 @@ function SourceReview({ job, client, onUpdate, view }: Props & { view: Review })
             value={outcome}
             onChange={(e) => {
               setOutcome(e.target.value as typeof outcome);
+              setIssue('');
+              setExceptions({});
               setConfirmed(false);
             }}
           >
             <option value="">Choose an outcome</option>
             <option value="accept">Confirm</option>
-            <option value="correct">Correct</option>
+            {canCorrect && <option value="correct">Correct</option>}
             <option value="reject">Reject</option>
             <option value="defer">Unable to determine</option>
           </select>
         </label>
+        {!canCorrect && (
+          <p>
+            This selection needs a new source inspection to change its meaning. Keep the original or
+            leave a disputed reading out.
+          </p>
+        )}
+        {negative && (
+          <label>
+            What is in doubt? (required)
+            <select
+              value={issue}
+              onChange={(e) => {
+                setIssue(e.target.value as typeof issue);
+                setExceptions({});
+                setConfirmed(false);
+              }}
+            >
+              <option value="">Choose a reason</option>
+              {Object.entries(reviewReasons).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           Applicability decision
           <select
@@ -398,6 +452,45 @@ function SourceReview({ job, client, onUpdate, view }: Props & { view: Review })
           return (
             <article key={id}>
               <h4>Before saving · {row.fact.locator}</h4>
+              {row.disputes?.map((d) => (
+                <p key={d.id}>
+                  Engineering use on hold · {reviewReasons[d.issue]} disputed for {d.id}. Resolve
+                  that decision first.
+                </p>
+              ))}
+              {negative && peers(row).length > 0 && (
+                <div>
+                  <strong>These readings share the disputed evidence</strong>
+                  <p>
+                    Saving suspends their engineering use. Existing decisions remain saved. Identify
+                    separate support to keep an independent reading available.
+                  </p>
+                  {view.facts
+                    .filter((f) => peers(row).includes(f.fact.id) && !selected.includes(f.fact.id))
+                    .map((f) => (
+                      <details key={f.fact.id}>
+                        <summary>
+                          {quantityName(f.fact.quantity)} · {f.fact.locator} ·{' '}
+                          {f.review ? decisionName(f.review.decision.outcome) : 'Open'}
+                        </summary>
+                        <FactSummary fact={f.effective_fact} />
+                        <button type="button" onClick={() => setCurrent(f.fact.id)}>
+                          Inspect related evidence
+                        </button>
+                        <label>
+                          Independent passage and explanation, if applicable
+                          <textarea
+                            value={exceptions[f.fact.id] ?? ''}
+                            onChange={(e) => {
+                              setExceptions({ ...exceptions, [f.fact.id]: e.target.value });
+                              setConfirmed(false);
+                            }}
+                          />
+                        </label>
+                      </details>
+                    ))}
+                </div>
+              )}
               <FactSummary fact={row.effective_fact} />
               <button type="button" onClick={() => setCurrent(id)}>
                 Review evidence for {quantityName(row.fact.quantity)}

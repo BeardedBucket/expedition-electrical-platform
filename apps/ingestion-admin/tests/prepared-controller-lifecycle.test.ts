@@ -127,6 +127,7 @@ async function runOperator(
   native = false,
   single = false,
   competition?: Competition,
+  challenge?: { stage: 'approval' | 'admission' | 'current'; classes: string; other: boolean },
 ) {
   const root = await mkdtemp(join(tmpdir(), 'controller-operator-'));
   const canonical = join(root, 'canonical');
@@ -208,12 +209,17 @@ async function runOperator(
             const captured = publications
               ? publications.find((x) => x.requested_uri === uri)
               : source;
+            if (challenge && !captured && uri.endsWith('/q2.pdf'))
+              return {
+                status: 'failed',
+                issues: [{ code: 'network_error', message: 'Offline fictional bulletin' }],
+              };
             assert(captured, 'Unknown fictional publication requested');
             return { status: 'success', source: captured, issues: [] };
           },
         },
         policy: {
-          max_captured_candidates: publications ? publications.length : 0,
+          max_captured_candidates: challenge ? 6 : publications ? publications.length : 0,
           retention_status: 'retained',
           snapshot_store: new LocalSnapshotStore(join(root, 'snapshots')),
         },
@@ -892,6 +898,33 @@ async function runOperator(
       assert(!('decision' in projected.assignment));
       assert(!(await service.getJob(job.id)).approval);
     }
+    async function publishNotice() {
+      const [page, ...other] = controllerPublications('late');
+      const text = page!.body.text!.replace(
+        '</h1>',
+        '</h1><p>See mandatory Q2 correction for ' +
+          challenge!.classes +
+          ' rated power before use.</p><a href="q2.pdf">Technical bulletin Q2</a>',
+      );
+      const bytes = new TextEncoder().encode(text);
+      publications = [
+        {
+          ...page!,
+          body: { bytes, text },
+          content_hash: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),
+        },
+        ...other,
+      ];
+      const next = await service.createJob({ ...job.intake, id: 'fictional.notice' });
+      const result = await service.prepareJob(next.id);
+      assert(result.preparation?.status === 'review_ready');
+      assert(
+        reconciledEngineeringEvidence(result.preparation).inventory.exceptions.some(
+          (e) => e.reason === 'missing_companion' && e.quote.includes('Q2'),
+        ),
+      );
+      return next;
+    }
     let current = before;
     if (
       scope === 'withdraw' ||
@@ -975,6 +1008,19 @@ async function runOperator(
       await request('product_reviewer', '/review/approve', current.consent, 409);
       assert(!(await service.getJob(job.id)).approval);
       await setProfile('reviewed');
+    }
+    if (challenge && challenge.stage !== 'current') {
+      if (challenge.stage === 'admission')
+        await request('product_reviewer', '/review/approve', current.consent);
+      await publishNotice();
+      if (challenge.stage === 'approval')
+        await request('product_reviewer', '/review/approve', current.consent, 409);
+      else await request('corpus_maintainer', '/finalize', { write: true }, 409);
+      const state = await service.getJob(job.id);
+      assert.equal(!!state.approval, challenge.stage === 'admission');
+      assert(!state.finalization_request);
+      assert.deepEqual(await readdir(canonical), []);
+      throw rejectedChallenge;
     }
     await request('product_reviewer', '/review/approve', current.consent);
     if (firstAcquisition) {
@@ -1154,7 +1200,30 @@ async function runOperator(
       assert(!facts.some((f) => /overload|timing/i.test(f.quantity)));
     }
     let later;
-    if (competition === 'late') {
+    if (challenge) {
+      const saved = structuredClone(verified.record);
+      const late = await publishNotice();
+      const warm = await service.currentEngineeringRecord(saved);
+      const fresh = isolatedService();
+      assert.deepEqual(await fresh.currentEngineeringRecord(saved), warm);
+      const historical = compareClasses(component(saved));
+      const active = compareClasses(component(warm));
+      for (const c of [historical.nominal, historical.other, active.nominal, active.other])
+        check(c, charge, 'satisfied');
+      for (const c of [historical.nominal, historical.other]) check(c, power, 'satisfied');
+      check(active.nominal, power, 'unresolved');
+      check(active.other, power, challenge.other ? 'unresolved' : 'satisfied');
+      const { rename } = await import('node:fs/promises');
+      const path = join(root, 'jobs', late.id + '.json');
+      await rename(path, path + '.absent');
+      await assert.rejects(
+        isolatedService().currentEngineeringRecord(saved),
+        /publication missing/,
+      );
+      await rename(path + '.absent', path);
+      assert.deepEqual(await isolatedService().currentEngineeringRecord(saved), warm);
+      assert.deepEqual(saved, verified.record);
+    } else if (competition === 'late') {
       const saved = structuredClone(verified.record);
       const original = await service.currentEngineeringRecord(saved);
       const cache = structuredClone(original);
@@ -2132,4 +2201,24 @@ it('reopens one approved selection without a verifier principal [automatic]', as
     restored,
     runs,
   });
+}, 240000);
+
+const rejectedChallenge = Symbol('stopped before authority');
+it('rechecks omitted and approved power independently at approval, admission and restart', async () => {
+  for (const stage of ['approval', 'admission'] as const)
+    await assert.rejects(
+      runOperator('partial', false, false, true, 'late', {
+        stage,
+        classes: '48 V and 12 V',
+        other: false,
+      }),
+      (e) => e === rejectedChallenge,
+    );
+  for (const [classes, other] of [
+    ['12 V and 48 V', false],
+    ['48000 mV and 12 V', false],
+    ['12 V and 24 V', true],
+    ['24 V and 12 V', true],
+  ] as const)
+    await runOperator('partial', false, false, true, 'late', { stage: 'current', classes, other });
 }, 240000);

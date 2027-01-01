@@ -326,6 +326,8 @@ class OwnerReviewTest(unittest.TestCase):
 def load_tests(loader, tests, pattern):
     from test_recovery import RecoveryTest
     tests.addTests(loader.loadTestsFromTestCase(RecoveryTest))
+    from test_reference_review import DependencyChecks
+    tests.addTests(loader.loadTestsFromTestCase(DependencyChecks))
     from test_reference_inventory import ReferenceInventoryTest
     tests.addTests(loader.loadTestsFromTestCase(ReferenceInventoryTest))
     return tests

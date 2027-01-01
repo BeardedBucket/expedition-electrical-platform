@@ -180,7 +180,7 @@ describe('one operator, separate observer', () => {
         leaked: JSON.stringify(observed).includes(canary),
         linked: observed.at(-2).savedState.receipt === hash(decision),
         borrowed: observed.at(-1).savedState.receipt !== null,
-        late: missing[2].firstChoice !== null || missing[3].goal !== null,
+        late: missing[2].firstSubmittedAction !== null || missing[3].goal !== null,
         goalMismatch: trial({
           action: 'connect',
           actual: 'paired',
@@ -210,7 +210,7 @@ describe('one operator, separate observer', () => {
       expect(report[0]).toMatchObject({
         actualAction: 'reject',
         prediction: 'only-this-reading',
-        firstChoice: 'reject',
+        firstSubmittedAction: 'reject',
         outcome: 'UNVERIFIED',
         assistance: 'explanation',
         closedUnassisted: true,
@@ -305,7 +305,7 @@ describe('one operator, separate observer', () => {
         outcome: 'PASS',
         reasoning: 'matched',
         neutralTask: goals.coverage,
-        firstChoice: 'coverage',
+        firstSubmittedAction: 'coverage',
         assessment: {
           goal: 1,
           exposure: 2,

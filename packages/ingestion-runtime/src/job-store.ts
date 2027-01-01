@@ -1,4 +1,4 @@
-import { assertActiveStorage } from '@expedition/ingestion';
+import { assertActiveStorage, type ProductScope } from '@expedition/ingestion';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   extendsDiscovery,
@@ -42,6 +42,9 @@ export interface IngestionJobStore {
   load(id: string): Promise<IngestionJob>;
   loadVersioned(id: string): Promise<VersionedIngestionJob>;
   save(job: IngestionJob, expectedVersion: string): Promise<string>;
+  withPublicationGuard?<T>(product: ProductScope, action: () => Promise<T>): Promise<T>;
+  checkMembership?(product: ProductScope, witnessed: ReadonlySet<string>): Promise<void>;
+  readVersion?(id: string): Promise<string>;
   listJobIds?(): Promise<readonly string[]>;
 }
 
@@ -486,11 +489,176 @@ const reviewedSemanticDecisionHistory = (
     : []),
 ];
 
+export function intakeScope({ intake }: IngestionJob): ProductScope {
+  return {
+    manufacturer: intake.manufacturer,
+    model: intake.product_model,
+    part: intake.manufacturer_part_number ?? null,
+  };
+}
+const prefix = (product: ProductScope) =>
+  '.publication-' + artifactDigest(product).split(':').at(-1);
+// Original publications survive a legitimate re-preparation in the recovery
+// history. A disappearing job or rollback must not lift an objection. Pin
+// append-only reader entries independently from the mutable review state.
+export function publicationWitnesses(job: IngestionJob) {
+  const previous = [
+    ...(job.source_resolution_recovery_history ?? []),
+    ...(job.preparation_recovery_history ?? []),
+  ].map((x) => x.preparation);
+  const sources = [...previous, ...(job.preparation ? [job.preparation] : [])].map((p) =>
+    artifactDigest([p.captures, p.document_extractions, p.acquisition]),
+  );
+  const entries = [
+    ...sources,
+    ...(job.passage_replays ?? []).map((p) => p.packet_digest),
+    ...(job.visual_reviews ?? []).map((v) => artifactDigest(v)),
+  ];
+  return entries.map((entry) => job.id + '-' + entry.split(':').at(-1));
+}
+
 export class FileIngestionJobStore implements IngestionJobStore {
   readonly root: string;
   constructor(root: string) {
     if (!root) throw new Error('Job storage root is required.');
     this.root = resolve(root);
+  }
+
+  async withPublicationGuard<T>(product: ProductScope, action: () => Promise<T>) {
+    assertActiveStorage(this.root);
+    const path = join(this.root, prefix(product) + '.lock');
+    let lock;
+    // Allow a short competing local write (100 waits of 30 ms) before
+    // returning a retryable conflict. This is a UI latency budget, never
+    // a lease. A timeout cannot transfer ownership or remove a lock.
+    for (let retry = 0; !lock; retry++) {
+      try {
+        lock = await open(path, 'wx');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        if (retry >= 100)
+          throw new JobStoreConflictError(
+            'Publication review is busy. Reload before retrying. Inspect abandoned locks offline.',
+          );
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+    }
+    try {
+      return await action();
+    } finally {
+      await lock.close();
+      await rm(path);
+    }
+  }
+
+  async checkMembership(product: ProductScope, witnessed: ReadonlySet<string>) {
+    const start = prefix(product) + '-';
+    const missing = new Set(witnessed);
+    for (const entry of await readdir(this.root, { withFileTypes: true })) {
+      const name = entry.name;
+      if (!name.toLowerCase().startsWith(start.toLowerCase())) continue;
+      // On NTFS a case-only rename must never hide a member. A backup that
+      // copied the JSON files but dropped hidden members is incomplete too.
+      if (
+        !entry.isFile() ||
+        !name.startsWith(start) ||
+        !name.endsWith('.member') ||
+        !missing.delete(name.slice(start.length, -7))
+      )
+        throw new JobStoreConflictError(
+          'Related publication missing or changed. Restore the original job and its history before retrying.',
+        );
+    }
+    if (missing.size)
+      throw new JobStoreConflictError(
+        'Publication membership is incomplete. Restore the hidden files or reconcile a legacy inventory against its preserved original.',
+      );
+  }
+
+  /** Explicit offline migration only. The expected set must be obtained from
+   * an independently retained complete inventory, never inferred from gaps.
+   * No existing marker is removed. A partial migration remains fail closed. */
+  async registerRetainedWitnesses(product: ProductScope, expected: ReadonlyMap<string, string>) {
+    return this.withPublicationGuard(product, async () => {
+      const seen = new Set<string>();
+      const matched = new Set<string>();
+      for (const id of await this.listJobIds()) {
+        const { job, version } = await this.loadVersioned(id);
+        if (prefix(intakeScope(job)) !== prefix(product)) continue;
+        if (expected.get(id) !== version)
+          throw new JobStoreConflictError('Legacy inventory differs');
+        matched.add(id);
+        for (const w of publicationWitnesses(job)) seen.add(w);
+      }
+      if (!matched.size || expected.size !== matched.size)
+        throw new JobStoreConflictError('Legacy inventory incomplete');
+      for (const key of seen) await this.addWitness(product, key);
+      await this.checkMembership(product, seen);
+    });
+  }
+
+  private async addWitness(product: ProductScope, key: string) {
+    const path = join(this.root, prefix(product) + '-' + key + '.member');
+    const marker = await open(path, 'ax').catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== 'EEXIST') throw e;
+      return undefined;
+    });
+    if (!marker) return;
+    try {
+      await marker.sync();
+    } finally {
+      await marker.close();
+    }
+    return path;
+  }
+
+  private async publishEvidence<T>(
+    job: IngestionJob,
+    prior: IngestionJob | undefined,
+    write: () => Promise<T>,
+  ) {
+    const before = new Set(prior ? publicationWitnesses(prior) : []);
+    const after = new Set(publicationWitnesses(job));
+    if ([...before].some((w) => !after.has(w)))
+      throw new JobStoreConflictError('Cannot remove a retained publication witness.');
+    if (after.size === before.size) return write();
+    const product = intakeScope(job);
+    return this.withPublicationGuard(product, async () => {
+      // Publish the witness first. An interrupted replacement leaves a
+      // detectable gap, never an apparently clean inventory.
+      const created: string[] = [];
+      try {
+        for (const key of after) {
+          if (before.has(key)) continue;
+          const path = await this.addWitness(product, key);
+          if (path) created.push(path);
+        }
+        return await write();
+      } catch (error) {
+        // Roll back only markers created by this live attempt when the old
+        // durable record is provably still in place. Ambiguous or interrupted
+        // writes keep their markers for independent recovery, even on Windows.
+        const actual = await readFile(this.path(job.id), 'utf8').catch(
+          (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : undefined),
+        );
+        if (prior ? actual === encodeRecord(prior) : actual === null) {
+          for (const path of created) await rm(path);
+        }
+        throw error;
+      }
+    });
+  }
+  async readVersion(id: string) {
+    // Cheap freshness check for a previously validated envelope. Scope is
+    // cached only for these exact bytes. Never trust the stored digest alone.
+    const raw = await readFile(this.path(id), 'utf8');
+    const { digest, payload } = JSON.parse(raw);
+    if (
+      typeof payload !== 'string' ||
+      createHash('sha256').update(payload).digest('hex') !== digest
+    )
+      throw new InvalidIngestionJobRecord('Corrupt ingestion job ' + id);
+    return digest as string;
   }
 
   private path(id: string): string {
@@ -527,17 +695,19 @@ export class FileIngestionJobStore implements IngestionJobStore {
       throw new Error('Invalid job schema or state.');
     const path = this.path(job.id);
     await mkdir(this.root, { recursive: true });
-    if (job.batch_creation_digest) {
-      await publishNewRecord(path, encodeRecord(job));
-      return;
-    }
-    const file = await open(path, 'wx');
-    try {
-      await file.writeFile(encodeRecord(job), 'utf8');
-      await file.sync();
-    } finally {
-      await file.close();
-    }
+    return this.publishEvidence(job, undefined, async () => {
+      if (job.batch_creation_digest) {
+        await publishNewRecord(path, encodeRecord(job));
+        return;
+      }
+      const file = await open(path, 'wx');
+      try {
+        await file.writeFile(encodeRecord(job), 'utf8');
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+    });
   }
 
   async load(id: string): Promise<IngestionJob> {
@@ -980,7 +1150,7 @@ export class FileIngestionJobStore implements IngestionJobStore {
             'The active source can change only through source acceptance or recovery.',
           );
       }
-      return await this.writeReplacement(job);
+      return await this.publishEvidence(job, previous.job, () => this.writeReplacement(job));
     } finally {
       try {
         await lock.close();

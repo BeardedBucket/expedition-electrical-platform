@@ -161,7 +161,7 @@ class ReferenceInventoryTest(unittest.TestCase):
             report=reconcile(self.binding,original(*readings),original(*rows),challenge({}))
             return {k for k,v in report['rows'].items() if v['reasons']}
         self.assertEqual(sample(rows),sample(rows[::-1]))
-        self.assertEqual(len(sample(rows)),5)
+        self.assertEqual(len(sample(rows)),3)
         self.add('A',original(*rows))
         self.add('B',original(*rows))
         pair=first_pair(self.root,self.study,'1')
@@ -177,7 +177,9 @@ class ReferenceInventoryTest(unittest.TestCase):
     def test_review_reasons_bound_to_choice_and_contract(self):
         q,review=self.filled()
         key=next(k for k,row in q['rows'].items() if row['claim'])
-        self.assertEqual(q['decision_contract'],'maintainer.v2')
+        self.assertEqual(q['decision_contract'],'maintainer.v3')
+        q['decision_contract']='maintainer.v2'
+        review['queue']=hash_of(q)
         old=dict(q,decision_contract='maintainer.v1')
         for verb in ['reject','insufficient']:
             action=review['actions'][key]=dict(action=verb,correction=None)
@@ -207,7 +209,7 @@ class ReferenceInventoryTest(unittest.TestCase):
         self.assertEqual(decisions(legacy,dict(review,queue=hash_of(legacy)))[key]['status'],'unresolved')
         with self.assertRaisesRegex(ValueError,'Invalid action'):
             decisions(q,review)
-        review['actions'][key]=dict(action='insufficient',reason='missing duty',correction=None)
+        review['actions'][key]=dict(action='insufficient',issue='measurement',reason='missing duty',correction=None)
         self.assertEqual(decisions(q,review)[key]['status'],'unresolved')
         review['actions'][key]=dict(action='correct',reason='p1 scope',correction=claim(scope='DC'))
         self.assertEqual(decisions(q,review)[key]['value']['scope'],'DC')
@@ -228,7 +230,10 @@ class ReferenceInventoryTest(unittest.TestCase):
     def test_draft_excludes_automatic_credit_and_foreign_actions(self):
         q,review=self.filled()
         key=next(k for k,row in q['rows'].items() if row['claim'])
-        single=dict(review,actions={key:dict(action='insufficient',reason='No duty stated',correction=None)})
+        q['rows']['second']=dict(q['rows'][key])
+        review['actions']['second']=dict(review['actions'][key])
+        review['queue']=hash_of(q)
+        single=dict(review,actions={key:dict(action='insufficient',issue='measurement',reason='No duty stated',correction=None)})
         held=decisions(q,single,draft=True)
         self.assertEqual(set(held),{key})
         self.assertEqual(held[key]['status'],'unresolved')
@@ -242,6 +247,7 @@ class ReferenceInventoryTest(unittest.TestCase):
             decisions(q,dict(single,queue=hash_of({})),draft=True)
         for change in [dict(passage='987 A'),dict(locator='sibling row'),dict(box=[0,0,1,1])]:
             foreign=claim(scope='DC',evidence=[dict(claim()['evidence'][0],**change)])
+            single['actions'][key].pop('issue',None)
             single['actions'][key].update(action='correct',correction=foreign)
             for draft in (False,True):
                 with self.assertRaisesRegex(ValueError,'original evidence'):
@@ -267,7 +273,7 @@ class ReferenceInventoryTest(unittest.TestCase):
                    effort=meta(b'',self.binding,'a')['effort'])
         with self.assertRaisesRegex(ValueError,'unavailable evidence'):
             decisions(q,draft,draft=True)
-        action.update(action='reject',reason='The model is missing',correction=None)
+        action.update(action='reject',issue='measurement',reason='The model is missing',correction=None)
         self.assertEqual(decisions(q,draft,draft=True)[key]['remaining'],1)
 
     def test_reject_is_targeted_and_disputed_absence_is_never_credit(self):
@@ -279,6 +285,7 @@ class ReferenceInventoryTest(unittest.TestCase):
         pair=first_pair(self.root,self.study,'1')
         self.add('C',challenge(pair),pair)
         q=compile_queue(self.root,self.study)
+        q['rows']['page']=dict(claim=None,binding=self.binding,reasons=['Readers disagree about this page'])
         actions={k:dict(action='confirm',reason='',correction=None) for k in q['rows']}
         review=dict(queue=hash_of(q),reviewer='fictional',actions=actions,
                     effort=meta(b'',self.binding,'a')['effort'])
@@ -287,11 +294,11 @@ class ReferenceInventoryTest(unittest.TestCase):
         actions[disputed]['selection']=meaning(sibling)
         with self.assertRaisesRegex(ValueError,'wrong-subject'):
             adjudicated(q,review)
-        actions[disputed].update(action='reject',selection=None,reason='Other model')
+        actions[disputed].update(action='reject',selection=None,issue='measurement',reason='Other model')
         with self.assertRaisesRegex(ValueError,'Select'):
             adjudicated(q,review)
         actions[disputed]['selection']=meaning(sibling)
-        actions[absence].update(action='reject',reason='One region missed')
+        actions[absence].update(action='reject',issue='measurement',reason='One region missed')
         final=adjudicated(q,review)
         self.assertEqual(set(final['rejected']),{absence,disputed})
         self.assertEqual(set(final['unresolved']),{absence,disputed})
@@ -302,6 +309,7 @@ class ReferenceInventoryTest(unittest.TestCase):
         self.assertEqual(row['remaining'],1)
         self.assertEqual([v['value'] for v in final['assertions'].values()],[separate])
         self.assertEqual(final['denominators'],{'human_confirmed':1})
+        actions[absence].pop('issue',None)
         actions[absence].update(action='correct',correction=claim())
         with self.assertRaisesRegex(ValueError,'empty region'):
             adjudicated(q,review)
@@ -312,6 +320,7 @@ class ReferenceInventoryTest(unittest.TestCase):
         self.assertEqual(held['decisions'][absence]['status'],'sample_inspected')
         self.assertEqual(held['assertions'],final['assertions'])
         self.assertFalse(held['rejected'])
+        actions[disputed].pop('issue',None)
         actions[disputed].update(action='confirm',selection=meaning(true))
         restored=adjudicated(q,review)
         self.assertEqual(restored['denominators'],{'human_confirmed':2})
@@ -321,11 +330,14 @@ class ReferenceInventoryTest(unittest.TestCase):
 
     def test_service_binds_exact_pages_reopens_final_and_rejects_damaged_evidence(self):
         q,review=self.filled()
-        png=b'\x89PNG\r\n\x1a\nfixture'
+        from reference_regions import display_image
+        ppm=b'P6\n8 8\n255\n'+bytes(8*8*3)
+        png=display_image(ppm)
         with self.assertRaisesRegex(ValueError,'publication'):
             present(self.root,q,{'1':b'other'})
         with patch('reference_study.subprocess.run') as run:
-            run.return_value.stdout=png
+            run.return_value.stdout=ppm
+            run.return_value.stderr=b""
             display=execute(self.root,self.pin,'queue',{})
         queue=get(self.root/'queue.json')
         self.assertEqual(display['queue'],hash_of(queue))
@@ -336,7 +348,7 @@ class ReferenceInventoryTest(unittest.TestCase):
         self.assertEqual(display['view'],digest(html))
         self.assertNotIn(b'__RESEARCH_DATA__',html)
         key=next(k for k,row in queue['rows'].items() if row['claim'])
-        single=dict(queue=hash_of(queue),actions={key:dict(action='reject',reason='Incorrect reading',correction=None)},
+        single=dict(queue=hash_of(queue),actions={key:dict(action='reject',issue='measurement',reason='Incorrect reading',correction=None)},
                     reviewer='fictional',effort=review['effort'])
         for command in ('draft','review'):
             with self.assertRaisesRegex(ValueError,'Explain'):
@@ -431,8 +443,8 @@ class ReferenceInventoryTest(unittest.TestCase):
                 final=adjudicated(q,dict(queue=hash_of(q),reviewer='fixture',actions=actions,
                                   effort=meta(b'',self.binding,'a')['effort']))
                 self.assertEqual(len(final['assertions']),1 if x==y else 2)
-                # The two additional empty-region samples are independent of the dispute.
-                self.assertEqual(len(actions),3 if x==y else 4)
+                # Unclaimed regions are separate quality evidence.
+                self.assertEqual(len(actions),1 if x==y else 2)
                 self.assertEqual(sum('alternatives' in row for row in q['rows'].values()),int(x==y))
 
     def test_conflicting_readings_need_real_resolution(self):
@@ -449,14 +461,15 @@ class ReferenceInventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Competing values'):
             adjudicated(q,review)
         target=next(k for k,row in q['rows'].items()if 'B0' in row.get('readings',{}))
-        review['actions'][target].update(action='insufficient',reason='transposed at p1')
+        review['actions'][target].update(action='insufficient',issue='measurement',reason='transposed at p1')
         final=adjudicated(q,review)
         self.assertEqual(final['unresolved'],[target])
         self.assertEqual(final['denominators'],{'human_confirmed':1})
+        review['actions'][target].pop('issue',None)
         review['actions'][target].update(action='correct',correction=claim(evidence=wrong['evidence']))
         self.assertEqual(len(adjudicated(q,review)['assertions']),1)
         first=next(k for k,row in q['rows'].items() if 'A0' in row.get('readings',{}))
-        review['actions'][first].update(action='reject')
+        review['actions'][first].update(action='reject',issue='measurement')
         with self.assertRaisesRegex(ValueError,'both confirmed and rejected'):
             adjudicated(q,review)
 
@@ -695,7 +708,7 @@ class ReferenceInventoryTest(unittest.TestCase):
             if not other['claim']:
                 review['actions'][sample]=dict(action='confirm',correction=None)
         self.assertEqual(len(adjudicated(q,review)['assertions']),1)
-        review['actions'][key].update(action='insufficient',selection=None,reason='No unambiguous reading')
+        review['actions'][key].update(action='insufficient',selection=None,issue='measurement',reason='No unambiguous reading')
         self.assertFalse(adjudicated(q,review)['assertions'])
 
     def test_same_printed_line_can_support_two_independent_measurements(self):
@@ -752,6 +765,7 @@ class ReferenceInventoryTest(unittest.TestCase):
         for verb,remaining in [('confirm',0),('insufficient',1),('reject',1)]:
             choice=dict(queue=hash_of(q),reviewer='test',effort=meta(b'',self.binding,'A')['effort'],
                         actions=dict(gap=dict(action=verb,correction=None,reason='Check scope')))
+            if verb!='confirm':choice['actions']['gap']['issue']='applicability'
             result=decisions(q,choice)['gap']
             self.assertEqual(result['remaining'],remaining)
             self.assertIsNone(result['value'])

@@ -1,3 +1,4 @@
+import { covers, intervalContains } from './applicability.js';
 import { chargingInstructionChecks } from './charging-instructions.js';
 import { electricalRatingRole } from './source-grounded-draft.js';
 import { restrictedSourceFact, heldSourceConflicts } from './source-grounded-draft.js';
@@ -1471,7 +1472,7 @@ const within = (a: unknown, b: unknown): boolean | undefined =>
   typeof a === 'number' && typeof b === 'number'
     ? a === b
     : typeof a === 'number' && b && typeof b === 'object' && 'min' in b && 'max' in b
-      ? a >= Number(b.min) && a <= Number(b.max)
+      ? intervalContains(a, { min: Number(b.min), max: Number(b.max) })
       : undefined;
 const normalizedMode = (mode: string) =>
   (
@@ -3371,7 +3372,24 @@ export function evaluateFunctionalDiagnostic(
               (h.nominal_v === undefined ||
                 use.battery_nominal_voltage_v === undefined ||
                 h.nominal_v === use.battery_nominal_voltage_v) &&
-              (!h.solar_only || use.mode === 'solar_charging'),
+              (!h.solar_only || use.mode === 'solar_charging') &&
+              // A generic charging request cannot rule out a mode-specific
+              // restriction. Only typed operating inputs can prove separation.
+              (!h.scope ||
+                covers(h.scope, {
+                  battery_voltage_v: use.battery_nominal_voltage_v,
+                  altitude_m: use.altitude_m,
+                  duration_s: use.duration_s,
+                  ambient_temperature_c:
+                    use.temperature_point === 'ambient' ? use.temperature_c : undefined,
+                  mode: use.mode === 'charging' || use.mode === 'charge' ? undefined : use.mode,
+                  duty:
+                    use.rating_basis === 'peak' || use.rating_basis === 'continuous'
+                      ? use.rating_basis
+                      : undefined,
+                  hardware_revision: draft.product.hardware_revision,
+                  part: draft.product.manufacturer_part_number,
+                }) !== 'outside'),
           ) ?? [];
         const limit = suspended.length ? undefined : published;
         const selected = suspended.length ? [] : eligible;

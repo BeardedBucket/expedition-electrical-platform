@@ -114,47 +114,53 @@ export function reconcileAuthoredEngineeringScope(
 ) {
   const role = entry.proposal.draft.product.role_proposal;
   const excluded = new Map(exclusions.map(({ fact_id, rationale }) => [fact_id, rationale]));
-  const rows = authoredReviewProgress(entry, history).map(({ fact, effective_fact, review }) => {
-    const qualification = qualifyEngineeringProperty(effective_fact, 'functional-v1');
-    const id = fact.id;
-    let reason: string | undefined;
-    if (role?.source_fact_ids.includes(id)) reason = 'Role interpretation has its own review.';
-    else if (!review) reason = 'Source assertion review is pending.';
-    else if (review.kind !== 'source_assertion')
-      reason = 'Relationship review has its own approval.';
-    else if (!['accept', 'correct'].includes(review.decision.outcome))
-      // The disposition withholds this assertion even when the reviewer added
-      // no free text. Never use the presence of a note as engineering consent.
-      reason = review.decision.rationale.trim()
-        ? review.decision.rationale
-        : review.decision.outcome === 'reject'
-          ? 'Rejected for this model. Original evidence retained.'
-          : 'Unable to determine. Evidence remains unresolved.';
-    else if (role?.protection && !role.protection.property_fact_ids.includes(id))
-      reason = 'Outside the reviewed protection property scope.';
-    else if (review.decision.applicability === 'conditional' && !effective_fact.conditions.length)
-      reason = 'Conditional review has no evaluable source predicate.';
-    else if (!qualification.typed)
-      reason = qualification.missing.join('; ') || 'No applicable typed engineering contract.';
+  const rows = authoredReviewProgress(entry, history).map(
+    ({ fact, effective_fact, review, disputes }) => {
+      const qualification = qualifyEngineeringProperty(effective_fact, 'functional-v1');
+      const id = fact.id;
+      let reason: string | undefined;
+      if (role?.source_fact_ids.includes(id)) reason = 'Role interpretation has its own review.';
+      else if (disputes?.length)
+        reason =
+          'Shared evidence disputed by ' +
+          disputes.map((x) => x.id + ' (' + x.issue + ')').join(', ');
+      else if (!review) reason = 'Source assertion review is pending.';
+      else if (review.kind !== 'source_assertion')
+        reason = 'Relationship review has its own approval.';
+      else if (!['accept', 'correct'].includes(review.decision.outcome))
+        // The disposition withholds this assertion even when the reviewer added
+        // no free text. Never use the presence of a note as engineering consent.
+        reason = review.decision.rationale.trim()
+          ? review.decision.rationale
+          : review.decision.outcome === 'reject'
+            ? 'Rejected for this model. Original evidence retained.'
+            : 'Unable to determine. Evidence remains unresolved.';
+      else if (role?.protection && !role.protection.property_fact_ids.includes(id))
+        reason = 'Outside the reviewed protection property scope.';
+      else if (review.decision.applicability === 'conditional' && !effective_fact.conditions.length)
+        reason = 'Conditional review has no evaluable source predicate.';
+      else if (!qualification.typed)
+        reason = qualification.missing.join('; ') || 'No applicable typed engineering contract.';
 
-    const exclusion = excluded.get(id);
-    if (exclusion !== undefined) {
-      if (reason || role?.protection)
-        throw new AuthoredAdmissionError(400, 'Invalid engineering scope exclusion: ' + id);
-      excluded.delete(id);
-    }
-    return {
-      fact_id: id,
-      quantity: effective_fact.quantity,
-      locator: effective_fact.locator,
-      fact_digest: artifactDigest(effective_fact),
-      pending_review: !review,
-      ...(qualification.contract ? { contract: qualification.contract.id } : {}),
-      engineering_use:
-        reason || exclusion !== undefined ? ('withheld' as const) : ('selected' as const),
-      ...(reason || exclusion !== undefined ? { reason: reason ?? exclusion } : {}),
-    };
-  });
+      const exclusion = excluded.get(id);
+      if (exclusion !== undefined) {
+        if (reason || role?.protection)
+          throw new AuthoredAdmissionError(400, 'Invalid engineering scope exclusion: ' + id);
+        excluded.delete(id);
+      }
+      return {
+        fact_id: id,
+        quantity: effective_fact.quantity,
+        locator: effective_fact.locator,
+        fact_digest: artifactDigest(effective_fact),
+        pending_review: !review,
+        ...(qualification.contract ? { contract: qualification.contract.id } : {}),
+        engineering_use:
+          reason || exclusion !== undefined ? ('withheld' as const) : ('selected' as const),
+        ...(reason || exclusion !== undefined ? { reason: reason ?? exclusion } : {}),
+      };
+    },
+  );
   if (excluded.size)
     throw new AuthoredAdmissionError(
       400,
@@ -427,7 +433,9 @@ export function buildAuthoredAdmission({
   const progress = authoredReviewProgress(entry, history);
   const byId = new Map(progress.map((row) => [row.fact.id, row]));
   const exactAccepted = (row: (typeof progress)[number] | undefined) =>
-    row?.review && ['accept', 'correct'].includes(row.review.decision.outcome);
+    row?.review &&
+    !row.disputes?.length &&
+    ['accept', 'correct'].includes(row.review.decision.outcome);
 
   const pendingRoles: string[] = [];
   const roles = role.source_fact_ids.map((id) => {

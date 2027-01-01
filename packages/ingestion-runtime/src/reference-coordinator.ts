@@ -91,6 +91,9 @@ type Summary = {
     status: string;
     action: string;
     reason: string;
+    issue?: string;
+    disputes?: { key: string; issue: string }[];
+    quality?: { cause: string }[];
     original: Finding | null;
     value: Finding | null;
     readings: Record<string, Finding>;

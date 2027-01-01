@@ -207,6 +207,9 @@ it('shows a stale save failure, retains non-decisions and requires reloading cur
   fireEvent.change(screen.getByLabelText('Source-meaning decision'), {
     target: { value: 'defer' },
   });
+  fireEvent.change(screen.getByLabelText('What is in doubt? (required)'), {
+    target: { value: 'condition' },
+  });
   fireEvent.change(screen.getByLabelText('Applicability decision'), {
     target: { value: 'ambiguous' },
   });
@@ -324,6 +327,7 @@ it('withholds decisions on substituted bytes then reopens the exact original wit
   const set = (label: string, value: string) =>
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   set('Source-meaning decision', 'reject');
+  set('What is in doubt? (required)', 'measurement');
   set('Applicability decision', 'not_applicable');
   fireEvent.click(screen.getByLabelText(/I inspected/));
   const save = screen.getByRole('button', { name: 'Save selected source decisions' });

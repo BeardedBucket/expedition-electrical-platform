@@ -9,6 +9,8 @@ import subprocess
 from zipfile import ZipFile, ZipInfo
 
 from owner_review import digest, json_bytes, ordinary_file, parse_json, require
+from reference_regions import display_image, screen_regions
+from reference_inventory import shared_premises, REASONS, REASON_FILE
 from reference_inventory import (DECISION_CONTRACT, ISSUES, SAMPLING, assessment, compact, decisions, fields,
                                  hash_of, measure, reconcile, text, validate_challenge,
                                  meaning, technical, slot, descriptor,
@@ -77,7 +79,7 @@ def protocol():
     # Bind the behavior as well as its prose. No v1 result or draft can
     # silently resume against a new normalization, sampling or UI contract.
     return {p.name: digest(read(p)) for p in
-            (RUBRIC, READER, VIEW, HERE/'reference-page.mjs', HERE/'reference_inventory.py', HERE/'reference_study.py', HERE/'reference_service.py',
+            (RUBRIC, READER, VIEW, REASON_FILE, HERE/'reference_regions.py', HERE/'reference-page.mjs', HERE/'reference_inventory.py', HERE/'reference_study.py', HERE/'reference_service.py',
              HERE.parent/'packages/ingestion-runtime/src/reference-plan.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-compact.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-observations.ts',
@@ -89,6 +91,7 @@ def protocol():
              HERE.parent/'packages/ingestion-runtime/src/interpretation-provider.ts',
              HERE.parent/'apps/ingestion-admin/server/research.ts',
              HERE.parent/'apps/ingestion-admin/server/api.ts',
+             HERE.parent/'apps/ingestion-admin/server/ingestion-research.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-coordinator.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-policy.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-count.ts',
@@ -127,7 +130,7 @@ def initialize(root, parent, schedule, selected):
         items[key] = dict(identity=identity, pages=pages, sha256=digest(source),
                           package=digest(body), plan=row['hash'])
     require(items, 'Empty study')
-    study = dict(version='reference.v10', implementation=protocol(), prior=schedule, sampling=SAMPLING,
+    study = dict(version='reference.v11', implementation=protocol(), prior=schedule, sampling=SAMPLING,
                  protocol=digest(read(RUBRIC)), instructions=digest(read(READER)), items=items)
     write_json(root / 'study.json', study)
     return hash_of(study)
@@ -135,7 +138,7 @@ def initialize(root, parent, schedule, selected):
 
 def reopen(root, expected):
     study = get(root / 'study.json')
-    require(study.get('version') == 'reference.v10' and study.get('implementation') == protocol()
+    require(study.get('version') == 'reference.v11' and study.get('implementation') == protocol()
             and expected == hash_of(study) and study['protocol'] == digest(read(RUBRIC))
             and study['sampling'] == SAMPLING and study['instructions'] == digest(read(READER)),
             'Stale study or changed sampling')
@@ -319,7 +322,7 @@ def compile_queue(root, study):
                             absence={s: p['inventory'].get('absences', []) for s,p in pair.items()})
         for uid, row in group['rows'].items():
             rows[key + '-' + uid] = dict(row, publication=key, binding=binding)
-    return dict(study=hash_of(study), rows=rows, diagnostics=metrics, lineage=lineage,
+    return dict(study=hash_of(study), rows=shared_premises(rows), reasons=REASONS, publications=study['items'], diagnostics=metrics, lineage=lineage,
                 reference_effort=effort, decision_contract=DECISION_CONTRACT)
 
 
@@ -360,10 +363,15 @@ def adjudicated(queue, review):
     losses = {}
     # Never award the first readers points for an owner's correction or a
     # challenge. Score each sealed meaning once against each final stratum.
+    def eligible(row):
+        # Keep failed evidence in the quality record, without awarding a
+        # reader a match or a recovered restriction on a missing passage.
+        invalid={e.get('reader') for e in row.get('quality_holds',[])}
+        return [(k,c) for k,c in row.get('readings',{}).items() if k not in invalid]
     by_source = {}
     for original in queue['rows'].values():
         bucket = by_source.setdefault(original['binding']['sha256'], {})
-        for name, value in original.get('readings', {}).items():
+        for name, value in eligible(original):
             bucket.setdefault(meaning(value), set()).add(name[0])
     baseline = {}
     for uid, entry in retained.items():
@@ -380,14 +388,14 @@ def adjudicated(queue, review):
         # literal mismatches for inspection rather than claiming semantic recall.
         losses[uid] = {}
         for side in ('A', 'B'):
-            seen = [c for candidate in peers for name,c in candidate['readings'].items()
+            seen = [c for candidate in peers for name,c in eligible(candidate)
                     if name.startswith(side) and c['subject'] == row['subject']
                     and descriptor(c['concept']) == descriptor(row['concept'])
                     and technical(c)['scope'] == technical(row)['scope']
                     and sorted(c['conditions']) == sorted(row['conditions'])]
             losses[uid][side] = sorted(set(row['restrictions']) -
                                         {v for c in seen for v in c['restrictions']})
-        supported_by = {name[0] for candidate in peers for name,c in candidate['readings'].items()
+        supported_by = {name[0] for candidate in peers for name,c in eligible(candidate)
                         if meaning(c) == meaning(row)}
         if supported_by == {'C'}:
             outcomes['confirmed_shared_omissions'] += 1
@@ -405,32 +413,39 @@ def adjudicated(queue, review):
 def present(root, queue, sources, persist=put):
     # Show whole rendered pages with switchable regions. Render original bytes
     # again. 144 dpi gives 2 pixels per PDF point for inspection, not metrology.
-    expected = {r['publication']: r['binding']['sha256'] for r in queue['rows'].values()}
+    expected = {k:r['sha256'] for k,r in queue['publications'].items()}
     require(expected and {k: digest(raw) for k, raw in sources.items()} == expected,
             'Missing or substituted publication')
     pages = {}
     for key, source in sources.items():
-        count = next(row['binding']['pages'] for row in queue['rows'].values()
-                     if row['publication'] == key)
+        count = queue['publications'][key]['pages']
         for page in range(1, count + 1):
-            png = subprocess.run(['pdftoppm', '-f', str(page), '-l', str(page), '-singlefile',
-                                  '-r', '144', '-png', '-'], input=source, stdout=subprocess.PIPE,
-                                 check=True).stdout
-            require(png.startswith(b'\x89PNG\r\n\x1a\n'), 'Missing page')
+            scan=subprocess.run(['pdftoppm','-f',str(page),'-l',str(page),'-singlefile',
+                                 '-r','144','-'],input=source,capture_output=True,check=True)
+            require(not scan.stderr.strip(),'PDF renderer reported a problem. Check the original before rebuilding.')
+            png=display_image(scan.stdout)
             file = f'{key}-{page}.png'
             persist(root / file, png)
             pages[file] = digest(png)
-    bind_pages(queue, pages)
+    inspect_pages(root,queue,pages)
     persist(root / 'pages.json', json_bytes(pages))
     persist(root / 'queue.json', json_bytes(queue))
     persist(root / 'review.html', review_view(queue))
 
 
+def inspect_pages(root, queue, pages):
+    def page_bytes(name):
+        image=read(root/name)
+        require(digest(image)==pages[name],'Changed rendered evidence')
+        return image
+    bind_pages(queue,pages)
+    screen_regions(queue,page_bytes)
+    shared_premises(queue['rows'])
+
+
 def bind_pages(queue, pages):
-    # The aggregate pins the inventory. The browser also needs each digest
-    # to check the particular image it decodes, including a late page change.
-    expected = {f"{r['publication']}-{i}.png" for r in queue['rows'].values()
-                for i in range(1, r['binding']['pages'] + 1)}
+    expected = {f"{key}-{i}.png" for key,b in queue['publications'].items()
+                for i in range(1,b['pages']+1)}
     require(expected and isinstance(pages, dict) and set(pages) == expected,
             'Incomplete display evidence')
     queue.update(rendered=hash_of(pages), rendered_pages=pages)
@@ -446,13 +461,58 @@ def review_view(queue):
 def checked_queue(root, study):
     queue = compile_queue(root, study)
     pages = get(root / 'pages.json')
-    bind_pages(queue, pages)
+    inspect_pages(root,queue,pages)
     require(get(root / 'queue.json') == queue and read(root / 'review.html') == review_view(queue),
             'Stale evidence queue or review display')
-    expected = {f'{key}-{i}.png' for key,b in study['items'].items() for i in range(1,b['pages']+1)}
-    require(set(pages) == expected and all(digest(read(root / k)) == v for k,v in pages.items()),
-            'Changed rendered evidence')
     return queue
+
+
+def checked_resolution(root, marker, review, reference):
+    # The already sealed comparison cannot be used after a later edit,
+    # a missing draft, or an owner change, even if the result hash agrees.
+    resolved = get(root/'study-resolved.json')
+    count = len(list(root.glob('study-draft-*.json')))
+    require(count and resolved['review']==review and resolved['summary']['reference']==reference
+            and marker['owner']==review['reviewer'], 'Stale research acceptance')
+    for i in range(1,count+1):
+        draft = get(root/f'study-draft-{i}.json')
+        require(draft['queue']==review['queue'] and draft['reviewer']==marker['owner']
+                and (i<count or draft==review), 'Changed research history')
+
+
+def accepted_comparison(root, pin, origin_digest, reference, scope):
+    """Read-only evaluator input. This function is never called by a discovery reader.
+
+    Use the installation's independently reopened intake receipt and accepted
+    study commitment. Do not obtain the three pins from a discovery response.
+    """
+    request = root/'ingestion'/'request.json'
+    require(digest(read(request)) == origin_digest, 'Changed ingestion request')
+    origin = get(request)
+    marker = get(root/'study-accepted.json')
+    study, sources = reopen(root, pin)
+    require(origin['version']=='research-origin.v1' and origin['scope']==scope==marker['scope']
+            and marker['reference']==reference and marker['owner'].strip()
+            and origin['schedule']==study['prior'] and origin['requester'].strip()
+            and origin['requestId'].strip(), 'Different request or authority')
+    require([s['number'] for s in origin['sources']]==list(sources)
+            and [job['publication'] for job in origin['jobs']]==origin['sources'],
+            'Missing selected publication')
+    for version in origin['sources']:
+        key = version['number']
+        original = study['items'][key]
+        require(original['identity']=={k:version[k] for k in ('model','manufacturer','part')}
+                and original['plan']==version['plan'] and original['pages']==version['pages']
+                and original['sha256']==version['source']==digest(sources[key])
+                and read(root/'ingestion'/(original['sha256']+'.pdf'))==sources[key],
+                'Changed publication scope')
+    queue = checked_queue(root,study)
+    review = get(root/'actions.json')
+    value = adjudicated(queue,review)
+    checked_resolution(root,marker,review,reference)
+    require(value==get(root/'reference.json') and hash_of(value)==reference,
+            'Stale or disputed reference')
+    return value
 
 
 def successor(old, previous, study, queue, review, final, expected):

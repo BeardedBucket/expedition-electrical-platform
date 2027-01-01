@@ -13,12 +13,13 @@ KINDS = ('rating', 'restriction', 'relationship', 'instruction', 'warning', 'opt
 # workload sampler and scoring strata. Old sealed reviews keep their earlier
 # action set and mandatory explanation rules when replayed.
 OPTIONAL_NOTES = 'maintainer.v1'
-DECISION_CONTRACT = 'maintainer.v2'
+REQUIRED_NOTES = 'maintainer.v2'
+DECISION_CONTRACT = 'maintainer.v3'
 LEGACY_ACTIONS = ('confirm', 'correct', 'insufficient', 'clarification')
 ACTIONS = ('confirm', 'correct', 'reject', 'insufficient')
 # Three routine checks and two unoccupied bands bound the extra inspection
 # effort per publication. Mandatory disputes and exceptions have no quota.
-SAMPLING = {'version': 'risk.bands.v5', 'bands': 3, 'agreements': 3, 'empty': 2}
+SAMPLING = {'version': 'risk.bands.v6', 'bands': 3, 'agreements': 3, 'empty': 2}
 
 
 def compact(value):
@@ -498,13 +499,8 @@ def reconcile(binding, left, right, challenge, *, inspected_pages=()):
     empty = {f'p{page}-band{band+1}': (page, band)
              for page in range(1, pages+1) for band in range(SAMPLING['bands'])
              if page not in inspected_pages and (page, band) not in occupied}
-    for key in sample(empty, source, 'empty'):
-        page, band = empty[key]
-        rows[key] = dict(id=key, claim=None, page=page,
-                         absences={side: [e for e in doc.get('absences',[]) if e['page']==page]
-                                   for side,doc in [('A',left),('B',right)]},
-                         box=[0, band/SAMPLING['bands'], 1,
-                         1/SAMPLING['bands']], reasons=['Apparently empty section sample'])
+    # The display renderer accounts for every band and samples only
+    # unclaimed visible content. QA samples are never maintainer actions.
     # Stable identities rather than count differences. Challenge additions never
     # enter either original reader's score.
     return dict(binding=binding, rows=rows, metrics=dict(
@@ -519,6 +515,68 @@ def reconcile(binding, left, right, challenge, *, inspected_pages=()):
         challenge_categories=dict(Counter(x['category'] for x in challenge['findings']))))
 
 
+# A premise is tied to evidence, not a keyword in the operator's note.
+from pathlib import Path
+REASON_FILE=Path(__file__).resolve().parents[1]/'data'/'ingestion'/'review-reasons.json'
+REASONS=json.loads(REASON_FILE.read_bytes())
+
+
+def shared_premises(rows):
+    '''Build a review graph before any action. Link physical citations across
+    quantities without declaring them to be the same technical assertion.'''
+    def sites(row):
+        # Use primary regions. An incidental cross-reference or the publication
+        # title alone cannot make all of its measurements depend on one cell.
+        invalid={e.get('reader') for e in row.get('quality_holds',[])}
+        return [v['evidence'][0] for name,v in row.get('readings',{}).items()
+                if v['evidence'] and name not in invalid]
+    for key,row in rows.items():
+        row['dependencies']={}
+        if not row.get('claim') or row.get('quality_only'):continue
+        for other,peer in rows.items():
+            if (other==key or peer['binding']['sha256']!=row['binding']['sha256']
+                    or not peer.get('claim') or peer.get('quality_only')):continue
+            shared=set()
+            for a in sites(row):
+                for b in sites(peer):
+                    if a['page']!=b['page']:continue
+                    if a['box']==b['box'] or (a['locator']==b['locator'] and a['passage']==b['passage']):
+                        shared.update(['model','applicability','column','heading','condition','unavailable'])
+                    if a['locator']==b['locator']:
+                        shared.update(['heading','column'])
+            if shared:
+                row['dependencies'][other]=sorted(shared)
+            # A revision dispute concerns the publication, not just a nearby
+            # measurement. The UI can restrict it to a selected subset.
+    return rows
+
+
+def disputes(rows, key, code):
+    if code=='revision':
+        return {k for k,r in rows.items() if k!=key and r.get('claim') and not r.get('quality_only')
+                and rows[key]['binding']['sha256']==r['binding']['sha256']}
+    return {k for k,reasons in rows[key].get('dependencies',{}).items() if code in reasons}
+
+
+def apply_disputes(queue, actions, results):
+    # Evaluate the complete current snapshot after collecting all decisions.
+    # Preserve the selected action even when a shared premise suspends credit.
+    for key,action in sorted(actions.items()):
+        code=action.get('issue')
+        if not code:continue
+        affected=disputes(queue['rows'],key,code)
+        exceptions=action.get('independent',{})
+        require(isinstance(exceptions,dict) and set(exceptions)<=affected and
+                all(text(note) for note in exceptions.values()),'Explain independent support for each exception')
+        results[key].update(issue=code,independent=exceptions,affected=sorted(affected-set(exceptions)))
+        for target in sorted(affected-set(exceptions)):
+            if target not in results:continue
+            r=results[target]
+            r.setdefault('disputes',[]).append(dict(key=key,issue=code))
+            if r['status'] in ('human_confirmed','independently_corroborated'):
+                r.update(status='unresolved',remaining=1)
+    return results
+
 def decisions(queue, review, *, draft=False):
     """Validate a local draft against the same evidence as a final judgment.
 
@@ -528,15 +586,19 @@ def decisions(queue, review, *, draft=False):
     fields(review, 'queue actions effort reviewer')
     require(hash_of(queue) == review['queue'] and text(review['reviewer']), 'Stale or unsigned review')
     current = 'decision_contract' in queue
-    require(not current or queue['decision_contract'] in (OPTIONAL_NOTES, DECISION_CONTRACT), 'Unknown decision contract')
+    require(not current or queue['decision_contract'] in (OPTIONAL_NOTES, REQUIRED_NOTES, DECISION_CONTRACT), 'Unknown decision contract')
     measure(review['effort'])
     actions = review['actions']
     pending = {k for k, row in queue['rows'].items() if row['reasons']}
-    require(isinstance(actions, dict) and actions and set(actions) <= pending
+    require(isinstance(actions, dict) and (actions or not pending) and set(actions) <= pending
             and (draft or set(actions) == pending), 'Incomplete or foreign actions')
     results = {}
     for key, row in queue['rows'].items():
         if draft and key not in actions:
+            continue
+        if row.get('quality_only'):
+            results[key]=dict(status='unresolved', value=None, source=row['binding']['sha256'],
+                              remaining=1,quality_holds=row['quality_holds'])
             continue
         value = row['claim']
         options = row.get('alternatives')
@@ -548,7 +610,13 @@ def decisions(queue, review, *, draft=False):
             # The queue hash selects the decision rules. Keep old optional notes
             # replayable without silently filling a gap in a new judgment.
             note = ' reason' if not current or isinstance(action, dict) and 'reason' in action else ''
-            fields(action, 'action correction' + note + (' selection' if options else ''))
+            scoped=queue.get('decision_contract')==DECISION_CONTRACT
+            extra=''
+            if scoped and isinstance(action,dict) and action.get('action') in ('reject','insufficient'):
+                require(isinstance(action.get('issue'),str) and action['issue'] in REASONS,
+                        'Explain which evidence is disputed')
+                extra=' issue'+(' independent' if 'independent' in action else '')
+            fields(action, 'action correction' + note + extra + (' selection' if options else ''))
             verb = action['action']
             require(verb in (ACTIONS if current else LEGACY_ACTIONS) and
                     isinstance(action.get('reason', ''), str), 'Invalid action')
@@ -562,7 +630,7 @@ def decisions(queue, review, *, draft=False):
                 else:
                     require(selection is None, 'Hold the entire dispute')
                     value = None
-            if queue.get('decision_contract') == DECISION_CONTRACT and verb in ('reject','insufficient'):
+            if queue.get('decision_contract') == REQUIRED_NOTES and verb in ('reject','insufficient'):
                 why = action.get('reason', '')
                 require(any(not ch.isspace() and ch not in '\u200b\ufeff' for ch in why),
                         'Explain the rejection or uncertainty')
@@ -605,7 +673,7 @@ def decisions(queue, review, *, draft=False):
                 remaining = (len(options) - 1 if options else
                              int(value is None or value['kind'] == 'unavailable'))
             results[key].update(action=verb, remaining=remaining)
-    return results
+    return apply_disputes(queue,actions,results) if queue.get('decision_contract')==DECISION_CONTRACT else results
 
 def assessment(results, scores):
     """Post-discovery analysis only. Stage diagnosis is explicit and evidence backed."""

@@ -528,6 +528,20 @@ export function StudyResults({
               {active.manufacturer} · {active.model}
             </h3>
             <strong>{text(active.status)}</strong>
+            {active.issue && <p>Disputed evidence · {text(active.issue)}</p>}
+            {active.disputes?.map((d) => (
+              <p key={d.key}>
+                Held for a shared {text(d.issue)} issue with{' '}
+                {rows.find((r) => r.key === d.key)?.original?.concept ?? 'another reading'}. The
+                original decision is preserved.
+              </p>
+            ))}
+            {!!active.quality?.length && (
+              <p>
+                No visible support at the cited location. Check the page mapping and reader output
+                before using this statement.
+              </p>
+            )}
             <p>{active.reason ? 'Reason or note · ' + active.reason : ''}</p>
             {active.remaining > 0 && <p>{active.remaining} remaining questions</p>}
             {active.original && (

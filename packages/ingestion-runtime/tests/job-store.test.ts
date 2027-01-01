@@ -363,3 +363,95 @@ describe('job-store atomic replacement and cleanup', () => {
     expect(await readFile(destination, 'utf8')).not.toBe('');
   });
 });
+
+it('serializes publication changes across independent stores and detects missing witnesses', async () => {
+  const { root, store, current } = await setupSemanticHistory();
+  const second = new FileIngestionJobStore(root);
+  const { intakeScope, publicationWitnesses } = await import('../src/job-store.js');
+  const product = intakeScope(current);
+  const seen = new Set(publicationWitnesses(current));
+  await second.checkMembership(product, seen);
+  await expect(second.checkMembership(product, new Set())).rejects.toThrow(JobStoreConflictError);
+  const sequence: string[] = [];
+  let queued: Promise<void> | undefined;
+  await store.withPublicationGuard(product, async () => {
+    queued = second.withPublicationGuard(product, async () => {
+      sequence.push('second');
+    });
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    sequence.push('first');
+  });
+  await queued;
+  expect(sequence).toEqual(['first', 'second']);
+});
+
+it('detects incomplete legacy backups and case aliases before publication use', async () => {
+  const { root, current, version, store } = await setupSemanticHistory();
+  const { intakeScope, publicationWitnesses } = await import('../src/job-store.js');
+  const expected = new Set(publicationWitnesses(current));
+  const product = intakeScope(current);
+  const marker = (await readdir(root)).find((x) => x.endsWith('.member'))!;
+  const second = new FileIngestionJobStore(root);
+  await rename(join(root, marker), join(root, marker.toUpperCase()));
+  await expect(second.checkMembership(product, expected)).rejects.toThrow(JobStoreConflictError);
+  await rm(join(root, marker.toUpperCase()));
+  await expect(second.checkMembership(product, expected)).rejects.toThrow(/incomplete/);
+  await expect(
+    store.registerRetainedWitnesses(product, new Map([[current.id, 'stale']])),
+  ).rejects.toThrow(/differs/);
+  await expect(
+    store.registerRetainedWitnesses(
+      product,
+      new Map([
+        [current.id, version],
+        ['missing', version],
+      ]),
+    ),
+  ).rejects.toThrow(/incomplete/);
+  await store.registerRetainedWitnesses(product, new Map([[current.id, version]]));
+  await second.checkMembership(product, expected);
+  expect(await second.readVersion(current.id)).toBe(version);
+});
+
+import { recordProof, verifyObservations } from '../../../scripts/architecture-proof.js';
+it('retains a recoverable inventory after a Windows replacement refusal or lost acknowledgement [witnesses]', async ({
+  task,
+}) => {
+  const { current } = await setupSemanticHistory();
+  const { store, root, version } = await setup();
+  const { intakeScope, publicationWitnesses } = await import('../src/job-store.js');
+  const product = intakeScope(current);
+  const replace = vi
+    .spyOn(replacement, 'replaceJobRecord')
+    .mockRejectedValueOnce(Object.assign(Error('locked'), { code: 'EPERM' }));
+  await expect(store.save(current, version)).rejects.toThrow(/locked/);
+  await store.checkMembership(product, new Set());
+  const locked = (await store.readVersion(current.id)) === version;
+  replace.mockImplementationOnce(async (src, dst) => {
+    await rename(src, dst);
+    throw Error('lost acknowledgement');
+  });
+  await expect(store.save(current, version)).rejects.toThrow(/lost acknowledgement/);
+  const fresh = new FileIngestionJobStore(root);
+  expect((await fresh.load(current.id)).preparation).toBeDefined();
+  await fresh.checkMembership(product, new Set(publicationWitnesses(current)));
+  const missing = await fresh.checkMembership(product, new Set()).then(
+    () => true,
+    () => false,
+  );
+  const restored = (await fresh.readVersion(current.id)) !== version;
+  const rows = Object.entries({ locked, missing, restored }).map(([id, result]) => ({
+    scenario: 'windows',
+    id,
+    result,
+    evidence: [version, ...publicationWitnesses(current)],
+  }));
+  expect(() => verifyObservations('witnesses', rows.slice(1))).toThrow();
+  expect(() =>
+    verifyObservations(
+      'witnesses',
+      rows.map((r) => ({ ...r, result: true })),
+    ),
+  ).toThrow();
+  recordProof(task, 'witnesses', rows);
+});

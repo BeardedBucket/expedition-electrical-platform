@@ -1,3 +1,4 @@
+import { clearTimeout } from 'node:timers';
 import { journal, channel } from './reference-observer.mjs';
 import { readdirSync } from 'node:fs';
 import { observer, guide, practiceValidity, privatePresenter } from './reference-practice.mjs';
@@ -591,6 +592,16 @@ function practiceCollection(primary, root, create) {
   const saved = () => readdirSync(root).filter((x) => /^exercise-\d+\.json$/.test(x)).length;
   const loadRow = (index) => JSON.parse(read(join(root, 'exercise-' + index + '.json')));
   const siblings = new Set();
+  // The generated source package explicitly prints the fictional ordering
+  // code and edition. Never copy the marketing name into an absent part field.
+  function edition(row, number) {
+    const bytes = read(join(root, 'fixture', number + '.pdf'));
+    assert.equal(hash(bytes), row.sha256);
+    const item = primary.get('fixture/PROPOSED.json').scope.plans[Number(number) - 1];
+    assert.equal(hash(JSON.stringify(item.manifest)), row.plan);
+    assert.deepEqual(item.manifest.binding.identity, row.identity);
+    return item.manifest.edition;
+  }
   const assets = [
     '1.zip',
     '2.zip',
@@ -607,7 +618,7 @@ function practiceCollection(primary, root, create) {
     const name = fresh
       ? 'practice-' + randomUUID().replaceAll('-', '') + '-' + mode
       : loadRow(index).name;
-    assert.match(name, /^practice-[0-9a-f]{32}-(guided|navigation)$/);
+    assert.match(name, /^practice-[0-9a-f]{32}-(guided|navigation|browser)$/);
     assert(name.endsWith('-' + mode) && !siblings.has(name) && name !== basename(root));
     const folder = join(dirname(root), name);
     if (fresh) {
@@ -691,22 +702,39 @@ function practiceCollection(primary, root, create) {
     },
     // This simulated intake is upstream of the operator. No submitted actor,
     // identity, PDF, URL or budget can be supplied by a browser window.
-    assignment(index, choice, copy) {
+    intake: {
+      folder(index) {
+        return join(dirname(root), runs[index].intercept.pool.slice(0, -'-intercept'.length));
+      },
+      publications() {
+        return Object.entries(primary.get('study.json').items).map(([number, row]) => ({
+          number,
+          plan: row.plan,
+          model: row.identity.model,
+          manufacturer: row.identity.manufacturer,
+          part: row.identity.part,
+          revision: edition(row, number),
+          pages: row.pages,
+          source: row.sha256,
+        }));
+      },
+    },
+    assignment(index, choice, copy, preview = false, requester) {
       const entry = runs[index];
       const folder = join(dirname(root), entry.intercept.pool.slice(0, -'-intercept'.length));
       const path = join(folder, 'practice-request.json');
       const original = entry.get('study.json');
       const parent = entry.get('fixture/PROPOSED.json');
       assert.equal(original.prior, parent.digest);
-      const data = (scenario, requestId, previous) => ({
+      const data = (scenario, requestId, previous, requester) => ({
         scenario,
         requestId,
         previous,
         scope: entry.digest,
-        requester: 'Jordan Lee · Product research',
+        requester,
         requestedFor:
           'Independently check product specifications before comparing the discovery results.',
-        origin: 'Publication discovery',
+        origin: 'Ingestion',
         schedule: original.prior,
         sources: Object.entries(original.items).map(([number, row]) => {
           assert.equal(parent.scope.plans[Number(number) - 1].hash, row.plan);
@@ -715,6 +743,9 @@ function practiceCollection(primary, root, create) {
             number,
             plan: row.plan,
             model: row.identity.model,
+            manufacturer: row.identity.manufacturer,
+            part: row.identity.part,
+            revision: edition(row, number),
             pages: row.pages,
             source: row.sha256,
           };
@@ -727,14 +758,16 @@ function practiceCollection(primary, root, create) {
           choice,
           basis?.requestId ?? 'REQ-' + hash(entry.digest).slice(0, 10).toUpperCase(),
           basis?.scope ?? null,
+          basis?.requester ?? requester ?? 'Jordan Lee · Product research',
         );
+        if (preview) return row;
         entry.put('practice-request.json', row);
         entry.put('request-binding.json', hash(JSON.stringify(row)));
       }
       if (!existsSync(path)) return undefined;
       const row = entry.get('practice-request.json');
       assert.equal(entry.get('request-binding.json'), hash(JSON.stringify(row)));
-      assert.deepEqual(row, data(row.scenario, row.requestId, row.previous));
+      assert.deepEqual(row, data(row.scenario, row.requestId, row.previous, row.requester));
       return row;
     },
     original(index, number) {
@@ -788,7 +821,7 @@ const {
   inFlight,
 } = main;
 const library =
-  administer && (mode === 'guided' || mode === 'navigation')
+  administer && (mode === 'guided' || mode === 'navigation' || mode === 'browser')
     ? practiceCollection(main, root, (folder, existing) => installation(folder, existing, true))
     : undefined;
 if (guided) {
@@ -1052,7 +1085,17 @@ async function browser(existingHost, displayed) {
     function rpc(method, params = {}) {
       return new Promise((ok, fail) => {
         const id = ++seq;
-        pending.set(id, (x) => (x.error ? fail(Error(method)) : ok(x.result)));
+        // Bound a lost automation command by the same two-minute window
+        // used for Edge startup. A blocked driver must yield its test profile.
+        const watchdog = setTimeout(() => {
+          pending.delete(id);
+          fail(Error('No test browser reply: ' + method));
+        }, 120000);
+        pending.set(id, (x) => {
+          clearTimeout(watchdog);
+          if (x.error) fail(Error(method));
+          else ok(x.result);
+        });
         ws.send(JSON.stringify({ id, method, params }));
       });
     }
@@ -1089,7 +1132,9 @@ async function browser(existingHost, displayed) {
     }
 
     const go = async () => {
-      await rpc('Page.navigate', { url: base + '/#/research' });
+      await rpc('Page.navigate', {
+        url: base + (mode === 'browser' ? '/#/research/study/0' : '/#/research'),
+      });
       await wait('d.querySelector(".reference-work")');
     };
     shift += 24 * 3600_000;
@@ -1124,7 +1169,7 @@ async function browser(existingHost, displayed) {
       assert(privateDisplay);
     }
     async function pair(bad = false) {
-      await rpc('Page.navigate', { url: base + '/pair' });
+      await rpc('Page.navigate', { url: base + (mode === 'browser' ? '/operator-pair' : '/pair') });
       await wait('d.querySelector("[name=code]")');
       if (mode === 'browser' || desktop) await localDisplay();
       const code = mode === 'browser' || desktop ? privateDisplay : issuePairing();
@@ -1138,6 +1183,10 @@ async function browser(existingHost, displayed) {
         return;
       }
       await wait('d.querySelector(".reference-work")');
+      if (mode === 'browser' && existsSync(join(root, 'study-setup.json'))) {
+        await wait(`d.querySelector('a[href="#/research/study/0"]')`);
+        await js(`d.querySelector('a[href="#/research/study/0"]').click()`);
+      }
     }
     if (desktop) {
       const runNumber = resume ? 2 : 1;
@@ -1588,7 +1637,7 @@ async function browser(existingHost, displayed) {
       await wait('f.querySelector("[name=action]:checked")&&!g("save").disabled');
       await js('delete window.confirm');
       await js('g("save").click()');
-      await wait(see('1 / 25 decisions saved') + '&&!b("Work queue").disabled');
+      await wait(see('1 / ') + '&&' + see('decisions saved') + '&&!b("Work queue").disabled');
       await capture('04-review');
       const sibling = (i) => join(dirname(root), get('exercise-' + i + '.json').name);
       const marker = () =>
@@ -1677,7 +1726,7 @@ async function browser(existingHost, displayed) {
       await pair();
       await go();
       await link('Open study 2');
-      await wait(see('1 / 25 decisions saved') + ' && g("pdf")?.naturalWidth');
+      await wait(see('1 / ') + '&&' + see('decisions saved') + ' && g("pdf")?.naturalWidth');
       assert.deepEqual(marker(), before);
       await capture('06-return');
       const states = library.states();
@@ -1759,6 +1808,21 @@ async function browser(existingHost, displayed) {
       return;
     }
 
+    if (mode === 'browser') {
+      await wait('d.querySelector(".study-origin")');
+      await js('d.querySelector(".study-origin summary").click()');
+      assert(await js('return b("Create intake and request independent review").disabled'));
+      await js('d.querySelector(".study-origin input").click()');
+      assert(await js('return b("Create intake and request independent review").disabled'));
+      await js('d.querySelector(".study-origin input:not(:checked)").click()');
+      await capture('00-ingestion');
+      await js('b("Create intake and request independent review").click()');
+      await wait('d.body.innerText.includes("Originating ingestion request")');
+      assert.equal(starts.length, 0);
+      assert.equal(get('ingestion/request.json').jobs.length, 2);
+      await capture('00-request');
+      await js(`[...d.links].find(x=>x.textContent==="Set up study").click()`);
+    }
     if (administer) {
       await wait('b("Prepare proposal")?.disabled');
       assert.equal(starts.length, 0);
@@ -1771,7 +1835,7 @@ async function browser(existingHost, displayed) {
               ? 'uncertain'
               : 'standard';
       await js(
-        `const x=d.querySelector('.setup-work input[type=text]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(x,'Practice administration');x.dispatchEvent(new Event('input',{bubbles:true}));d.querySelector('input[value="${exercise}"]').click()`,
+        `const x=d.querySelector('.setup-work input[type=text]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(x,'Practice administration');x.dispatchEvent(new Event('input',{bubbles:true}));d.querySelector('input[value="${exercise}"]')?.click()`,
       );
       await wait('!b("Prepare proposal").disabled');
       await capture('00-setup');
@@ -1844,6 +1908,16 @@ async function browser(existingHost, displayed) {
       });
       await capture('08-' + stage);
       gates[stage]();
+    }
+    async function separateMonitor() {
+      // Preserve the unconfirmed tab exactly as the operator is instructed
+      // to do. Inspect the saved state in another tab without dismissing a
+      // discard warning. Both tabs share only this disposable test profile.
+      ws.close();
+      tab = await (
+        await fetch('http://127.0.0.1:' + port + '/json/new?about:blank', { method: 'PUT' })
+      ).json();
+      await connect();
     }
     async function closeMonitor() {
       const previous = tab.id;
@@ -2318,16 +2392,31 @@ async function browser(existingHost, displayed) {
         );
       }
       const action = edit ? 'correct' : sibling ? 'reject' : held ? 'insufficient' : 'confirm';
-      if (title.includes('Output 01 current') && !sibling)
+      if (title.includes('Output 01 current') && !sibling) {
         assert((await js('return g("claim").innerText')).includes('5 A'));
+        // Check that one model dispute previews the shared voltage but
+        // a local transcription problem does not, before saving anything.
+        await choice('reject');
+        await js(
+          'g("issue").value="model";g("issue").dispatchEvent(new Event("change",{bubbles:true}))',
+        );
+        assert(await js('return g("linked").textContent.includes("Output 01 voltage")'));
+        await capture('21-scope-' + i);
+        await js(
+          'g("issue").value="measurement";g("issue").dispatchEvent(new Event("change",{bubbles:true}))',
+        );
+        assert(await js('return !g("linked").querySelector("[data-peer]")'));
+      }
       if (sibling || dispute || /Shared supply/i.test(title)) {
         await align();
         await capture('16-context-' + i);
       }
       if (edit) {
-        await choice('confirm');
-        await hit('g("save")');
-        assert.match(await js('return g("msg").textContent'), /Printed endpoint/);
+        assert(
+          await js(
+            `return f.querySelector('[name=action][value=confirm]').disabled && g("ownershipStatus").textContent.includes("printed endpoint")`,
+          ),
+        );
         await screen(1093, 614, 1.25);
         await choice('correct');
         assert(
@@ -2409,14 +2498,16 @@ async function browser(existingHost, displayed) {
       } else await choice(action);
       if (action === 'reject' || action === 'insufficient') {
         assert(
-          await js(
-            'return g("reason").required && g("reasonLabel").innerText.includes("(required)")',
-          ),
+          await js('return g("issue").required && !g("issue").value && !g("reason").required'),
         );
-        await type('reason', '   ');
         await hit('g("save")');
-        await wait('g("msg").textContent.includes("brief reason")');
+        await wait('g("msg").textContent.includes("what is in doubt")');
         assert(!existsSync(join(root, 'study-draft-' + (revision + 1) + '.json')));
+        await js(
+          'g("issue").value=' +
+            JSON.stringify(sibling ? 'model' : 'applicability') +
+            ';g("issue").dispatchEvent(new Event("change",{bubbles:true}))',
+        );
         const why = sibling ? 'Different model' : 'Cannot establish applicability';
         await type('reason', why);
         if (sibling) {
@@ -2450,15 +2541,15 @@ async function browser(existingHost, displayed) {
         await wait('g("msg")?.textContent.includes("Save unconfirmed")');
         assert(await js('return g("save").disabled&&b("Finish evidence review").disabled'));
         await capture('14-interrupt');
-        await rpc('Page.navigate', { url: 'about:blank' });
-        await pause(200);
+        if (mode === 'browser') await separateMonitor();
+        else await rpc('Page.navigate', { url: 'about:blank' });
         await go();
         await wait('g("progress")?.textContent.startsWith("1 of ")&&' + ready);
         await hit('g("prev")');
         await wait(ready);
         assert(await js('return g("past").innerText.includes("1 saved")'));
         await type('reason', 'unsaved edit');
-        await wait(see('Unsaved changes'));
+        await wait(see(mode === 'browser' ? 'Unsaved edit.' : 'Unsaved changes'));
         await capture('14-unsaved');
         // A break after the first persisted judgment must preserve the
         // original permission, draft, funding and prior dispatches. The
@@ -2472,7 +2563,8 @@ async function browser(existingHost, displayed) {
           starts: [...starts],
         });
         const beforeBreak = snapshot();
-        await rpc('Page.navigate', { url: 'about:blank' });
+        if (mode === 'browser') await separateMonitor();
+        else await rpc('Page.navigate', { url: 'about:blank' });
         server.closeAllConnections();
         await new Promise((resolve) => server.close(resolve));
         exerciseBreak();
@@ -2592,6 +2684,17 @@ async function browser(existingHost, displayed) {
       'd.querySelector(".reference-work h2:last-of-type")?.scrollIntoView({block:"center"});window.scrollTo(0,d.body.scrollHeight)',
     );
     await capture('05-accepted');
+    if (mode === 'browser') {
+      await js(
+        `[...d.links].find(x=>x.textContent==="Return to originating ingestion request").click()`,
+      );
+      await wait(
+        'd.body.innerText.includes("Accepted reference available for independent scoring")',
+      );
+      await capture('06-back-to-ingestion');
+      await js(`[...d.links].find(x=>x.textContent==="Inspect accepted research results").click()`);
+      await wait('d.body.innerText.includes("Research inventory accepted")');
+    }
     assert.deepEqual(
       priorSeals,
       ['1-A', '2-A', '1-B', '2-B'].map((k) => hash(read(join(root, k + '.seal')))),
@@ -2664,7 +2767,7 @@ async function browser(existingHost, displayed) {
       first.accounting.recognized_micro_usd,
     );
   } catch (e) {
-    if (evalUi)
+    if (evalUi && !String(e).includes('No test browser reply'))
       console.error(
         await evalUi(
           'return [d.body.innerText.slice(-260),g("msg")?.textContent,f?.body.innerText.slice(0,240)]',

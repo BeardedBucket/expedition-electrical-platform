@@ -216,7 +216,12 @@ import {
   type PublicationEvent,
   type PublicationIntent,
 } from './publication-review.js';
-import { JobStoreConflictError, type IngestionJobStore } from './job-store.js';
+import {
+  intakeScope,
+  publicationWitnesses,
+  JobStoreConflictError,
+  type IngestionJobStore,
+} from './job-store.js';
 import { isPreparationRecoveryEligible, PreparationRecoveryError } from './preparation-recovery.js';
 import {
   HISTORICAL_REVIEW_READ_ONLY,
@@ -537,6 +542,7 @@ export function currentEngineeringRecord(
         retain({
           fact_id: m.id,
           reasons: [issue.reason],
+          ...(issue.scope ? { scope: issue.scope } : {}),
           ...(issue.nominal_v !== undefined ? { nominal_v: issue.nominal_v } : {}),
           ...(issue.solar_only ? { solar_only: true as const } : {}),
         });
@@ -973,7 +979,21 @@ export class IngestionJobService {
     return preparedPvHeadroomEvidence(await this.editableSourcePreparation(id, expectedJobVersion));
   }
 
+  private exclusiveReview<T>(id: string, work: () => Promise<T>) {
+    return this.exclusive(id, () => this.guardPublications(id, work));
+  }
+  private async guardPublications<T>(id: string, work: () => Promise<T>) {
+    const store = this.dependencies.store;
+    if (!store.withPublicationGuard) return work();
+    const job = await store.load(id);
+    if (!job.preparation) return work();
+    return store.withPublicationGuard(intakeScope(job), work);
+  }
   async prepareConsumerDraft(id: string, input: unknown) {
+    const request = structuredClone(input);
+    return this.guardPublications(id, () => this.selectConsumerDraft(id, request));
+  }
+  private async selectConsumerDraft(id: string, input: unknown) {
     if (input && typeof input === 'object' && 'protection_revision' in input) {
       if (
         Object.keys(input).length !== 2 ||
@@ -1349,7 +1369,7 @@ export class IngestionJobService {
     try {
       const binding = await this.replayExpectation(job);
       const strict = this.requiresIndependentPerson(job);
-      await this.requireUncontested(binding);
+      await this.requireUncontested(binding, true);
       const event = await verifyApprovedAdmission(
         root,
         origin,
@@ -1401,14 +1421,35 @@ export class IngestionJobService {
     if (!local.observations.length) return [];
     return this.relatedEvidence(local.product);
   }
+  // Cache derived observations only. Membership, file checksums, job
+  // validity, authority and all decisions are checked afresh on every read.
+  private readonly derived = new Map<string, PublicationInventory[]>();
+  // Exact checksummed versions let a long-lived operator skip expensive
+  // interpretation of unchanged unrelated records. Bound only the small
+  // routing hints. Eviction always falls back to full validation.
+  private readonly routing = new Map<string, { version: string; scope: string }>();
   private async relatedEvidence(product: ProductScope) {
     const store = this.dependencies.store;
     if (!store.listJobIds) throw new Error('Current evidence needs an enumerable job store');
     const result: PublicationInventory[] = [];
     const ids = [...(await store.listJobIds())].sort();
     const versions = new Map<string, string>();
+    const witnessed = new Set<string>();
+    const target = artifactDigest(product);
     for (const id of ids) {
+      const prior = this.routing.get(id);
+      if (
+        prior &&
+        prior.scope !== target &&
+        store.readVersion &&
+        (await store.readVersion(id)) === prior.version
+      )
+        continue;
       const { job, version } = await store.loadVersioned(id);
+      // At most 1,024 short routing entries per service, for interactive fleet
+      // reviews. No cached authority, assertion or publication contents.
+      if (this.routing.size >= 1024) this.routing.delete(this.routing.keys().next().value!);
+      this.routing.set(id, { version, scope: artifactDigest(intakeScope(job)) });
       const p = job.preparation;
       if (
         job.intake.manufacturer !== product.manufacturer ||
@@ -1417,6 +1458,14 @@ export class IngestionJobService {
       )
         continue;
       versions.set(id, version);
+      if (store.checkMembership) for (const w of publicationWitnesses(job)) witnessed.add(w);
+      const cacheKey = id + ':' + version;
+      const cached = this.derived.get(cacheKey);
+      if (cached) {
+        result.push(...structuredClone(cached));
+        continue;
+      }
+      const local: PublicationInventory[] = [];
       // Reopening a preparation is not a publisher retraction. Keep the
       // earlier witness even if a later extraction loses a restriction.
       for (const entry of [
@@ -1424,13 +1473,25 @@ export class IngestionJobService {
         ...(job.preparation_recovery_history ?? []),
       ]) {
         if (artifactDigest(productScope(entry.preparation)) === artifactDigest(product))
-          result.push(reconciledEngineeringEvidence(entry.preparation).inventory);
+          local.push(reconciledEngineeringEvidence(entry.preparation).inventory);
       }
       if (p && artifactDigest(productScope(p)) === artifactDigest(product))
-        result.push(reconciledEngineeringEvidence(p, activePassageReplay(job)).inventory);
+        local.push(reconciledEngineeringEvidence(p, activePassageReplay(job)).inventory);
+      result.push(...local);
+      // Bound the worker cache to 8.2 million serialized UTF-16 units
+      // (32 jobs). A tuning budget only. Large records are recomputed.
+      if (JSON.stringify(local).length <= 256_000) {
+        if (this.derived.size >= 32) this.derived.delete(this.derived.keys().next().value!);
+        this.derived.set(cacheKey, structuredClone(local));
+      }
     }
+    await store.checkMembership?.(product, witnessed);
     for (const [id, version] of versions)
-      if ((await store.loadVersioned(id)).version !== version)
+      if (
+        (store.readVersion
+          ? await store.readVersion(id)
+          : (await store.loadVersioned(id)).version) !== version
+      )
         throw new JobStoreConflictError('Related publication changed during reconciliation');
     if (artifactDigest([...(await store.listJobIds())].sort()) !== artifactDigest(ids))
       throw new JobStoreConflictError('Publication inventory changed');
@@ -1450,12 +1511,16 @@ export class IngestionJobService {
     });
     return currentEngineeringRecord(record, inventory);
   }
-  private async requireUncontested(binding: ApprovedVerification) {
+  private async requireUncontested(binding: ApprovedVerification, automatic = false) {
     const checked = await this.currentEngineeringRecord({
       ...binding.expected,
       verification_status: 'unverified',
     });
     const conflicts = checked.evidence_reconciliation?.holds.filter((h) => h.fact_id !== undefined);
+    if (conflicts?.length && !automatic)
+      throw new JobStoreConflictError(
+        'The selected evidence is disputed. Reload related publications and review the affected facts again.',
+      );
     if (conflicts?.length)
       throw new InterpretationMismatch(
         conflicts.map((h) => '/engineering_profile/source_specification/facts/' + h.fact_id),
@@ -1511,7 +1576,7 @@ export class IngestionJobService {
     inspected?: string[],
   ) {
     const stamps = inspected?.slice();
-    return this.exclusive(id, async () => {
+    return this.exclusiveReview(id, async () => {
       const job = await this.dependencies.store.load(id);
       const preview = await readEngineeringVerificationPreview(
         canonicalRoot,
@@ -2070,7 +2135,7 @@ export class IngestionJobService {
     const authored =
       authoredSelection === undefined ? undefined : structuredClone(authoredSelection);
     approval = structuredClone(approval);
-    return this.exclusive(id, async () => {
+    return this.exclusiveReview(id, async () => {
       const { job, version } = await this.readVersionedJob(id);
       if (job.state !== 'review_ready' || job.preparation?.status !== 'review_ready')
         throw new Error(`Cannot approve job in state ${job.state}.`);
@@ -2694,7 +2759,7 @@ export class IngestionJobService {
     writeRequest: Omit<CanonicalWriteRequest, 'promotion'>,
     catalogContext?: PromotionCatalogContext,
   ): Promise<IngestionJob> {
-    return this.exclusive(id, async () => {
+    return this.exclusiveReview(id, async () => {
       const { job, version } = await this.readVersionedJob(id);
       if (job.state !== 'approved' || job.preparation?.status !== 'review_ready' || !job.approval)
         throw new Error(`Cannot finalize job in state ${job.state}.`);
@@ -2743,7 +2808,7 @@ export class IngestionJobService {
   // Recovery accepts no replacement scope, identity, destination or new
   // authority. Only a previously authorized create or its receipt is replayed.
   async recoverAdmission(id: string, root: string): Promise<IngestionJob> {
-    return this.exclusive(id, async () => {
+    return this.exclusiveReview(id, async () => {
       const { job, version } = await this.readVersionedJob(id);
       const req = job.finalization_request;
       if (

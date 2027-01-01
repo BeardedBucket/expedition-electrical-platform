@@ -1799,3 +1799,47 @@ Preparation, replay and the operator use the same comparison. Related jobs can w
 These controls cover supported printed operands and scoped adverse evidence. They do not certify complete natural language extraction or automatically settle amendments. Full publication coverage review, consolidation and family ingestion remain after sealed and scored independent discovery.
 
 A contradiction at an overlapping point does not erase distinct scopes. Compare the broad charging rating with the narrower exception at the requested nominal battery class. Unknown class cannot exclude that exception. A solar-only restriction cannot grant or suppress a disjoint mode. Preserve original literals such as milliampere readings alongside the ampere comparison. The current-use exclusion carries an approved fact ID or the quantity of an omitted disputed row. Only a contested approved member blocks the corresponding consent or verification. Excluded disagreements explain missing engineering support without adding a fact to the admission. A saved exclusion remains effective when a later inventory drops its witness. A fresh, complete review of an explicitly resolved scope is necessary for release. Missing original bytes, a replacement source for the same model or a technical retry cannot release it.
+
+### Applicability of current publication objections
+
+An objection may narrow current use. It cannot supply a missing rating, settle a
+revision dispute or issue a verification event. Preserve the source capture, exact
+quotation and locator including any antecedent, independently of optional reader
+coverage. Keep product ownership, quantity, interface role, direction, basis and
+normalized units on the original evidence. Do not infer the installed nominal
+class from a terminal measurement.
+
+The optional `applicability.v1` scope on a current hold is a union of intersections.
+Each condition tests a finite set, its complement or one numeric bound. Physical
+keys use V, degrees Celsius, metres and seconds. A missing operating input or
+unresolved interpretation is unknown. Only proof of separation from every
+alternative clears that objection for one use. A branch with no conditions covers
+every point. Older holds retain their existing meaning. This schema extension
+carries multiple conditions across the saved component boundary without changing
+the meaning or identity of a fact, approval or historical verification.
+
+Serialize evidence publication and current decisions for one exact product in
+the file job store. Keep the hidden publication membership files with the jobs
+in backup and restoration. Never remove an objection by pruning history. A
+missing witness, interrupted write or abandoned lock needs offline inspection
+and restoration of the consistent store. Check legacy stores against an
+independent preserved inventory before adoption. A current view is disposable.
+Reopen original evidence before each new use and preserve the sealed snapshot
+for historical replay. Recovery may only complete the previously authorized
+write and must check current evidence before recording verification.
+
+## Review integrity
+
+### Related Evidence Consistency
+
+A source assertion has an identity and separate supporting premises. The same passage can contain a correct voltage and a mistaken current. Use the structured reason vocabulary in `data/ingestion/review-reasons.json`. A measurement or unit rejection is local. Model, column, heading, condition, missing evidence and applicability can affect peers sharing source context. Revision can affect the exact publication. Keep unrelated occurrences and sources separate. Display supported peers with the original, decision and prospective effect before saving. Maintain the underlying actions and versions. Apply a hold from the complete current set in either order. An exception requires an explicit in-scope explanation of independent support. Re-evaluate after a change. A clear dependency does not establish approval. Neither a free-text phrase nor a research decision changes engineering authority.
+
+The ordinary authored proposal uses source digest and locator or shared context. Its approval projection reads the effective scope again, including protection and role reviews. Content-bound verification must reconcile that same projection. The independent inventory uses publication digest, page, primary region and locator. Reconcile before adjudication and exclude unsupported reader evidence from matches. Reuse a reviewed pattern only for unchanged behavior under [the interaction contract](OPERATOR_READINESS.md#interaction-reuse).
+
+### Meaningful Evidence Review and Automated Empty-Region Disposition
+
+Keep acquisition, integrity, render, locator quality, observation and technical interpretation distinct. A missing extraction is not evidence of blankness. Inspect the complete anchored rendering, retain even the lightest visible mark, keep the original available and sample unclaimed marked areas for independent quality work. An all-white raster establishes absence of visible marks only at the recorded scale. Record unusable citations separately. Restore missing bytes or repair mapping before use. Present legible observations and focused questions to a person. Explain limits before input, suppress impossible corrections and preserve the original judgment on failed saves.
+
+### Optional comparison from ingestion
+
+For the isolated study retain both complete originals, identities, editions, request, requester and input hashes beside the ordinary intake jobs. The source-resolution hold remains when no official URI is supplied. The comparison uses its exact retained source set. Reopen the binding before operating. Replacements start a new scope without copying permission. Only the accepted research digest can identify a reference for a subsequent sealed comparison. Keep answers out of discovery inputs. Ordinary ingestion needs no study. Study acceptance neither publishes a product nor verifies its electrical properties.

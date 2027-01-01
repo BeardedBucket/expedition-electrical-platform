@@ -582,3 +582,86 @@ describe('nonauthoritative direct source authoring', () => {
     expect(() => parseSourceGroundedDraft(raw)).toThrow();
   });
 });
+
+import { recordProof, verifyObservations } from '../../../scripts/architecture-proof.js';
+it('reconciles dependent decisions in both orders on reload [dependencies]', async ({ task }) => {
+  const rows = [];
+  for (const reverse of [true, false]) {
+    const f = await fixture();
+    f.proposal.draft.facts.push({ ...f.proposal.draft.facts[0]!, id: 'peer' });
+    await f.service.importAuthoredDraft(
+      f.job.id,
+      (await f.store.loadVersioned(f.job.id)).version,
+      f.proposal,
+    );
+    async function set(
+      id: string,
+      issue?: 'measurement' | 'model',
+      independent?: Record<string, string>,
+    ) {
+      const { version, job } = await f.store.loadVersioned(f.job.id);
+      const e = job.authored_draft_imports!.at(-1)!;
+      const h = job.authored_fact_reviews ?? [];
+      const prior = h
+        .flatMap((x) => x.items)
+        .filter((x) => x.decision.fact_id === id)
+        .at(-1);
+      await f.make().reviewAuthoredFacts(f.job.id, {
+        version: 'authored-fact-review-request.v2',
+        expected_job_version: version,
+        expected_snapshot: authoredReviewSnapshot(job.id, e, h),
+        proposal_digest: e.proposal_digest,
+        actor_label: 'Synthetic',
+        decisions: [
+          {
+            fact_id: id,
+            outcome: issue ? 'reject' : 'accept',
+            applicability: issue ? 'not_applicable' : 'exact_model',
+            rationale: '',
+            prior_decision_digest: prior?.decision_digest ?? null,
+            ...(issue ? { issue } : {}),
+            ...(independent ? { independent } : {}),
+          },
+        ],
+      });
+      const reopened = await f.make().getJob(job.id);
+      return reconcileAuthoredEngineeringScope(e, reopened.authored_fact_reviews!).rows[0]!;
+    }
+    if (reverse) await set('peer', 'model');
+    else await set('test.voltage');
+    const held = reverse ? await set('test.voltage') : await set('peer', 'model');
+    expect(held.reason).toMatch(/Shared evidence/);
+    expect(held.engineering_use).toBe('withheld');
+    const clear = await set('peer', 'measurement');
+    expect(clear.engineering_use).toBe('selected');
+    const separate = await set('peer', 'model', {
+      'test.voltage': 'Independent model label on the voltage line',
+    });
+    const withdrawn = await set('peer', 'model');
+    const restored = await set('peer');
+    const history = (await f.make().getJob(f.job.id)).authored_fact_reviews!;
+    expect(history).toHaveLength(6);
+    for (const [id, row] of Object.entries({
+      shared: held,
+      local: clear,
+      separate,
+      withdrawn,
+      restored,
+    })) {
+      rows.push({
+        scenario: reverse ? 'reverse' : 'forward',
+        id,
+        result: row.engineering_use,
+        evidence: [row.fact_id, row.fact_digest, artifactDigest(history)],
+      });
+    }
+  }
+  expect(() => verifyObservations('dependencies', rows.slice(1))).toThrow();
+  expect(() =>
+    verifyObservations(
+      'dependencies',
+      rows.map((r) => ({ ...r, result: 'selected' })),
+    ),
+  ).toThrow();
+  recordProof(task, 'dependencies', rows);
+});

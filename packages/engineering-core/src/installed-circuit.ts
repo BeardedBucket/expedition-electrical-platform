@@ -1,3 +1,4 @@
+import { intervalContains } from './applicability.js';
 import type { qualifyTestedDcProtectionCombination } from './tested-dc-protection-combination.js';
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { faultBand, faultEnclosureStatus } from './dc-fault-network.js';
@@ -337,7 +338,7 @@ export interface FittedConductorRun {
 
 const compare = (test: boolean | undefined): PassportStatus =>
   test === undefined ? 'unresolved' : test ? 'satisfied' : 'blocked';
-const within = (n: number, r: Range) => n >= r.min && n <= r.max;
+const within = intervalContains;
 const spans = (outer: Range, inner: Range) => within(inner.min, outer) && within(inner.max, outer);
 function ordered(r: Range) {
   if (r.min > r.max) throw new TypeError('Reversed installed circuit range');

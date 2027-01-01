@@ -381,6 +381,24 @@ const incremental: Expectations = {
   },
 };
 export const obligations = {
+  dependencies: {
+    forward: {
+      shared: 'withheld',
+      local: 'selected',
+      separate: 'selected',
+      withdrawn: 'withheld',
+      restored: 'selected',
+    },
+    reverse: {
+      shared: 'withheld',
+      local: 'selected',
+      separate: 'selected',
+      withdrawn: 'withheld',
+      restored: 'selected',
+    },
+  },
+  intake: { reopened: { jobs: 2, exact: true, product: false, authorization: false } },
+  witnesses: { windows: { locked: true, missing: false, restored: true } },
   contact: {
     missing: { 'binding:s1': 'satisfied', 'binding:s2': 'satisfied', 'edge:sw': 'unresolved' },
     exceeded: { 'binding:s1': 'satisfied', 'binding:s2': 'satisfied', 'edge:sw': 'blocked' },
@@ -419,6 +437,21 @@ export const obligations = {
   counting,
   research,
   study,
+  applicability: {
+    notice: {
+      forward: '640',
+      reverse: '640',
+      scaled: '640',
+      except: '640',
+      range: 'held',
+      ambiguous: 'held',
+      roles: '640,945',
+      combined: '640,945',
+      sibling: '320,640,945',
+      mixed: '640',
+      clauses: '640',
+    },
+  },
   companion: {
     publication: { missing: '320,640', optional: '320,640,945', coverage: true, offer: false },
   },

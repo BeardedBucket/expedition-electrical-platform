@@ -1,3 +1,4 @@
+import { validConstraint, type Applicability } from './applicability.js';
 import {
   integralSourceProtectionErrors,
   type IntegralSourceProtection,
@@ -604,7 +605,7 @@ export interface ComponentLibraryRecord {
     holds: ((
       | { fact_id: string; withheld_quantity?: never }
       | { fact_id?: never; withheld_quantity: string }
-    ) & { reasons: string[]; nominal_v?: number; solar_only?: true })[];
+    ) & { reasons: string[]; nominal_v?: number; solar_only?: true; scope?: Applicability })[];
   };
   readonly integral_source_protection?: readonly IntegralSourceProtection[];
   readonly conditional_engineering?: ConditionalEngineering;
@@ -1983,6 +1984,8 @@ export const validateComponentLibraryRecord = (
   const semanticErrors = [...validateEngineeringConstraints(input)];
   const record = input as ComponentLibraryRecord;
   for (const hold of record.evidence_reconciliation?.holds ?? []) {
+    if (hold.scope?.any.some((branch) => branch.some((c) => !validConstraint(c))))
+      semanticErrors.push('Invalid current-use condition');
     if (hold.withheld_quantity !== undefined) continue;
     if (
       !record.engineering_profile?.source_specification?.facts.some(

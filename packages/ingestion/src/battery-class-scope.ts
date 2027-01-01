@@ -1,3 +1,4 @@
+import { noticeClauses, noticeQuantity, scopedNotice } from './publication-applicability.js';
 import { artifactDigest } from './production-contracts.js';
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
 
@@ -85,27 +86,26 @@ export function deterministicRestrictions(p: ProductionIngestWorkflowResult) {
       if (!quote || !['text_block', 'paragraph', 'list_item'].includes(b.kind)) return [];
       const body = subjectBody(quote, model);
       if (!body) return [];
-      if (!designation.test(voltageClause(body))) return [];
-      const classes = nominalBatteryClasses(body);
-      const power = /\bpower\b|\d\s*(?:k?W|watts?)\b/i.test(body);
-      const derated = /\b(?:derat(?:e[ds]?|ing)|no\s+rating|not\s+rated)\b/i.test(body);
-      const conditional =
-        /\b(?:above|below|beyond|over|under|when|limited\s+to|must\s+not\s+exceed)\b/i.test(body);
-      if (!derated && !(power && conditional)) return [];
-      if (
-        /\b(?:load\s+(?:output|terminal|power)|discharg(?:e|ing)|input|accessor(?:y|ies))\b/i.test(
-          body,
-        ) ||
-        (!power && /\b(?:current|frequency|capacity)\b|\d\s*(?:A|amperes?|amps?)\b/i.test(body))
-      )
-        return [];
-      const source = { model, quote, capture, locator: b.locator.path ?? b.id };
-      // If another voltage/range leaves the class ambiguous, retain a
-      // power-only dispute. Never discard the restriction on parse failure.
-      return (classes.length ? classes : [undefined]).map((nominal_v) => ({
-        ...source,
-        ...(nominal_v === undefined ? {} : { nominal_v }),
-      }));
+      return noticeClauses(body).flatMap(({ clause }) => {
+        const power = /\bpower\b|\d\s*(?:k?W|watts?)\b/i.test(clause);
+        if (!designation.test(voltageClause(clause)) && !power) return [];
+        const derated = /\b(?:derat(?:e[ds]?|ing)|no\s+rating|not\s+rated)\b/i.test(clause);
+        const conditional =
+          /\b(?:above|below|beyond|over|under|when|limited\s+to|must\s+not\s+exceed)\b/i.test(
+            clause,
+          );
+        if (!derated && !(power && conditional)) return [];
+        if (
+          !power &&
+          /\b(?:load|discharg\w*|accessor\w*|current|frequency|capacity|input)\b|\d\s*(?:A|amperes?|amps?)\b/i.test(
+            clause,
+          )
+        )
+          return [];
+        if (/\bpower\b/i.test(clause) && noticeQuantity(clause) !== 'charge_power_limit') return [];
+        const scope = scopedNotice(clause);
+        return [{ model, quote, capture, locator: b.locator.path ?? b.id, ...scope }];
+      });
     });
   });
 }

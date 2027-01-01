@@ -30,6 +30,7 @@ def generate(model,count):
    lines.append(f'BT /F1 13 Tf {x} {y} Td ({line}) Tj ET')
    return line
   show(745,f'FICTIONAL EQUIPMENT   |   {model}   |   Page {n} of {count}')
+  show(726,f'Fictional Research Fixtures   |   Order {model}-A   |   Edition 7')
   if n==1:
    show(705,'Model             Circuit            Rating')
    sibling='Z-'+secrets.token_hex(2).upper() if fresh else 'Z-T'
@@ -125,9 +126,9 @@ def generate(model,count):
 plans=[];selected=[];responses={}
 for k,model,count in [(1,models[0],2),(2,models[1],40)]:
  pdf,responses[model]=generate(model,count)
- identity=dict(model=model,manufacturer='Fictional Research Fixtures',part=None)
+ identity=dict(model=model,manufacturer='Fictional Research Fixtures',part=model+'-A')
  wire=compact(dict(input=[dict(content=[dict(text=compact(identity).decode()),dict(type='input_file',file_data='data:application/pdf;base64,'+base64.b64encode(pdf).decode())])]))
- manifest=dict(binding=dict(identity=identity,media='application/pdf',bytes=len(pdf),digest='sha256:'+digest(pdf)),pages=list(range(1,count+1)),wire_bytes=len(wire),quote=dict(payload_sha256=digest(wire)))
+ manifest=dict(edition='Edition 7',binding=dict(identity=identity,media='application/pdf',bytes=len(pdf),digest='sha256:'+digest(pdf)),pages=list(range(1,count+1)),wire_bytes=len(wire),quote=dict(payload_sha256=digest(wire)))
  plans.append(dict(manifest=manifest,hash=digest(compact(manifest))))
  put(parent/f'{k}-request.json',wire)
  path=parent/f'{k}.pdf'

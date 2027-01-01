@@ -16,7 +16,9 @@ type Run = {
   digest: string;
   intercept: Interception;
 };
+import { intakeRequest, type IntakeScope, type Original } from './ingestion-research.js';
 export type PracticeCollection = {
+  intake?: { folder(index: number): string; publications(): Original[] };
   size: () => number;
   catalog: (change?: { scopes: string[]; label: string | null; replacing?: string }) => {
     revision: string;
@@ -28,6 +30,8 @@ export type PracticeCollection = {
     index: number,
     scenario?: string,
     copy?: number,
+    preview?: boolean,
+    requester?: string,
   ) => undefined | { scenario: string; requestId: string; requester?: string; scope: string };
   open: (index: number, fresh: boolean) => Promise<Run>;
 };
@@ -75,6 +79,25 @@ export function practiceDirectory(repository: string, primary: Hosted, source: P
     } finally {
       locked = false;
     }
+  }
+  async function origin(
+    index: number,
+    row: ReturnType<PracticeCollection['assignment']>,
+    create = false,
+  ) {
+    if (!source.intake || !row) return;
+    const input = row as typeof row & IntakeScope;
+    if (
+      input.scope !== studies[index]?.study.snapshot().plan.digest ||
+      JSON.stringify(input.sources) !== JSON.stringify(source.intake.publications())
+    )
+      throw Error('Changed source list');
+    return intakeRequest(
+      source.intake.folder(index),
+      input,
+      (n) => source.original(index, n),
+      create,
+    );
   }
   function available(index: number) {
     const key = studies[index]?.study.snapshot().plan.digest;
@@ -133,6 +156,10 @@ export function practiceDirectory(repository: string, primary: Hosted, source: P
       if (!source.assignment(index) || !/^[12]$/.test(number)) throw Error();
       return source.original(index, number);
     },
+    async verifyOrigin(index: number) {
+      available(index);
+      return origin(index, source.assignment(index));
+    },
     assigned(index: number) {
       available(index);
       const row = source.assignment(index);
@@ -154,6 +181,10 @@ export function practiceDirectory(repository: string, primary: Hosted, source: P
     async list(simulator = false) {
       await open(source.size() - 1);
       const catalog = source.catalog();
+      const intakes: Awaited<ReturnType<typeof origin>>[] = [];
+      // Reopen one retained request at a time. A browser never supplies an
+      // identity, locator, storage path, result or authority token here.
+      for (let i = 0; i < studies.length; i++) intakes.push(await origin(i, source.assignment(i)));
       return studies.map(({ study }, index) => {
         const s = study.snapshot();
         const request = source.assignment(index);
@@ -167,6 +198,16 @@ export function practiceDirectory(repository: string, primary: Hosted, source: P
         return {
           index,
           request: retired ? undefined : request,
+          originals: !simulator && index === 0 ? source.intake?.publications() : undefined,
+          intake: retired || simulator ? undefined : intakes[index],
+          comparison:
+            !retired && !simulator && s.phase === 'accepted' && s.summary
+              ? {
+                  reference: s.summary.reference,
+                  assertions: s.summary.assertions,
+                  held: s.summary.held,
+                }
+              : undefined,
           simulation: simulator
             ? {
                 label: catalog.labels[s.plan.digest],
@@ -210,6 +251,7 @@ export function practiceDirectory(repository: string, primary: Hosted, source: P
       label?: unknown,
       revision?: unknown,
       replacing?: unknown,
+      intake?: { selected: unknown; owner: string },
     ) {
       const catalog = source.catalog();
       // An instructor label is display metadata only. The 80-character
@@ -247,6 +289,15 @@ export function practiceDirectory(repository: string, primary: Hosted, source: P
       )
         throw Error();
       if (copy !== undefined) available(copy);
+      if (
+        intake &&
+        (!source.intake ||
+          copy !== undefined ||
+          scenario !== 'standard' ||
+          JSON.stringify(intake.selected) !==
+            JSON.stringify(source.intake.publications().map((r) => r.source)))
+      )
+        throw Error('Select the exact complete source set');
       const choice = copy === undefined ? scenario : source.assignment(copy)?.scenario;
       if (
         typeof choice !== 'string' ||
@@ -273,7 +324,17 @@ export function practiceDirectory(repository: string, primary: Hosted, source: P
         index = studies.length;
         await open(index, true);
       }
-      source.assignment(index, choice, copy);
+      if (source.intake) {
+        const pending = source.assignment(index, choice, copy, true, intake?.owner);
+        if (!pending) throw Error('Missing upstream scope');
+        locked = true;
+        try {
+          await origin(index, pending, true);
+          source.assignment(index, choice, copy, false, intake?.owner);
+        } finally {
+          locked = false;
+        }
+      } else source.assignment(index, choice, copy);
       if (typeof label === 'string')
         source.catalog({
           scopes: [studies[index]!.study.snapshot().plan.digest],

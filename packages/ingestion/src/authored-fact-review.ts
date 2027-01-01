@@ -14,7 +14,12 @@ import {
   qualifyEngineeringProperty,
 } from '@expedition/engineering-core';
 
+import reviewReasons from '../../../data/ingestion/review-reasons.json' with { type: 'json' };
+const reasonLabels = { ...reviewReasons };
+type Issue = keyof typeof reasonLabels;
 export interface AuthoredFactDecision {
+  issue?: Issue;
+  independent?: Record<string, string>;
   fact_id: string;
   outcome: 'accept' | 'correct' | 'reject' | 'defer';
   applicability: 'exact_model' | 'conditional' | 'ambiguous' | 'not_applicable';
@@ -25,7 +30,7 @@ export interface AuthoredFactDecision {
   corrected_role?: NonNullable<SourceGroundedDraft['product']['role_proposal']>;
 }
 export interface AuthoredFactReviewRequest {
-  version: 'authored-fact-review-request.v1';
+  version: 'authored-fact-review-request.v1' | 'authored-fact-review-request.v2';
   expected_job_version: string;
   expected_snapshot: string;
   proposal_digest: string;
@@ -71,7 +76,8 @@ export function validateAuthoredReviewRequest(
   ]);
   const r = raw as AuthoredFactReviewRequest;
   if (
-    r.version !== 'authored-fact-review-request.v1' ||
+    (r.version !== 'authored-fact-review-request.v1' &&
+      r.version !== 'authored-fact-review-request.v2') ||
     !/^[a-f0-9]{64}$/.test(r.expected_job_version) ||
     !/^sha256:[a-f0-9]{64}$/.test(r.expected_snapshot) ||
     !/^sha256:[a-f0-9]{64}$/.test(r.proposal_digest) ||
@@ -89,10 +95,25 @@ export function validateAuthoredReviewRequest(
       'applicability',
       'rationale',
       'prior_decision_digest',
+      'issue',
+      'independent',
       'corrected_fact',
       'corrected_role',
     ]);
     if (
+      (d.issue !== undefined &&
+        (typeof d.issue !== 'string' ||
+          !Object.hasOwn(reasonLabels, d.issue) ||
+          !['reject', 'defer'].includes(d.outcome))) ||
+      (d.independent !== undefined &&
+        (!d.issue ||
+          !d.independent ||
+          typeof d.independent !== 'object' ||
+          Array.isArray(d.independent) ||
+          Object.values(d.independent).some((note) => typeof note !== 'string' || !note.trim()))) ||
+      (r.version === 'authored-fact-review-request.v2' &&
+        ['reject', 'defer'].includes(d.outcome) &&
+        !d.issue) ||
       typeof d.fact_id !== 'string' ||
       !d.fact_id ||
       !['accept', 'correct', 'reject', 'defer'].includes(d.outcome) ||
@@ -138,6 +159,27 @@ function sourceSnapshotPrefix(
   return through < 0 ? undefined : history.slice(0, through + 1);
 }
 
+// A shared publication alone links a revision dispute. Other disputes
+// require a shared locator or retained context. A local transcription
+// error never suspends an adjacent specification by numeric coincidence.
+export function relatedAssertions(draft: SourceGroundedDraft, f: SourceGroundedFact, issue: Issue) {
+  if (issue === 'measurement' || issue === 'unit') return [];
+  const bytes = (id: string) => draft.sources.find((s) => s.id === id)?.content_digest;
+  return draft.facts
+    .filter(
+      (g) =>
+        f.id !== g.id &&
+        bytes(f.source_id) &&
+        bytes(f.source_id) === bytes(g.source_id) &&
+        (issue === 'revision' ||
+          f.locator === g.locator ||
+          (!!f.context_digest &&
+            f.context_digest !== bytes(f.source_id) &&
+            f.context_digest === g.context_digest)),
+    )
+    .map((g) => g.id);
+}
+
 function boundItems(
   entry: AuthoredDraftImport,
   decisions: AuthoredFactDecision[],
@@ -154,6 +196,11 @@ function boundItems(
       .at(-1);
     if ((prior?.decision_digest ?? null) !== decision.prior_decision_digest)
       throw Error('Fact decision changed; refresh before replacing it');
+    if (decision.issue) {
+      const peers = relatedAssertions(draft, f, decision.issue);
+      if (Object.keys(decision.independent ?? {}).some((id) => !peers.includes(id)))
+        throw Error('Independent support must identify a related reading');
+    }
     const corrected = decision.corrected_fact;
     const role = draft.product.role_proposal?.source_fact_ids.includes(f.id) ?? false;
     if (draft.product.role_proposal?.protection && (!role || decision.corrected_role))
@@ -315,6 +362,7 @@ export function preparedProtectionRevisions(
       (p) =>
         p.review?.kind === 'source_assertion' &&
         ['accept', 'correct'].includes(p.review.decision.outcome) &&
+        !p.disputes?.length &&
         p.review.decision.applicability === 'exact_model',
     )
     .map((p) => p.effective_fact);
@@ -470,6 +518,7 @@ export function validateProtectionSourceRevision(
     const reviewed = progress.find((row) => row.fact.id === id);
     if (
       reviewed?.review?.kind !== 'source_assertion' ||
+      reviewed.disputes?.length ||
       !['accept', 'correct'].includes(reviewed.review.decision.outcome)
     )
       throw Error('Protection interpretation requires an accepted source premise: ' + id);
@@ -517,7 +566,17 @@ export function authoredReviewProgress(
   }
   for (const e of events.filter((e) => e.request.proposal_digest === entry.proposal_digest))
     for (const item of e.items) latest.set(item.decision.fact_id, item);
+  const held = new Map<string, { id: string; issue: Issue }[]>();
+  for (const f of entry.proposal.draft.facts) {
+    const d = latest.get(f.id)?.decision;
+    if (!d?.issue) continue;
+    for (const id of relatedAssertions(entry.proposal.draft, f, d.issue)) {
+      if (d.independent && Object.hasOwn(d.independent, id)) continue;
+      held.set(id, [...(held.get(id) ?? []), { id: f.id, issue: d.issue }]);
+    }
+  }
   return entry.proposal.draft.facts.map((f) => ({
+    ...(held.has(f.id) ? { disputes: held.get(f.id) } : {}),
     fact: f,
     review: latest.get(f.id) ?? null,
     effective_fact: latest.get(f.id)?.decision.corrected_fact ?? f,

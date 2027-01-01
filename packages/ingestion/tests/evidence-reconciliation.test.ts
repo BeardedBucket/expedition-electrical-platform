@@ -279,3 +279,57 @@ it('reconciles original readings with absent, partial and empty replies and pres
   ]);
   expect(watts(nominate(changed))).toEqual([320, 640]);
 });
+
+it('checks applicable sets against retained prose with and without nominations [applicability]', async ({
+  task,
+}) => {
+  const observations: Observation[] = [];
+  for (const [id, text, expected] of [
+    ['forward', '12 V and 48 V', [640]],
+    ['reverse', '48 V and 12 V', [640]],
+    ['scaled', '0.048 kV / 12000 mV', [640]],
+    ['except', 'all battery classes except 24 V', [640]],
+    ['range', '12 through 48 V battery classes', []],
+    ['ambiguous', '42 V terminal', []],
+    ['roles', '40 V array input and nominal battery 12 V', [640, 945]],
+    ['combined', '12 V charging power and 48 V load current', [640, 945]],
+    ['sibling', 'AURX-413 12 V', [320, 640, 945]],
+    ['mixed', '12 V battery class above 35 degC or 48 V battery class below 0 degC', [640]],
+    ['clauses', '12 V rated power and 48 V rated power', [640]],
+  ] as const) {
+    const instruction =
+      'Consult mandatory Q2 bulletin for ' +
+      text +
+      (/power/.test(text) ? '' : ' rated power') +
+      ' before use.';
+    const p = await companion(instruction);
+    const plan = nominate(p);
+    expect(watts(plan), id).toEqual(expected);
+    expect(watts(productReviewPlan(p)), id).toEqual(expected.filter((x) => x !== 945));
+    for (const review of [plan, productReviewPlan(p)])
+      expect(
+        review.groups
+          .flatMap((g) => g.ratings)
+          .some((r) => r.quantity === 'rated_charge_current' && r.value === 25),
+      ).toBe(true);
+    const evidence = plan.evidence_reconciliation.exceptions.flatMap((e) => [
+      e.capture,
+      e.locator,
+      e.quote,
+    ]);
+    observations.push({
+      id,
+      scenario: 'notice',
+      result: watts(plan).join(',') || 'held',
+      evidence: evidence.length ? evidence : [instruction, artifactDigest(p.captures)],
+    });
+  }
+  expect(() =>
+    verifyObservations(
+      'applicability',
+      observations.map((r) => (r.id === 'reverse' ? { ...r, result: '320,640' } : r)),
+    ),
+  ).toThrow();
+  expect(() => verifyObservations('applicability', observations.slice(1))).toThrow();
+  recordProof(task, 'applicability', observations);
+}, 30000);

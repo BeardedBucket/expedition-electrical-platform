@@ -30,6 +30,79 @@
               },
               "nominal_v": { "type": "number", "exclusiveMinimum": 0 },
               "solar_only": { "const": true },
+              "scope": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["version", "any", "unresolved"],
+                "properties": {
+                  "version": { "const": "applicability.v1" },
+                  "any": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "array",
+
+                      "items": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["axis", "op", "values"],
+                            "properties": {
+                              "axis": {
+                                "enum": [
+                                  "battery_voltage_v",
+                                  "ambient_temperature_c",
+                                  "altitude_m",
+                                  "duration_s",
+                                  "mode",
+                                  "duty",
+                                  "hardware_revision",
+                                  "firmware_revision",
+                                  "part",
+                                  "interface",
+                                  "circuit",
+                                  "direction",
+                                  "quantity",
+                                  "basis",
+                                  "unit",
+                                  "model",
+                                  "manufacturer",
+                                  "domain"
+                                ]
+                              },
+                              "op": { "enum": ["in", "except"] },
+                              "values": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": { "anyOf": [{ "type": "number" }, { "type": "string" }] }
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["axis", "op", "value"],
+                            "properties": {
+                              "axis": {
+                                "enum": [
+                                  "battery_voltage_v",
+                                  "ambient_temperature_c",
+                                  "altitude_m",
+                                  "duration_s"
+                                ]
+                              },
+                              "op": { "enum": ["ge", "gt", "le", "lt"] },
+                              "value": { "type": "number" }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "unresolved": { "type": "array", "items": { "type": "string" } }
+                }
+              },
               "fact_id": { "type": "string", "minLength": 1 },
               "reasons": {
                 "type": "array",

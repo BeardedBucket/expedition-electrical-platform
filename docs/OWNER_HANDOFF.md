@@ -202,3 +202,7 @@ Include the exact build, scenario and redacted record for each consequential act
 ## Reconciliation and exercise continuity
 
 For changes to current evidence include both original and current decision IDs, retained competing locators, dependency scope, unresolved revisions, unchanged ratings, stale selection and restart evidence. Report display, access deadlines, recovery, observer continuity and human practice readiness separately. Keep the participant briefing free of walkthroughs. Automation cannot supply a participant grade. Retain the frozen discovery comparisons and the subsequent family ingestion commitment.
+
+## Interaction evidence at continuation
+
+Carry the [interaction register](OPERATOR_READINESS.md#interaction-reuse), scope of prior acceptance, changed actions, automated receipts, missing human checks and evidence dependencies into continuation. Distinguish technical stops, quality sampling and actual review. Preserve closed sessions, unknown effort and the limits of first submitted action evidence. Never infer live authority from fictional practice.

@@ -150,11 +150,23 @@ type Handoff = {
   scenario: string;
   scope: string;
   previous: string | null;
-  sources: { number: string; plan: string; model: string; pages: number; source: string }[];
+  sources: {
+    number: string;
+    plan: string;
+    model: string;
+    manufacturer: string;
+    part: string | null;
+    revision: string | null;
+    pages: number;
+    source: string;
+  }[];
 };
 type Entry = {
   index: number;
   request?: Handoff;
+  originals?: Handoff['sources'];
+  intake?: { digest: string; jobs: string[] };
+  comparison?: { reference: string; assertions: number; held: number };
   reason?: string;
   simulation?: {
     label?: string;
@@ -746,6 +758,73 @@ function SimulatorPanel() {
     </section>
   );
 }
+function IngestionRequest({
+  originals,
+  count,
+  disabled,
+}: {
+  originals: Handoff['sources'];
+  count: number;
+  disabled: boolean;
+}) {
+  const [chosen, select] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  return (
+    <details className="study-origin">
+      <summary>New ingestion request</summary>
+      <h2>Select original publications</h2>
+      <p>
+        Independent comparison is optional. Ordinary ingestion can continue without it. This
+        fictional comparison requires both complete originals. Creating the request saves the intake
+        jobs and their source versions. It starts no processing.
+      </p>
+      {originals.some((d) => !d.part) && (
+        <p>
+          An ordering code is missing. Provide the complete source identity before creating an
+          intake here.
+        </p>
+      )}
+      {originals.map((d) => (
+        <label key={d.source}>
+          <input
+            type="checkbox"
+            disabled={busy || !d.part}
+            checked={chosen.includes(d.source)}
+            onChange={(e) =>
+              select(
+                e.target.checked ? [...chosen, d.source] : chosen.filter((x) => x !== d.source),
+              )
+            }
+          />
+          {d.manufacturer} · {d.model} {d.part} · {d.pages} pages ·{' '}
+          {d.revision ?? 'Edition not stated'}
+          <small> Retained version {d.source.slice(0, 12)}</small>
+        </label>
+      ))}
+      {error && <p role="alert">{error}</p>}
+      <button
+        disabled={disabled || busy || chosen.length !== originals.length}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            const result = await directory({
+              cursor: count,
+              intake: originals.map((d) => d.source),
+            });
+            location.hash = requestLink(result.index);
+          } catch (e) {
+            setError((e as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        Create intake and request independent review
+      </button>
+    </details>
+  );
+}
 function PracticePage({
   index,
   source,
@@ -887,6 +966,13 @@ function PracticePage({
     return (
       <section className="reference-work setup-work">
         <h1>Work queue</h1>
+        {list[0]?.originals && (
+          <IngestionRequest
+            originals={list[0].originals}
+            count={entries.length}
+            disabled={!!active || working}
+          />
+        )}
         <p>
           Requests for independent checks of product evidence. Review the originating request before
           preparing a study.
@@ -950,11 +1036,46 @@ function PracticePage({
       <section className="reference-work setup-work">
         {heading}
         <h2>Where the request started</h2>
+        {row.intake && (
+          <>
+            <h3>Originating ingestion request</h3>
+            {r.sources.map((doc, i) => (
+              <details key={doc.source}>
+                <summary>
+                  {doc.manufacturer} · {doc.model} {doc.part} ·{' '}
+                  {doc.revision ?? 'Edition not stated'}
+                </summary>
+                <p>Ingestion job {row.intake!.jobs[i]}</p>
+                <p>
+                  Retained version <code>{doc.source}</code>
+                </p>
+              </details>
+            ))}
+            {row.comparison ? (
+              <section>
+                <h3>Accepted reference available for independent scoring</h3>
+                <p>
+                  {row.comparison.assertions} distinct specifications · {row.comparison.held}{' '}
+                  unresolved. The comparison must use these exact versions after discovery is
+                  sealed.
+                </p>
+                <code>{row.comparison.reference}</code>
+                <p>
+                  <a href={studyLink(index)}>Inspect accepted research results</a>
+                </p>
+              </section>
+            ) : (
+              <p>
+                No accepted reference for this request yet. Saved research cannot authorize a
+                product.
+              </p>
+            )}
+          </>
+        )}
         <p>{r.origin} → Selected original publications → Independent evidence review</p>
         <p>
-          The requester selected these entries from a discovery proposal for a separate quality
-          check. The study compares the original evidence. It does not publish product data or
-          approve equipment.
+          The requester selected the complete publications for an independent comparison. The study
+          compares the original evidence. It does not publish product data or approve equipment.
         </p>
         {links}
         <details>
@@ -1348,6 +1469,13 @@ function StudyScreen({
             <strong>
               {saved} / {s.queue.pending} decisions saved.{' '}
             </strong>
+            {!s.queue.pending && (
+              <p>
+                No reviewable findings. Compare the originals with the recorded coverage. Restore
+                missing evidence or prepare a replacement. No judgment or product approval has been
+                recorded.
+              </p>
+            )}
             {dirty && 'Unsaved changes. '} {error}
             {(!ready || error) && (
               <>
@@ -2053,6 +2181,11 @@ function StudyScreen({
             corroborated · {s.summary.rejected} rejected · {s.summary.held} unresolved
           </p>
           <code>{s.summary.reference}</code>
+          {index !== undefined && (
+            <p>
+              <a href={requestLink(index)}>Return to originating ingestion request</a>
+            </p>
+          )}
           {s.phase === 'resolved' && (
             <p>
               Acceptance records this research denominator. It cannot approve a product or start

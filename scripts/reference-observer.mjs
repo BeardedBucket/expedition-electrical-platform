@@ -436,7 +436,7 @@ export function journal(root, build, simulated = false) {
         neutralTask: goals[same.find((a) => a.type === 'goal')?.goal] ?? null,
         exposure: value('exposure'),
         prediction: initial ? value('prediction') : null,
-        firstChoice: first?.choice ?? null,
+        firstSubmittedAction: first?.choice ?? null,
         actualAction: e.choice ?? null,
         actualEffect: e.actual ?? null,
         savedState: {

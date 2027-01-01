@@ -1,3 +1,16 @@
+import {
+  covers,
+  applicability,
+  mayOverlap,
+  type Applicability,
+  type Constraint,
+} from '@expedition/engineering-core';
+import {
+  noticeClauses,
+  noticeQuantity,
+  ownsNotice,
+  scopedNotice,
+} from './publication-applicability.js';
 import { artifactDigest } from './production-contracts.js';
 import type { ProductionIngestWorkflowResult as Preparation } from './production-ingest-workflow.js';
 import type { ConsumerMeaning } from './consumer-rating-meaning.js';
@@ -24,6 +37,8 @@ type Observation = Locator & {
   source: 'table_or_statement' | 'retained_passage' | 'approved';
 };
 type Exception = Locator & {
+  scope?: Applicability;
+  context?: Locator;
   quantity: string;
   reason:
     | 'missing_companion'
@@ -60,9 +75,14 @@ function observation(
     !['rated_charge_current', 'charge_power_limit', 'rated_discharge_current'].includes(m.quantity)
   )
     return;
-  const voltage = (m.conditions as { key: string; value: unknown }[]).find(
-    (c) => c.key === 'battery_voltage_v',
-  )?.value;
+  const classes = new Set(
+    (m.conditions as { key: string; unit: string; value: unknown }[]).flatMap((c) =>
+      c.key === 'battery_voltage_v' && c.unit === 'V' && typeof c.value === 'number'
+        ? [c.value]
+        : [],
+    ),
+  );
+  const voltage = classes.size === 1 ? [...classes][0] : undefined;
   return {
     ...witness,
     source,
@@ -159,12 +179,14 @@ export function publicationInventory(
       });
     missing.add(c.id);
   }
+  const anchors = new Map(
+    p.status === 'review_ready'
+      ? p.qualified_facts.map((f) => [f.id, f.source_capture.digest])
+      : [],
+  );
+  const unresolved = new Set(held);
   for (const r of ratings) {
-    const capture =
-      r.declaration?.capture ??
-      (p.status === 'review_ready'
-        ? p.qualified_facts.find((f) => f.id === (r.anchor_id ?? r.id))?.source_capture.digest
-        : undefined);
+    const capture = r.declaration?.capture ?? anchors.get(r.anchor_id ?? r.id);
     const witness = {
       capture: capture ?? r.source.content_digest,
       quote:
@@ -175,7 +197,7 @@ export function publicationInventory(
       locator: r.proof.locator,
     };
     add(observations, r.meaning, witness, r.id);
-    if (held.includes(r.id))
+    if (unresolved.has(r.id))
       exceptions.push({
         ...witness,
         quantity: r.meaning.quantity,
@@ -192,82 +214,95 @@ export function publicationInventory(
       !item.snapshot
     )
       continue;
+    const model = p.intake.product_model;
+    const documentMatches = doc.blocks.some((b) => b.content?.trim() === model);
+    let previous: Locator | undefined;
     for (const b of doc.blocks) {
-      if (!b.content || !['text_block', 'paragraph', 'list_item'].includes(b.kind)) continue;
+      if (
+        !b.content ||
+        ![
+          'text_block',
+          'paragraph',
+          'list_item',
+          'note',
+          'heading',
+          'table',
+          'table_row',
+          'table_header',
+          'table_cell',
+        ].includes(b.kind)
+      )
+        continue;
       const quote = b.content.trim(),
         where = { quote, capture, locator: b.locator.path ?? b.id };
-      const m = electricalOperand(quote, p.intake.product_model);
-      if (m) add(observations, m.meaning, where);
-      const axis = /\b(\d+(?:\.\d+)?)\s*V\b/i.exec(quote);
-      const quantity = /\bpower\b/i.test(quote)
-        ? 'charge_power_limit'
-        : /\b(?:charg(?:e|ing)\s+(?:output\s+)?(?:current|row)|current\s+(?:when\s+)?charging)\b/i.test(
-              quote,
-            )
-          ? 'rated_charge_current'
-          : undefined;
-      if (!quantity || /\b(?:discharge|load|accessor(?:y|ies)|input)\b/i.test(quote)) continue;
-      // A named subject excludes a sibling. An unqualified publication link
-      // requires the exact model on the referring document.
-      const names = quote.match(/\b[A-Za-z]+[\w]*-\w+\d\w*\b/g) ?? [];
-      const subject = p.intake.product_model;
-      // Model codes can also be the explicit object of "for". Require
-      // a whole designation, including its suffix. Other revision codes
-      // in the notice must not hide the identified product.
-      const explicit = quote
-        .split(/\bfor\s+/i)
-        .some(
-          (piece) =>
-            piece.startsWith(subject) &&
-            /^(?:$|[\s:,;]|\.(?:\s|$))/.test(piece.slice(subject.length)),
-        );
-      if (!explicit && (names.length || !doc.blocks.some((x) => x.content?.trim() === subject)))
-        continue;
-      const scope = {
-        quantity,
-        ...(axis && quantity === 'charge_power_limit' ? { nominal_v: Number(axis[1]) } : {}),
-      };
-      if (/\b(mandatory|required|must consult|before use)\b/i.test(quote)) {
-        const tokens = (quote.toLowerCase().match(/[a-z]+-?\d+|\d+-?[a-z]+/g) ?? []).filter(
-          (t) => !subject.toLowerCase().includes(t),
-        );
-        let matched = false;
-        for (const { candidate: c } of p.acquisition.candidates) {
-          const label = c.discovery.source_label ?? '';
-          if (
-            !tokens.some((t) =>
-              label
-                .toLowerCase()
-                .split(/[^a-z0-9-]+/)
-                .includes(t),
-            ) &&
-            !(label && quote.toLowerCase().includes(label.toLowerCase()))
-          )
-            continue;
-          matched = true;
-          // A successful download proves availability only. A referenced correction
-          // still requires a supported disposition of the exact revision and scope.
-          exceptions.push({
-            ...where,
-            ...scope,
-            reason: missing.has(c.id) ? 'missing_companion' : 'scope_disputed',
-            dependency: c.id,
-          });
-        }
-        if (!matched && /\b(?:correction|manual|bulletin|supplement|errat\w*)\b/i.test(quote))
-          exceptions.push({
-            ...where,
-            ...scope,
-            reason: 'missing_companion',
-            dependency: artifactDigest(where),
-          });
+      const prior = previous;
+      previous = where;
+      if (['text_block', 'paragraph', 'list_item'].includes(b.kind)) {
+        const m = electricalOperand(quote, model);
+        if (m) add(observations, m.meaning, where);
       }
-      // Supersession claims are evidence, not permission to rewrite an older
-      // rating. Do not infer installed revision applicability or erase conflicts.
-      if (/\b(supersed\w*|corrects|replaces)\b/i.test(quote))
-        exceptions.push({ ...where, ...scope, reason: 'supersession_scope_required' });
-      if (/\b(must not exceed|derat\w*)\b/i.test(quote) && quantity === 'rated_charge_current')
-        exceptions.push({ ...where, ...scope, reason: 'scope_disputed' });
+      // A remote antecedent must be explicit and adjacent. Never inherit
+      // across documents or substitute nearby operating values.
+      const context =
+        prior &&
+        /\b(?:their|those|these|above classes)\b/i.test(quote) &&
+        /\b(?:battery classes|battery class|nominal battery)\b/i.test(prior.quote) &&
+        ownsNotice(prior.quote, model, documentMatches)
+          ? prior
+          : undefined;
+      const clauses = noticeClauses(quote);
+      // Bind a reference to the sentence that cites it. A second
+      // independent sentence cannot inherit a mandatory instruction.
+      for (const { clause, sentence } of clauses) {
+        const quantity = noticeQuantity(clause);
+        if (!quantity || !ownsNotice(clause, model, documentMatches)) continue;
+        const scope = {
+          quantity,
+          ...scopedNotice((context ? context.quote + ' ' : '') + clause),
+          ...(context ? { context } : {}),
+        };
+        if (/\b(mandatory|required|must consult|before use)\b/i.test(sentence)) {
+          const tokens = (sentence.toLowerCase().match(/[a-z]+-?\d+|\d+-?[a-z]+/g) ?? []).filter(
+            (t) => !model.toLowerCase().includes(t),
+          );
+          let matched = false;
+          for (const { candidate: c } of p.acquisition.candidates) {
+            const label = c.discovery.source_label ?? '';
+            if (
+              !tokens.some((t) =>
+                label
+                  .toLowerCase()
+                  .split(/[^a-z0-9-]+/)
+                  .includes(t),
+              ) &&
+              !(label && sentence.toLowerCase().includes(label.toLowerCase()))
+            )
+              continue;
+            matched = true;
+            // A successful download proves availability only. A referenced correction
+            // still requires a supported disposition of the exact revision and scope.
+            exceptions.push({
+              ...where,
+              ...scope,
+              reason: missing.has(c.id) ? 'missing_companion' : 'scope_disputed',
+              dependency: c.id,
+            });
+          }
+          if (!matched && /\b(?:correction|manual|bulletin|supplement|errat\w*)\b/i.test(sentence))
+            exceptions.push({
+              ...where,
+              ...scope,
+              reason: 'missing_companion',
+              dependency: artifactDigest(where),
+            });
+        }
+        // Supersession claims are evidence, not permission to rewrite an older
+        // rating. Do not infer installed revision applicability or erase conflicts.
+        if (/\b(supersed\w*|corrects|replaces)\b/i.test(sentence))
+          exceptions.push({ ...where, ...scope, reason: 'supersession_scope_required' });
+        if (/\b(must not exceed|derat\w*)\b/i.test(clause) && quantity === 'rated_charge_current')
+          exceptions.push({ ...where, ...scope, reason: 'scope_disputed' });
+      }
     }
   }
   for (const r of deterministicRestrictions(p))
@@ -279,10 +314,35 @@ export function publicationInventory(
     publications: unique(publications),
   };
 }
+// The same canonical operating axes apply to proposed and approved rows.
+// Ignore unmodelled conditions only for proving disjointness. They remain
+// part of the immutable operand, never evidence of positive coverage.
+function observationScope(row: Observation) {
+  const constraints: Constraint[] = [];
+  for (const c of row.applicability as { key: string; unit: string; value: unknown }[]) {
+    if (typeof c.value !== 'number' || !Number.isFinite(c.value)) continue;
+    const k = c.key;
+    if (
+      (k === 'altitude_m' && c.unit === 'm') ||
+      (k === 'ambient_temperature_c' && c.unit === 'degC')
+    )
+      constraints.push({ axis: k, op: 'in', values: [c.value] });
+    if (k === 'ambient_max_c' && c.unit === 'degC')
+      constraints.push({ axis: 'ambient_temperature_c', op: 'le', value: c.value });
+    if ((k === 'duration_s' || k === 'duration') && c.unit === 's')
+      constraints.push({ axis: 'duration_s', op: 'le', value: c.value });
+  }
+  if (row.nominal_v !== undefined)
+    constraints.push({ axis: 'battery_voltage_v', op: 'in', values: [row.nominal_v] });
+  if (['solar_charging', 'vehicle_charging'].includes(row.mode))
+    constraints.push({ axis: 'mode', op: 'in', values: [row.mode] });
+  return applicability([constraints]);
+}
 export function reconcilePublications(
   inventories: PublicationInventory[],
   extra: Observation[] = [],
 ) {
+  if (!inventories.length) throw Error('Missing publication inventory');
   const product = inventories[0]!.product;
   if (inventories.some((x) => artifactDigest(x.product) !== artifactDigest(product)))
     throw Error('Mixed product scopes');
@@ -310,6 +370,12 @@ export function reconcilePublications(
     if (!groups.has(row.point)) groups.set(row.point, []);
     groups.get(row.point)!.push(row);
   }
+  const scopes = new Map([...groups].map(([id, rows]) => [id, observationScope(rows[0]!)]));
+  const byQuantity = new Map<string, Observation[]>();
+  for (const row of observations) {
+    if (!byQuantity.has(row.quantity)) byQuantity.set(row.quantity, []);
+    byQuantity.get(row.quantity)!.push(row);
+  }
   const decisions = [...groups]
     .sort(([a], [b]) => cmp(a, b))
     .map(([id, members]) => {
@@ -318,7 +384,7 @@ export function reconcilePublications(
       // A generic charging statement covers solar charging too. Two
       // different explicit classes are disjoint. Other qualifiers stay
       // attached to the disputed evidence, never inferred as satisfied.
-      const overlap = observations.flatMap((other): Exception[] => {
+      const overlap = byQuantity.get(first.quantity)!.flatMap((other): Exception[] => {
         if (
           other.point === id ||
           first.quantity !== other.quantity ||
@@ -332,11 +398,16 @@ export function reconcilePublications(
           return [];
         if (
           first.mode !== other.mode &&
-          ![first.mode, other.mode].every((m) => ['charging', 'solar_charging'].includes(m))
+          ![first.mode, other.mode].every((m) =>
+            ['charging', 'solar_charging', 'vehicle_charging'].includes(m),
+          )
         )
           return [];
+        const scope = scopes.get(other.point)!;
+        if (!mayOverlap(scopes.get(id)!, scope)) return [];
         return [
           {
+            ...(scope.any[0]!.length ? { scope } : {}),
             capture: other.capture,
             locator: other.locator,
             quote: other.quote,
@@ -353,6 +424,10 @@ export function reconcilePublications(
           (e) =>
             e.quantity === first.quantity &&
             (!e.point || e.point === id) &&
+            (!e.scope ||
+              (covers(e.scope, { part: product.part, battery_voltage_v: first.nominal_v }) !==
+                'outside' &&
+                mayOverlap(e.scope, scopes.get(id)!))) &&
             (e.nominal_v === undefined ||
               first.nominal_v === undefined ||
               first.nominal_v === e.nominal_v),

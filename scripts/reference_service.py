@@ -142,6 +142,7 @@ def execute(root, pin, command, payload):
                 model=identity_row['model'],manufacturer=identity_row['manufacturer'],
                 source=row['binding']['sha256'],status=decision['status'],action=decision.get('action','routine'),
                 reason=review['actions'].get(key,{}).get('reason') or '',
+                issue=decision.get('issue'),disputes=decision.get('disputes',[]),quality=row.get('quality_holds',[]),
                 original=row.get('claim'),value=decision['value'],
                 readings=row.get('readings',{}),page=row.get('page'),
                 assertion=origins.get(key),remaining=decision.get('remaining',0)))

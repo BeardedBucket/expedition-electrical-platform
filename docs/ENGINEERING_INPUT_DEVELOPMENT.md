@@ -496,3 +496,7 @@ Document the minimum useful engineering claim and the specific dependent compari
 ## Controller reconciliation checkpoint
 
 Exercise the [current publication contract](ARCHITECTURE.md#current-publication-evidence) with no reader, omission, partial coverage and reordered duplicates. A confirmed selection does not resolve contrary evidence. Retain the battery current and each nominal-class power as separate obligations. Run the registered companion, scopeproof, reconciliation and maintainer proofs. Inspect the current and historical installed results, adverse mutations, omitted locator and the first failed premise. Maintain independent electrical readings through mechanical omissions. Include the Windows desktop and redacted observation evidence separately from automated browser and independent participant evidence.
+
+## Review dependency regression
+
+Carry [review integrity](ARCHITECTURE.md#review-integrity) and [interaction reuse](OPERATOR_READINESS.md#interaction-reuse) through interpretation, selection, admission, verification, scoring and continuation. Identify the shared evidence, affected decision, operator-visible consequence, independent support and unaffected controls. Recompute from the durable action sequence. Treat quality checks, volunteer decisions, exact approval, technical readback and operational credit separately.
