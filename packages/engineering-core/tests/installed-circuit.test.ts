@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { recordProof } from '../../../scripts/architecture-proof.js';
 import {
   admitTestProduct,
   prepareHtmlProduct,
@@ -736,163 +737,188 @@ describe('fitted branch protection and wiring in Phase 3', () => {
       'unresolved',
     );
   });
+  function authoredPole(
+    kind: 'fuse' | 'fuse_holder' | 'breaker',
+    use: 'primary' | 'passive' | 'supplemental',
+    domain: 'dc' | 'ac',
+    deviceResult: 'satisfied' | 'blocked',
+  ) {
+    const f = fixture(domain, kind === 'breaker' ? 'breaker' : 'fuse');
+    const sourceDigest = 'sha256:' + 'b'.repeat(64);
+    const source = {
+      id: 'fixture.manual',
+      url: 'https://example.test/protection-fixture',
+      publisher: f.device.manufacturer,
+      retrieved_at: '2026-01-01T00:00:00Z',
+      content_digest: sourceDigest,
+      document_revision: null,
+      model: f.device.model,
+      identity_locator: 'Synthetic exact model label',
+      rights: 'metadata_and_limited_facts_only',
+      redistribution_grant: 'not_established',
+    } as const;
+    const fact = (
+      id: string,
+      quantity: string,
+      value: number | string,
+      unit: string,
+      basis: SourceGroundedDraft['facts'][number]['basis'],
+    ): SourceGroundedDraft['facts'][number] => ({
+      id,
+      quantity,
+      basis,
+      mode: 'protection',
+      direction: 'none',
+      electrical_domain: domain,
+      original: {
+        value: typeof value === 'string' ? value : String(value),
+        unit,
+        presentation:
+          typeof value === 'string' ? 'authored_summary' : 'source_value_reconstruction',
+      },
+      normalized: { value, unit },
+      normalization: 'identity',
+      source_id: source.id,
+      locator: source.identity_locator,
+      context_digest: sourceDigest,
+      conditions: [],
+      unresolved_conditions: [],
+      disposition: 'retained_source_fact',
+    });
+    const draft: SourceGroundedDraft = {
+      version: 'source-grounded-draft.v2',
+      authority: 'codex_prepared_unreviewed',
+      product: {
+        id: f.device.id,
+        manufacturer: f.device.manufacturer,
+        model: f.device.model,
+        manufacturer_part_number: null,
+        hardware_revision: null,
+        role_proposal: {
+          product_role: kind,
+          category: 'protection',
+          source_fact_ids: ['fixture.role'],
+          protection: {
+            version: 'authored-protection.v1',
+            base_proposal_digest: sourceDigest,
+            source_review_snapshot: sourceDigest,
+            use,
+            domains: [domain],
+            poles: 1,
+            evidence_fact_ids: ['fixture.nominal', 'fixture.voltage'],
+            property_fact_ids: ['fixture.nominal', 'fixture.voltage'],
+          },
+        },
+      },
+      intended_use: 'Synthetic Phase 3 authority check',
+      sources: [source],
+      facts: [
+        fact('fixture.nominal', 'nominal_current', 10, 'A', 'nominal'),
+        fact('fixture.voltage', 'voltage_rating', domain === 'dc' ? 24 : 120, 'V', 'nominal'),
+        fact('fixture.role', 'supported_function', kind, 'text', 'descriptive'),
+      ],
+      holds: ['Fitted circuit data unavailable'],
+    };
+    const projected = projectProtectionTopology(draft)!;
+    if (kind === 'breaker') {
+      draft.facts.push(fact('fixture.poles', 'protected_poles', 1, 'count', 'descriptive'));
+      const interpretation = draft.product.role_proposal!.protection!;
+      interpretation.evidence_fact_ids.push('fixture.poles');
+      interpretation.property_fact_ids.push('fixture.poles');
+    }
+    delete f.device.physical_connection_model;
+    delete f.device.circuit_protection;
+    delete f.device.protection;
+    Object.assign(f.device, projected, {
+      category: 'protection',
+      product_role: kind,
+      engineering_profile: {
+        schema_version: 'engineering-profile.v1',
+        component_id: f.device.id,
+        model: f.device.model,
+        manufacturer_revision: null,
+        source_specification: draft,
+        evidence: draft.facts.map((value) => ({
+          id: value.id,
+          source_url: source.url,
+          publisher: source.publisher,
+          model: source.model,
+          manufacturer_revision: null,
+          retrieved_at: source.retrieved_at,
+          locator: value.locator,
+          source_digest: sourceDigest.slice(7),
+          statement: value.quantity,
+          conditions: [],
+          origin: value.id === 'fixture.role' ? 'engineering_interpretation' : 'source_stated',
+          rights: 'metadata_and_limited_facts_only',
+        })),
+        property_bindings: [
+          { fact_id: 'fixture.nominal', property_id: 'protection.nominal_current' },
+          { fact_id: 'fixture.voltage', property_id: 'protection.voltage_rating' },
+          ...(kind === 'breaker'
+            ? [{ fact_id: 'fixture.poles', property_id: 'protection.protected_poles' }]
+            : []),
+        ],
+      },
+    });
+    const relationship = projected.conductive_relationships[0]!;
+    const edge = f.topology.edges.find((e) => e.id === 'protect')!;
+    if (edge.kind !== 'conductive') throw Error('Expected fixture internal edge');
+    edge.relationship_id = relationship.id;
+    const ends = [edge.from, edge.to].map((id, i) => {
+      const binding = f.topology.bindings.find((b) => b.id === id)!;
+      const port = relationship.participants[i]!.id;
+      binding.port_id = port;
+      return { id, point: projected.connection_points.find((p) => p.port_id === port)!.id };
+    });
+    for (const run of f.circuit.runs) {
+      for (const terminal of run.terminations ?? []) {
+        const end = ends.find((p) => p.id === terminal.endpoint_id);
+        if (end) terminal.point_id = end.point;
+      }
+    }
+    const result = f.run();
+    const covered = (id: string) => result.decisions.find((d) => d.id === 'circuit:protect:' + id)!;
+    expect(covered('device').status).toBe(deviceResult);
+    if (use === 'primary') {
+      expect(covered('domain').status).toBe('satisfied');
+      expect(covered('voltage').status).toBe('unresolved');
+      expect(covered('domain').inputs).toMatchObject({ nominal_fact_id: 'fixture.voltage' });
+    } else expect(covered('domain').status).not.toBe('satisfied');
+    expect(covered('continuous').status).toBe('unresolved');
+    expect(covered('interruption').status).toBe('unresolved');
+    expect(covered('clearing').status).toBe('unresolved');
+    if (kind === 'fuse') expect(covered('protected-wire-termination').status).toBe('blocked');
+    if (kind === 'fuse_holder') expect(projected.protection).toBeUndefined();
+    if (kind === 'breaker') {
+      expect(covered('breaker').status).toBe('unresolved');
+      f.circuit.breaker!.poles_in_series = 2;
+      expect(check(f, 'breaker').status).toBe('blocked');
+    }
+    expect(result.decisions.find((d) => d.id === 'edge:protect')?.status).not.toBe('satisfied');
+    return covered;
+  }
+  it('binds a documented pole domain independently of fitted protection [pole]', ({ task }) => {
+    const check = authoredPole('fuse', 'primary', 'dc', 'satisfied');
+    recordProof(
+      task,
+      'pole',
+      ['domain', 'voltage', 'continuous', 'interruption'].map((id) => ({
+        id,
+        scenario: 'primary',
+        result: check(id).status,
+        evidence: [check(id).id, check(id).code],
+      })),
+    );
+  });
   it.each([
-    ['fuse', 'primary', 'dc', 'satisfied'],
     ['fuse', 'supplemental', 'dc', 'blocked'],
     ['fuse_holder', 'passive', 'dc', 'blocked'],
     ['breaker', 'primary', 'ac', 'satisfied'],
   ] as const)(
     'consumes content-verified authored %s %s role with independent fitted checks',
     (kind, use, domain, deviceResult) => {
-      const f = fixture(domain, kind === 'breaker' ? 'breaker' : 'fuse');
-      const sourceDigest = 'sha256:' + 'b'.repeat(64);
-      const source = {
-        id: 'fixture.manual',
-        url: 'https://example.test/protection-fixture',
-        publisher: f.device.manufacturer,
-        retrieved_at: '2026-01-01T00:00:00Z',
-        content_digest: sourceDigest,
-        document_revision: null,
-        model: f.device.model,
-        identity_locator: 'Synthetic exact model label',
-        rights: 'metadata_and_limited_facts_only',
-        redistribution_grant: 'not_established',
-      } as const;
-      const fact = (
-        id: string,
-        quantity: string,
-        value: number | string,
-        unit: string,
-        basis: SourceGroundedDraft['facts'][number]['basis'],
-      ): SourceGroundedDraft['facts'][number] => ({
-        id,
-        quantity,
-        basis,
-        mode: 'protection',
-        direction: 'none',
-        electrical_domain: domain,
-        original: {
-          value: typeof value === 'string' ? value : String(value),
-          unit,
-          presentation:
-            typeof value === 'string' ? 'authored_summary' : 'source_value_reconstruction',
-        },
-        normalized: { value, unit },
-        normalization: 'identity',
-        source_id: source.id,
-        locator: source.identity_locator,
-        context_digest: sourceDigest,
-        conditions: [],
-        unresolved_conditions: [],
-        disposition: 'retained_source_fact',
-      });
-      const draft: SourceGroundedDraft = {
-        version: 'source-grounded-draft.v2',
-        authority: 'codex_prepared_unreviewed',
-        product: {
-          id: f.device.id,
-          manufacturer: f.device.manufacturer,
-          model: f.device.model,
-          manufacturer_part_number: null,
-          hardware_revision: null,
-          role_proposal: {
-            product_role: kind,
-            category: 'protection',
-            source_fact_ids: ['fixture.role'],
-            protection: {
-              version: 'authored-protection.v1',
-              base_proposal_digest: sourceDigest,
-              source_review_snapshot: sourceDigest,
-              use,
-              domains: [domain],
-              poles: 1,
-              evidence_fact_ids: ['fixture.nominal', 'fixture.voltage'],
-              property_fact_ids: ['fixture.nominal', 'fixture.voltage'],
-            },
-          },
-        },
-        intended_use: 'Synthetic Phase 3 authority check',
-        sources: [source],
-        facts: [
-          fact('fixture.nominal', 'nominal_current', 10, 'A', 'nominal'),
-          fact('fixture.voltage', 'voltage_rating', domain === 'dc' ? 24 : 120, 'V', 'nominal'),
-          fact('fixture.role', 'supported_function', kind, 'text', 'descriptive'),
-        ],
-        holds: ['Fitted circuit data unavailable'],
-      };
-      const projected = projectProtectionTopology(draft)!;
-      if (kind === 'breaker') {
-        draft.facts.push(fact('fixture.poles', 'protected_poles', 1, 'count', 'descriptive'));
-        const interpretation = draft.product.role_proposal!.protection!;
-        interpretation.evidence_fact_ids.push('fixture.poles');
-        interpretation.property_fact_ids.push('fixture.poles');
-      }
-      delete f.device.physical_connection_model;
-      delete f.device.circuit_protection;
-      delete f.device.protection;
-      Object.assign(f.device, projected, {
-        category: 'protection',
-        product_role: kind,
-        engineering_profile: {
-          schema_version: 'engineering-profile.v1',
-          component_id: f.device.id,
-          model: f.device.model,
-          manufacturer_revision: null,
-          source_specification: draft,
-          evidence: draft.facts.map((value) => ({
-            id: value.id,
-            source_url: source.url,
-            publisher: source.publisher,
-            model: source.model,
-            manufacturer_revision: null,
-            retrieved_at: source.retrieved_at,
-            locator: value.locator,
-            source_digest: sourceDigest.slice(7),
-            statement: value.quantity,
-            conditions: [],
-            origin: value.id === 'fixture.role' ? 'engineering_interpretation' : 'source_stated',
-            rights: 'metadata_and_limited_facts_only',
-          })),
-          property_bindings: [
-            { fact_id: 'fixture.nominal', property_id: 'protection.nominal_current' },
-            { fact_id: 'fixture.voltage', property_id: 'protection.voltage_rating' },
-            ...(kind === 'breaker'
-              ? [{ fact_id: 'fixture.poles', property_id: 'protection.protected_poles' }]
-              : []),
-          ],
-        },
-      });
-      const relationship = projected.conductive_relationships[0]!;
-      const edge = f.topology.edges.find((e) => e.id === 'protect')!;
-      if (edge.kind !== 'conductive') throw Error('Expected fixture internal edge');
-      edge.relationship_id = relationship.id;
-      const ends = [edge.from, edge.to].map((id, i) => {
-        const binding = f.topology.bindings.find((b) => b.id === id)!;
-        const port = relationship.participants[i]!.id;
-        binding.port_id = port;
-        return { id, point: projected.connection_points.find((p) => p.port_id === port)!.id };
-      });
-      for (const run of f.circuit.runs) {
-        for (const terminal of run.terminations ?? []) {
-          const end = ends.find((p) => p.id === terminal.endpoint_id);
-          if (end) terminal.point_id = end.point;
-        }
-      }
-      const result = f.run();
-      const covered = (id: string) =>
-        result.decisions.find((d) => d.id === 'circuit:protect:' + id)!;
-      expect(covered('device').status).toBe(deviceResult);
-      expect(covered('continuous').status).toBe('unresolved');
-      expect(covered('interruption').status).toBe('unresolved');
-      expect(covered('clearing').status).toBe('unresolved');
-      if (kind === 'fuse') expect(covered('protected-wire-termination').status).toBe('blocked');
-      if (kind === 'fuse_holder') expect(projected.protection).toBeUndefined();
-      if (kind === 'breaker') {
-        expect(covered('breaker').status).toBe('unresolved');
-        f.circuit.breaker!.poles_in_series = 2;
-        expect(check(f, 'breaker').status).toBe('blocked');
-      }
-      expect(result.decisions.find((d) => d.id === 'edge:protect')?.status).not.toBe('satisfied');
+      authoredPole(kind, use, domain, deviceResult);
     },
   );
   it.each([

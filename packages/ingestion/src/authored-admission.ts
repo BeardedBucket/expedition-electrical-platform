@@ -1,3 +1,4 @@
+import { projectionForPreparation, supportsPreparation } from './preparation-revision.js';
 import {
   prepareFunctionalProduct,
   isPowerTerminal,
@@ -7,7 +8,10 @@ import {
   type ComponentLibraryRecord,
   type FunctionalProductPreparation,
 } from '@expedition/engineering-core';
-import type { SourceGroundedFact } from '@expedition/engineering-core/source-grounded-draft';
+import {
+  restrictedSourceFact,
+  type SourceGroundedFact,
+} from '@expedition/engineering-core/source-grounded-draft';
 import { projectAuthoredComponent } from './authored-component-projection.js';
 import { compareProductionCandidateToCanonical } from './canonical-candidate-comparison.js';
 import { canonicalFieldMappings } from './field-mapping.js';
@@ -110,41 +114,53 @@ export function reconcileAuthoredEngineeringScope(
 ) {
   const role = entry.proposal.draft.product.role_proposal;
   const excluded = new Map(exclusions.map(({ fact_id, rationale }) => [fact_id, rationale]));
-  const rows = authoredReviewProgress(entry, history).map(({ fact, effective_fact, review }) => {
-    const qualification = qualifyEngineeringProperty(effective_fact, 'functional-v1');
-    const id = fact.id;
-    let reason: string | undefined;
-    if (role?.source_fact_ids.includes(id)) reason = 'Role interpretation has its own review.';
-    else if (!review) reason = 'Source assertion review is pending.';
-    else if (review.kind !== 'source_assertion')
-      reason = 'Relationship review has its own approval.';
-    else if (!['accept', 'correct'].includes(review.decision.outcome))
-      reason = review.decision.rationale;
-    else if (role?.protection && !role.protection.property_fact_ids.includes(id))
-      reason = 'Outside the reviewed protection property scope.';
-    else if (review.decision.applicability === 'conditional' && !effective_fact.conditions.length)
-      reason = 'Conditional review has no evaluable source predicate.';
-    else if (!qualification.typed)
-      reason = qualification.missing.join('; ') || 'No applicable typed engineering contract.';
+  const rows = authoredReviewProgress(entry, history).map(
+    ({ fact, effective_fact, review, disputes }) => {
+      const qualification = qualifyEngineeringProperty(effective_fact, 'functional-v1');
+      const id = fact.id;
+      let reason: string | undefined;
+      if (role?.source_fact_ids.includes(id)) reason = 'Role interpretation has its own review.';
+      else if (disputes?.length)
+        reason =
+          'Shared evidence disputed by ' +
+          disputes.map((x) => x.id + ' (' + x.issue + ')').join(', ');
+      else if (!review) reason = 'Source assertion review is pending.';
+      else if (review.kind !== 'source_assertion')
+        reason = 'Relationship review has its own approval.';
+      else if (!['accept', 'correct'].includes(review.decision.outcome))
+        // The disposition withholds this assertion even when the reviewer added
+        // no free text. Never use the presence of a note as engineering consent.
+        reason = review.decision.rationale.trim()
+          ? review.decision.rationale
+          : review.decision.outcome === 'reject'
+            ? 'Rejected for this model. Original evidence retained.'
+            : 'Unable to determine. Evidence remains unresolved.';
+      else if (role?.protection && !role.protection.property_fact_ids.includes(id))
+        reason = 'Outside the reviewed protection property scope.';
+      else if (review.decision.applicability === 'conditional' && !effective_fact.conditions.length)
+        reason = 'Conditional review has no evaluable source predicate.';
+      else if (!qualification.typed)
+        reason = qualification.missing.join('; ') || 'No applicable typed engineering contract.';
 
-    const exclusion = excluded.get(id);
-    if (exclusion !== undefined) {
-      if (reason || role?.protection)
-        throw new AuthoredAdmissionError(400, 'Invalid engineering scope exclusion: ' + id);
-      excluded.delete(id);
-    }
-    return {
-      fact_id: id,
-      quantity: effective_fact.quantity,
-      locator: effective_fact.locator,
-      fact_digest: artifactDigest(effective_fact),
-      pending_review: !review,
-      ...(qualification.contract ? { contract: qualification.contract.id } : {}),
-      engineering_use:
-        reason || exclusion !== undefined ? ('withheld' as const) : ('selected' as const),
-      ...(reason || exclusion !== undefined ? { reason: reason ?? exclusion } : {}),
-    };
-  });
+      const exclusion = excluded.get(id);
+      if (exclusion !== undefined) {
+        if (reason || role?.protection)
+          throw new AuthoredAdmissionError(400, 'Invalid engineering scope exclusion: ' + id);
+        excluded.delete(id);
+      }
+      return {
+        fact_id: id,
+        quantity: effective_fact.quantity,
+        locator: effective_fact.locator,
+        fact_digest: artifactDigest(effective_fact),
+        pending_review: !review,
+        ...(qualification.contract ? { contract: qualification.contract.id } : {}),
+        engineering_use:
+          reason || exclusion !== undefined ? ('withheld' as const) : ('selected' as const),
+        ...(reason || exclusion !== undefined ? { reason: reason ?? exclusion } : {}),
+      };
+    },
+  );
   if (excluded.size)
     throw new AuthoredAdmissionError(
       400,
@@ -417,7 +433,9 @@ export function buildAuthoredAdmission({
   const progress = authoredReviewProgress(entry, history);
   const byId = new Map(progress.map((row) => [row.fact.id, row]));
   const exactAccepted = (row: (typeof progress)[number] | undefined) =>
-    row?.review && ['accept', 'correct'].includes(row.review.decision.outcome);
+    row?.review &&
+    !row.disputes?.length &&
+    ['accept', 'correct'].includes(row.review.decision.outcome);
 
   const pendingRoles: string[] = [];
   const roles = role.source_fact_ids.map((id) => {
@@ -442,7 +460,29 @@ export function buildAuthoredAdmission({
       ? reconcileAuthoredEngineeringScope(entry, history, request.engineering_scope?.exclusions)
       : undefined;
   const engineeringIds = request.engineering_fact_ids ?? engineeringScope?.engineering_fact_ids;
-  if (!engineeringIds?.length)
+  // A reviewed logical function can own a topology without owning an
+  // operational limit. Require its own accepted role evidence and the full
+  // current scope reconciliation. An empty scalar selection alone cannot
+  // authorize it. The functional projection below must still succeed.
+  const logicalOnly =
+    wholeProduct &&
+    supportsPreparation(preparation.preparation_revision, 24) &&
+    !protection &&
+    !pendingRoles.length &&
+    !!engineeringScope &&
+    !request.engineering_fact_ids &&
+    resolvedRole.source_fact_ids.length === 1 &&
+    resolvedRole.source_fact_ids.every((id) => {
+      const f = byId.get(id)?.effective_fact;
+      return (
+        f?.quantity === 'supported_function' &&
+        !f.engineering_use &&
+        !f.unresolved_conditions.length &&
+        !f.scope?.restrictions.length &&
+        ['single_circuit_dc_switch', 'battery', 'converter'].includes(String(f.normalized.value))
+      );
+    });
+  if (!engineeringIds || (!engineeringIds.length && !logicalOnly))
     throw new AuthoredAdmissionError(400, 'No reviewed engineering facts for the approval scope');
   if (
     protection &&
@@ -558,6 +598,25 @@ export function buildAuthoredAdmission({
       )
         sourceFacts.push(row.effective_fact);
   }
+  // Whole-product consent covers the reviewed source snapshot as well
+  // as the smaller engineering selection. Losing a plate at this boundary
+  // made the same diagnostic disappear after verification. Retain accepted
+  // reference-only declarations in the consent digest, never in engineeringIds.
+  // Deferred, rejected and unreviewed statements remain in review history.
+  if (wholeProduct && !protection && supportsPreparation(preparation.preparation_revision, 24)) {
+    for (const row of progress) {
+      const fact = row.effective_fact;
+      if (
+        row.review?.kind === 'source_assertion' &&
+        exactAccepted(row) &&
+        fact.engineering_use === 'source_support_only' &&
+        (fact.disposition === 'evidence_ambiguity' ||
+          fact.scope?.restrictions.some((x) => x.reason === 'marking_only')) &&
+        !sourceFacts.some((x) => x.id === fact.id)
+      )
+        sourceFacts.push(fact);
+    }
+  }
   const available = new Set(sourceFacts.map((f) => f.id));
   const reviewedSource = (id: string, geometryOnly = false) => {
     const row = byId.get(id);
@@ -565,6 +624,7 @@ export function buildAuthoredAdmission({
       !!row &&
       row.review?.kind === 'source_assertion' &&
       !!exactAccepted(row) &&
+      !restrictedSourceFact(row.effective_fact) &&
       (geometryOnly || !row.effective_fact.unresolved_conditions.length) &&
       artifactDigest(row.fact) === artifactDigest(row.effective_fact)
     );
@@ -592,6 +652,7 @@ export function buildAuthoredAdmission({
     if (
       !row ||
       !exactAccepted(row) ||
+      restrictedSourceFact(row.effective_fact) ||
       row.review?.kind !== 'source_assertion' ||
       (row.review.decision.applicability === 'conditional' &&
         !row.effective_fact.conditions.length &&
@@ -679,20 +740,10 @@ export function buildAuthoredAdmission({
     ...(ports?.length ? { ports } : {}),
     ...(paths?.length ? { power_paths: paths } : {}),
   };
-  const currentProjection =
-    preparation.preparation_revision === 'engineering-ingestion-contract.v6' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v7' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v8' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v9' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v10' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v11' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v12' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v13' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v14' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v15';
+  const currentProjection = supportsPreparation(preparation.preparation_revision, 6);
   const authored = projectAuthoredComponent(
     sourceDraft,
-    currentProjection ? 'independent-battery-members' : 'historical',
+    projectionForPreparation(preparation.preparation_revision),
   );
   const functional = protection
     ? authored
@@ -742,7 +793,8 @@ export function buildAuthoredAdmission({
         'The selected engineering function does not own the nominated publication contract',
       );
   }
-  const interfaces = functions.flatMap((f) => f.interfaces);
+  type PortOwner = (typeof functions)[number]['interfaces'][number];
+  const interfaces = functions.flatMap<PortOwner>((f) => f.interfaces);
   const connectionPoints = (ports ?? []).flatMap((port) => {
     const bindings = interfaces.filter(
       (i) =>
@@ -909,7 +961,9 @@ export function buildAuthoredAdmission({
       schema_version: '1.0',
       uri: s.url,
       source_type: 'other',
-      authority: 'manufacturer_technical',
+      // A source-meaning decision never promotes a site's display label
+      // into evidence of manufacturer distribution.
+      authority: s.site_label_binding ? 'unknown' : 'manufacturer_technical',
       publisher: s.publisher,
       retrieved_at: s.retrieved_at,
       content_hash: s.content_digest,
@@ -1063,6 +1117,19 @@ export function buildAuthoredAdmission({
       for (const element of elements ?? []) topologyEvidence[kind + ':' + element.id] = owners;
     }
   }
+  // Preserve the function's own reviewed contact and both configurations.
+  // The two logical ports alone cannot express a closed or open circuit.
+  // Include each topology decision in the exact approval snapshot.
+  const switched =
+    supportsPreparation(preparation.preparation_revision, 24) &&
+    resolvedRole.product_role === 'disconnect' &&
+    projected.switching;
+  if (switched) {
+    for (const relationship of projected.conductive_relationships ?? [])
+      topologyEvidence['conductive_relationship:' + relationship.id] = [...role.source_fact_ids];
+    for (const config of switched.configurations)
+      topologyEvidence['switching_configuration:' + config.id] = [...role.source_fact_ids];
+  }
   const componentData = JSON.parse(
     JSON.stringify({
       engineering_profile: projected.engineering_profile,
@@ -1079,6 +1146,9 @@ export function buildAuthoredAdmission({
       capabilities: projected.capabilities,
       ports: projected.ports,
       power_paths: projected.power_paths,
+      ...(switched
+        ? { switching: switched, conductive_relationships: projected.conductive_relationships }
+        : {}),
       connection_points: projected.connection_points,
       ...(protection
         ? {
@@ -1244,18 +1314,17 @@ export function buildAuthoredAdmission({
   // A reviewed typed interpretation can fail the authoritative property
   // contract. Keep that reason visible and require acknowledgement on new
   // preparations instead of silently reducing the approved engineering scope.
-  const interpretationHolds =
-    preparation.preparation_revision === 'engineering-ingestion-contract.v15'
-      ? (engineeringScope?.rows ?? []).flatMap((row) => {
-          const reviewed = byId.get(row.fact_id);
-          return exactAccepted(reviewed) &&
-            reviewed?.review?.kind === 'source_assertion' &&
-            reviewed.effective_fact.disposition === 'typed_consumer' &&
-            row.engineering_use === 'withheld'
-            ? [`reviewed source fact ${row.fact_id}: ${row.reason}`]
-            : [];
-        })
-      : [];
+  const interpretationHolds = supportsPreparation(preparation.preparation_revision, 15)
+    ? (engineeringScope?.rows ?? []).flatMap((row) => {
+        const reviewed = byId.get(row.fact_id);
+        return exactAccepted(reviewed) &&
+          reviewed?.review?.kind === 'source_assertion' &&
+          reviewed.effective_fact.disposition === 'typed_consumer' &&
+          row.engineering_use === 'withheld'
+          ? [`reviewed source fact ${row.fact_id}: ${row.reason}`]
+          : [];
+      })
+    : [];
   const openChecks = [
     ...new Set([...physicalHolds, ...engineeringHolds, ...interpretationHolds]),
   ].sort();
@@ -1367,7 +1436,10 @@ export function promoteAuthoredAdmission(
         category: b.selection.category,
       })
   )
-    throw Error('Product approval does not bind the exact authored engineering selection');
+    throw new AuthoredAdmissionError(
+      409,
+      'Product approval does not bind the exact authored engineering selection',
+    );
   const review = {
     ...b.selection,
     decision: 'approved' as const,

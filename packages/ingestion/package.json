@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@expedition/engineering-core": "0.1.0",
+    "@napi-rs/canvas": "0.1.100",
     "parse5": "8.0.1",
     "pdfjs-dist": "^5.4.149"
   }

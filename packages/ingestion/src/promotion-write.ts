@@ -1,4 +1,7 @@
-import { access, readdir, readFile, writeFile } from 'node:fs/promises';
+import { assertActiveStorage } from './recovery-boundary.js';
+import { dirname } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { access, readdir, readFile, writeFile, link, lstat, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type { JsonObject } from './contracts.js';
@@ -90,9 +93,70 @@ export const serializeCanonicalComponent = (proposal: JsonObject): string =>
   // reusing their YAML anchors can place an alias before its definition.
   stringifyYaml(proposal, { sortMapEntries: true, aliasDuplicateObjects: false });
 
+// The admission ticket is generated and saved by the job service before
+// dispatch. A matching filename or hash alone cannot show who created an
+// existing file. The private, same-directory link is a creation witness.
+// Publish only completely written bytes. Never repair or overwrite a collision.
+function witness(path: string, ticket: string) {
+  if (!/^[0-9a-f-]{36}$/.test(ticket)) throw Error('Invalid admission ticket');
+  return path + '.' + ticket + '.admitting';
+}
+export async function isOurAdmission(path: string, ticket: string, serialized: string) {
+  try {
+    const a = await lstat(path, { bigint: true }),
+      b = await lstat(witness(path, ticket), { bigint: true });
+    return (
+      a.isFile() &&
+      b.isFile() &&
+      a.ino !== 0n &&
+      a.ino === b.ino &&
+      a.dev === b.dev &&
+      (await readFile(path, 'utf8')) === serialized
+    );
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw e;
+  }
+}
+export async function releaseAdmissionWitness(path: string, ticket: string) {
+  assertActiveStorage(dirname(path));
+  const mark = witness(path, ticket);
+  try {
+    const b = await lstat(mark, { bigint: true }),
+      a = await lstat(path, { bigint: true });
+    if (!a.isFile() || !b.isFile() || a.ino === 0n || b.ino !== a.ino || b.dev !== a.dev)
+      throw Error('Admission witness no longer matches');
+    await rm(mark);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+}
+async function publishAdmission(path: string, serialized: string, ticket: string) {
+  const mark = witness(path, ticket);
+  const draft = mark + '.' + randomUUID() + '.tmp';
+  try {
+    await writeFile(draft, serialized, { encoding: 'utf8', flag: 'wx' });
+    try {
+      await link(draft, mark);
+    } catch (e) {
+      if (
+        (e as NodeJS.ErrnoException).code !== 'EEXIST' ||
+        !(await lstat(mark)).isFile() ||
+        (await readFile(mark, 'utf8')) !== serialized
+      )
+        throw e;
+    }
+  } finally {
+    await rm(draft, { force: true });
+  }
+  await link(mark, path);
+}
+
 export const writeCanonicalComponent = async (
   request: CanonicalWriteRequest,
+  ticket?: string,
 ): Promise<CanonicalWriteResult> => {
+  if (request.write) assertActiveStorage(request.destinationRoot);
   const proposal = proposalFrom(request.promotion);
   if (!proposal)
     return {
@@ -154,6 +218,25 @@ export const writeCanonicalComponent = async (
 
   try {
     await access(targetPath);
+    if (
+      ticket &&
+      request.write === true &&
+      !request.overwrite &&
+      canonicalProposalSchemaValid(proposal)
+    ) {
+      const serialized = serializeCanonicalComponent(proposal);
+      if (await isOurAdmission(targetPath, ticket, serialized))
+        return {
+          status: 'written',
+          issues: [],
+          path: targetPath,
+          proposal,
+          audit: request.promotion.audit,
+          serialized,
+          schema_valid: true,
+          collision: false,
+        };
+    }
     return {
       status: 'blocked',
       issues: [
@@ -222,7 +305,8 @@ export const writeCanonicalComponent = async (
     };
 
   try {
-    await writeFile(targetPath, serialized, { encoding: 'utf8', flag: 'wx' });
+    if (ticket) await publishAdmission(targetPath, serialized, ticket);
+    else await writeFile(targetPath, serialized, { encoding: 'utf8', flag: 'wx' });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'EEXIST')

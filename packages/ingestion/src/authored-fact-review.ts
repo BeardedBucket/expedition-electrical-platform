@@ -4,24 +4,34 @@ import {
   type SourceGroundedFact,
 } from '@expedition/engineering-core/source-grounded-draft';
 import { artifactDigest } from './production-contracts.js';
+import { authoredPremises } from './evidence-premises.js';
+import { authoredDraftCoverage } from './source-grounded-authoring.js';
+import { authoredScopeBasis } from './authored-source-inventory.js';
 import type { AuthoredDraftImport, AuthoredDraftProposal } from './source-grounded-authoring.js';
 import {
   installedSourceDraftQuantityUnits,
   projectProtectionTopology,
+  proposedProtection,
   qualifyEngineeringProperty,
 } from '@expedition/engineering-core';
 
+import reviewReasons from '../../../data/ingestion/review-reasons.json' with { type: 'json' };
+const reasonLabels = { ...reviewReasons };
+type Issue = keyof typeof reasonLabels;
 export interface AuthoredFactDecision {
+  issue?: Issue;
+  independent?: Record<string, string>;
   fact_id: string;
   outcome: 'accept' | 'correct' | 'reject' | 'defer';
   applicability: 'exact_model' | 'conditional' | 'ambiguous' | 'not_applicable';
+  /** An empty string records that the reviewer supplied no clarification. */
   rationale: string;
   prior_decision_digest: string | null;
   corrected_fact?: SourceGroundedFact;
   corrected_role?: NonNullable<SourceGroundedDraft['product']['role_proposal']>;
 }
 export interface AuthoredFactReviewRequest {
-  version: 'authored-fact-review-request.v1';
+  version: 'authored-fact-review-request.v1' | 'authored-fact-review-request.v2';
   expected_job_version: string;
   expected_snapshot: string;
   proposal_digest: string;
@@ -67,7 +77,8 @@ export function validateAuthoredReviewRequest(
   ]);
   const r = raw as AuthoredFactReviewRequest;
   if (
-    r.version !== 'authored-fact-review-request.v1' ||
+    (r.version !== 'authored-fact-review-request.v1' &&
+      r.version !== 'authored-fact-review-request.v2') ||
     !/^[a-f0-9]{64}$/.test(r.expected_job_version) ||
     !/^sha256:[a-f0-9]{64}$/.test(r.expected_snapshot) ||
     !/^sha256:[a-f0-9]{64}$/.test(r.proposal_digest) ||
@@ -85,16 +96,30 @@ export function validateAuthoredReviewRequest(
       'applicability',
       'rationale',
       'prior_decision_digest',
+      'issue',
+      'independent',
       'corrected_fact',
       'corrected_role',
     ]);
     if (
+      (d.issue !== undefined &&
+        (typeof d.issue !== 'string' ||
+          !Object.hasOwn(reasonLabels, d.issue) ||
+          !['reject', 'defer'].includes(d.outcome))) ||
+      (d.independent !== undefined &&
+        (!d.issue ||
+          !d.independent ||
+          typeof d.independent !== 'object' ||
+          Array.isArray(d.independent) ||
+          Object.values(d.independent).some((note) => typeof note !== 'string' || !note.trim()))) ||
+      (r.version === 'authored-fact-review-request.v2' &&
+        ['reject', 'defer'].includes(d.outcome) &&
+        !d.issue) ||
       typeof d.fact_id !== 'string' ||
       !d.fact_id ||
       !['accept', 'correct', 'reject', 'defer'].includes(d.outcome) ||
       !['exact_model', 'conditional', 'ambiguous', 'not_applicable'].includes(d.applicability) ||
       typeof d.rationale !== 'string' ||
-      !d.rationale.trim() ||
       !(
         d.prior_decision_digest === null ||
         (typeof d.prior_decision_digest === 'string' &&
@@ -135,12 +160,30 @@ function sourceSnapshotPrefix(
   return through < 0 ? undefined : history.slice(0, through + 1);
 }
 
+export function relatedAssertions(
+  draft: SourceGroundedDraft,
+  f: SourceGroundedFact,
+  issue: Issue,
+  preparations: AuthoredDraftImport['supporting_preparations'] = [],
+) {
+  return authoredPremises(draft, preparations).peers(f.id, issue);
+}
+
+export function authoredDisputePreview(entry: AuthoredDraftImport) {
+  const index = authoredPremises(entry.proposal.draft, entry.supporting_preparations);
+  return (id: string) => index.preview(id);
+}
+
 function boundItems(
   entry: AuthoredDraftImport,
   decisions: AuthoredFactDecision[],
   history: readonly AuthoredFactReviewEvent[],
+  historical = false,
 ) {
   const draft = entry.proposal.draft;
+  const index = decisions.some((d) => d.independent)
+    ? authoredPremises(draft, entry.supporting_preparations)
+    : undefined;
   return decisions.map((decision) => {
     const f = draft.facts.find((f) => f.id === decision.fact_id);
     if (!f) throw Error('Unknown authored fact identity');
@@ -151,6 +194,31 @@ function boundItems(
       .at(-1);
     if ((prior?.decision_digest ?? null) !== decision.prior_decision_digest)
       throw Error('Fact decision changed; refresh before replacing it');
+    if (decision.issue && index) {
+      const peers = index.peers(f.id, decision.issue);
+      // Historical v2 forms offered exceptions for shared locator strings
+      // and context digests. Preserve the receipt but never use this former
+      // rule to decide today's dependency graph or accept a new exception.
+      const priorPeer = (id: string) => {
+        if (!historical || decision.issue === 'measurement' || decision.issue === 'unit')
+          return false;
+        const other = draft.facts.find((x) => x.id === id && x.id !== f.id);
+        const bytes = draft.sources.find((s) => s.id === f.source_id)?.content_digest;
+        return (
+          other &&
+          bytes &&
+          draft.sources.find((s) => s.id === other.source_id)?.content_digest === bytes &&
+          (other.locator === f.locator ||
+            (f.context_digest &&
+              f.context_digest !== bytes &&
+              f.context_digest === other.context_digest))
+        );
+      };
+      if (
+        Object.keys(decision.independent ?? {}).some((id) => !peers.includes(id) && !priorPeer(id))
+      )
+        throw Error('Independent support must identify a related reading');
+    }
     const corrected = decision.corrected_fact;
     const role = draft.product.role_proposal?.source_fact_ids.includes(f.id) ?? false;
     if (draft.product.role_proposal?.protection && (!role || decision.corrected_role))
@@ -172,7 +240,8 @@ function boundItems(
     }
     if (
       ['accept', 'correct'].includes(decision.outcome) &&
-      (corrected ?? f).unresolved_conditions.length &&
+      ((corrected ?? f).unresolved_conditions.length ||
+        (corrected ?? f).scope?.restrictions.length) &&
       decision.applicability !== 'conditional'
     )
       throw Error(
@@ -210,6 +279,17 @@ export function makeAuthoredReviewEvent(
   id: string,
   now: string,
 ): AuthoredFactReviewEvent {
+  return bindReviewEvent(jobId, entry, history, request, id, now, false);
+}
+function bindReviewEvent(
+  jobId: string,
+  entry: AuthoredDraftImport,
+  history: readonly AuthoredFactReviewEvent[],
+  request: AuthoredFactReviewRequest,
+  id: string,
+  now: string,
+  historical: boolean,
+): AuthoredFactReviewEvent {
   validateAuthoredReviewRequest(request);
   if (
     request.proposal_digest !== entry.proposal_digest ||
@@ -226,7 +306,7 @@ export function makeAuthoredReviewEvent(
     method: 'local_operator',
     request,
     preparation_digest: entry.preparation_digest,
-    items: boundItems(entry, request.decisions, history),
+    items: boundItems(entry, request.decisions, history, historical),
   };
 }
 export function validateAuthoredReviewHistory(
@@ -275,13 +355,14 @@ export function validateAuthoredReviewHistory(
       e.job_id !== jobId
     )
       throw Error('Foreign authored review history');
-    const replay = makeAuthoredReviewEvent(
+    const replay = bindReviewEvent(
       jobId,
       entry,
       events.slice(0, index),
       e.request,
       e.id,
       e.recorded_at,
+      true,
     );
     if (artifactDigest(replay) !== artifactDigest(e))
       throw Error('Authored review source/history replay mismatch');
@@ -290,6 +371,127 @@ export function validateAuthoredReviewHistory(
 /** Only this opt-in engineering amendment may retain earlier source authority.
  * Validate it against the immediately preceding import and exact source
  * snapshot. The new role itself is a distinct, initially pending decision. */
+// Prepare a separate unreviewed revision only from the exact decisions on
+// the active source-only snapshot. The browser may name a proposal digest,
+// never supply a contact, premise, or decision as part of that selection.
+export function preparedProtectionRevisions(
+  jobId: string,
+  imports: readonly AuthoredDraftImport[],
+  history: readonly AuthoredFactReviewEvent[],
+) {
+  const base = imports.at(-1);
+  if (
+    !base ||
+    base.proposal.draft.product.role_proposal ||
+    base.proposal.draft.sources.some((s) => s.publication_pending)
+  )
+    return [];
+  const progress = authoredReviewProgress(base, history);
+  const accepted = progress
+    .filter(
+      (p) =>
+        p.review?.kind === 'source_assertion' &&
+        ['accept', 'correct'].includes(p.review.decision.outcome) &&
+        !p.disputes?.length &&
+        p.review.decision.applicability === 'exact_model',
+    )
+    .map((p) => p.effective_fact);
+  const source = accepted.find((f) => f.quantity === 'device_function');
+  if (!source) return [];
+  const suggestion = proposedProtection({ ...base.proposal.draft, facts: accepted });
+  if (!suggestion?.topology || typeof suggestion.poles !== 'number') return [];
+  const { role, poles, domains } = suggestion;
+  const properties = accepted
+    .filter((f) => {
+      const candidate = qualifyEngineeringProperty(f, 'functional-v1');
+      return candidate.typed && candidate.contract?.protection_observation && !f.conditions.length;
+    })
+    .map((f) => f.id);
+  const premises = accepted
+    .filter(
+      (f) =>
+        properties.includes(f.id) ||
+        ['device_function', 'fuse_class', 'fuse_series'].includes(f.quantity),
+    )
+    .map((f) => f.id);
+  const options: ('primary' | 'supplemental' | 'passive')[] =
+    role === 'fuse_holder' ? ['passive'] : ['primary', 'supplemental'];
+  return options.flatMap((use) => {
+    const proposal = structuredClone(base.proposal);
+    const owner: SourceGroundedFact = {
+      id: 'proposed.contact.function',
+      quantity: 'supported_function',
+      source_id: source.source_id,
+      locator: source.locator,
+      context_digest: source.context_digest,
+      mode: 'all',
+      basis: 'descriptive',
+      direction: 'none',
+      electrical_domain: 'none',
+      disposition: 'retained_source_fact',
+      normalized: { value: role, unit: 'text' },
+      original: { value: role, unit: 'text', presentation: 'authored_summary' },
+      normalization: 'identity',
+      conditions: [],
+      unresolved_conditions: [],
+    };
+    proposal.draft.facts = [...progress.map((p) => structuredClone(p.effective_fact)), owner];
+    proposal.draft.product.role_proposal = {
+      category: 'protection',
+      product_role: role,
+      source_fact_ids: [owner.id],
+      protection: {
+        version: 'authored-protection.v1',
+        base_proposal_digest: base.proposal_digest,
+        source_review_snapshot: authoredReviewSnapshot(jobId, base, history),
+        use,
+        poles,
+        domains,
+        property_fact_ids: properties,
+        evidence_fact_ids: premises,
+      },
+    };
+    // Adding the source-only draft to history changes the inventory.
+    // Carry unresolved scope forward against the new exact digest, without
+    // reusing a decision for a newly surfaced assertion.
+    const preparation = base.supporting_preparations[0];
+    if (!preparation || artifactDigest(preparation) !== base.preparation_digest) return [];
+    delete proposal.source_coverage;
+    const coverage = authoredDraftCoverage(
+      proposal,
+      preparation,
+      base.supporting_preparations,
+      imports,
+      authoredScopeBasis,
+    );
+    proposal.source_coverage = {
+      inventory_digest: coverage.digest,
+      dispositions: coverage.missing.map((assertion) => ({
+        assertion,
+        outcome: 'unresolved',
+        rationale:
+          base.proposal.source_coverage?.dispositions.find((row) => row.assertion === assertion)
+            ?.rationale ??
+          'Outside the exact contact interpretation. Review the retained assertion independently.',
+      })),
+    };
+    // Incomplete or inconsistent source decisions cannot be offered. The
+    // import service independently revalidates the same content and history.
+    try {
+      parseSourceGroundedDraft(proposal.draft);
+      validateProtectionSourceRevision(jobId, proposal, imports, history);
+    } catch {
+      return [];
+    }
+    return [
+      {
+        proposal,
+        choice: { digest: artifactDigest(proposal), role, use, poles, domains, premises },
+      },
+    ];
+  });
+}
+
 export function validateProtectionSourceRevision(
   jobId: string,
   proposal: AuthoredDraftProposal,
@@ -346,6 +548,7 @@ export function validateProtectionSourceRevision(
     const reviewed = progress.find((row) => row.fact.id === id);
     if (
       reviewed?.review?.kind !== 'source_assertion' ||
+      reviewed.disputes?.length ||
       !['accept', 'correct'].includes(reviewed.review.decision.outcome)
     )
       throw Error('Protection interpretation requires an accepted source premise: ' + id);
@@ -393,7 +596,17 @@ export function authoredReviewProgress(
   }
   for (const e of events.filter((e) => e.request.proposal_digest === entry.proposal_digest))
     for (const item of e.items) latest.set(item.decision.fact_id, item);
+  const disputes = new Map(
+    entry.proposal.draft.facts.flatMap((fact) => {
+      const decision = latest.get(fact.id)?.decision;
+      return decision?.issue ? [[fact.id, decision] as const] : [];
+    }),
+  );
+  const held = disputes.size
+    ? authoredPremises(entry.proposal.draft, entry.supporting_preparations).disputes(disputes)
+    : undefined;
   return entry.proposal.draft.facts.map((f) => ({
+    ...(held?.has(f.id) ? { disputes: held.get(f.id) } : {}),
     fact: f,
     review: latest.get(f.id) ?? null,
     effective_fact: latest.get(f.id)?.decision.corrected_fact ?? f,
@@ -457,11 +670,16 @@ export function authoredFactRepresentation(
       !role && consumer
         ? `${consumer} bounded contract; ${assessment.typed ? 'source shape/meaning represented; applicability still requires human review' : 'HELD: ' + assessment.missing.join('; ')}; product and installation authority remain separate`
         : 'source-retained / typed storage only; no executable consumer asserted',
-    applicability: f.unresolved_conditions.length
-      ? 'ambiguous/held — unresolved source predicates'
-      : 'proposed exact-model association — human review required',
+    applicability:
+      f.unresolved_conditions.length || f.scope?.restrictions.length
+        ? 'ambiguous/held — unresolved source predicates'
+        : 'proposed exact-model association — human review required',
     conditions: f.conditions,
-    unresolved: f.unresolved_conditions,
+    unresolved: [
+      ...f.unresolved_conditions,
+      ...(f.scope?.restrictions.map((r) => r.reason + ' · ' + r.detail) ?? []),
+    ],
+    ...(f.scope ? { scope: f.scope } : {}),
     authority: 'UNREVIEWED SOURCE MEANING; NOT PRODUCT APPROVAL',
   };
 }

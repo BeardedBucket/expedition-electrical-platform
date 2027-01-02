@@ -1,4 +1,6 @@
+import { fictionalDistribution } from '../../../packages/ingestion/tests/fixtures/distribution-review.js';
 // @vitest-environment node
+import { listenForOperatorTest } from './fetchable-loopback.js';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
@@ -132,11 +134,11 @@ async function fixture(
     new IngestionJobService({
       store,
       preparationRequest: () => ({
-        profile: {
+        profile: fictionalDistribution({
           ...profile,
           manufacturer: intakeFields.manufacturer,
           publisher: intakeFields.manufacturer,
-        },
+        }),
         adapter: {
           capture: async (request) => {
             const text =
@@ -266,7 +268,7 @@ describe('source-backed human adjudication', () => {
           undefined,
           maintenanceFixture(),
         );
-        await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+        await listenForOperatorTest(server);
         try {
           const address = server.address();
           if (!address || typeof address === 'string') throw new Error('No isolated profile API');
@@ -495,7 +497,7 @@ describe('source-backed human adjudication', () => {
       undefined,
       maintenanceFixture(),
     );
-    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    await listenForOperatorTest(server);
     try {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('No isolated HTTP port');
@@ -889,14 +891,9 @@ describe('source-backed human adjudication', () => {
         issues: finalized.final_result?.promotion.issues,
       }),
     ).toBe('written');
-    const pending = await f.service.engineeringVerificationPreview(f.id, destinationRoot);
-    expect(pending.current).toBe(false);
-    const audited = await f.service.verifyEngineering(
-      f.id,
-      destinationRoot,
-      pending.snapshot,
-      'Fictional load verifier',
-    );
+    const pending = { record: finalized.final_result!.write_result.proposal! };
+    const audited = await f.service.engineeringVerificationPreview(f.id, destinationRoot);
+    expect(audited.current).toBe(true);
     const evaluate = (record: ComponentLibraryRecord, state: 'sleep' | 'standby') =>
       evaluateInstalledSystem(
         singleDeviceSystem(
@@ -1355,7 +1352,7 @@ describe('source-backed human adjudication', () => {
       undefined,
       maintenanceFixture(),
     );
-    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    await listenForOperatorTest(server);
     try {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('No port');

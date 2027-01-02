@@ -6,6 +6,7 @@ import type { ComponentLibraryRecord } from '@expedition/engineering-core';
 import { verifySyntheticRecord } from '../../engineering-core/tests/fixtures/verification.js';
 import {
   acquireOfficialSources,
+  currentPublicationMandate,
   HttpSourceCaptureAdapter,
   manufacturerAcquisitionProfileDigest,
   PRODUCTION_SCHEMA_VERSION,
@@ -81,6 +82,16 @@ it('borrows publisher metadata only from exact verified publication evidence', a
       policy: { max_captured_candidates: 0, now: () => '2026-10-02T00:00:00Z' },
     });
   const admitted = await capture();
+  const mandate = (product: ProductIntake, records: ComponentLibraryRecord[]) =>
+    currentPublicationMandate(admitted.seed_capture, product, [], records);
+  expect(mandate(intake(), [canonical])).toBe(true);
+  expect(mandate(intake(), [])).toBe(false);
+  expect(mandate(intake({ manufacturer: 'Foreign' }), [canonical])).toBe(false);
+  expect(mandate(intake({ manufacturer_part_number: 'EX-2' }), [canonical])).toBe(false);
+  expect(mandate(intake(), [{ ...canonical, model: 'Updated' }])).toBe(false);
+  const altered = structuredClone(admitted.seed_capture);
+  altered.source!.body.bytes[0] ^= 1;
+  expect(currentPublicationMandate(altered, intake(), [], [canonical])).toBe(false);
   expect(admitted.seed_capture.artifact.source_provenance).toMatchObject({
     publisher: sourceDocument.publisher,
     publisher_basis: 'reviewed_canonical_publication.v1',
@@ -90,6 +101,45 @@ it('borrows publisher metadata only from exact verified publication evidence', a
       source_evidence_ids: [sourceDocument.id],
     },
   });
+  // Distribution of a linked document must be proven about that document.
+  // The submitted parent page has no publisher to lend to a child.
+  const seed = intake().official_product_uri!;
+  const linked = async (body = original, review = true, model = 'Example Model') => {
+    const result = await acquireOfficialSources({
+      intake: intake({ product_model: model }),
+      reviewed_publisher_catalog: [canonical],
+      review_publication: review,
+      adapter: adapterFor({
+        [seed]: source(
+          seed,
+          bytes(
+            '<html><body><h1>Example Model</h1><a href="' +
+              uri +
+              '">Product datasheet</a></body></html>',
+          ),
+          'text/html',
+        ),
+        [uri]: source(uri, body, 'application/pdf'),
+      }),
+    });
+    expect(result.seed_capture.artifact.source_provenance).not.toHaveProperty('publisher');
+    expect(result.candidates[0]?.capture?.disposition).toBe('authoritative');
+    return result.candidates[0]?.capture?.artifact.source_provenance;
+  };
+  expect(await linked()).toMatchObject({
+    publisher: sourceDocument.publisher,
+    publisher_basis: 'reviewed_canonical_publication.v1',
+    publisher_observation: {
+      content_digest: hash(original),
+      linked_document: true,
+      canonical_uri: uri,
+    },
+  });
+  expect(await linked(original, false)).not.toHaveProperty('publisher');
+  expect(await linked(bytes('%PDF-1.7\nFictional changed edition.'))).not.toHaveProperty(
+    'publisher',
+  );
+  expect(await linked(original, true, 'Other model')).not.toHaveProperty('publisher');
   for (const missing of [
     await capture(bytes('%PDF-1.7\nDifferent edition.')),
     await capture(original, { manufacturer_part_number: 'EX-2' }),

@@ -1,3 +1,5 @@
+import { assertActiveStorage } from './recovery-boundary.js';
+import { dirname } from 'node:path';
 import { open, rm } from 'node:fs/promises';
 
 /** Shared by verification and real-filesystem amendments. Fail on contention;
@@ -9,6 +11,7 @@ export const withCanonicalRecordLock = async <T>(
   path: string,
   work: () => Promise<T>,
 ): Promise<T> => {
+  assertActiveStorage(dirname(path));
   const lockPath = `${path}.authority.lock`;
   const handle = await open(lockPath, 'wx');
   try {

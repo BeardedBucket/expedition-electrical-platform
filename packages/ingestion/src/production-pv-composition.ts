@@ -101,7 +101,7 @@ type Observation =
   ModuleObservation | TrackerObservation | PvSupplement | PvPhysicalLimit | ControllerObservation;
 type ObservationResult = { key: string; observation?: Observation; reason?: string };
 
-function referenceCondition(text: string): Reference | undefined {
+export function referenceCondition(text: string): Reference | undefined {
   // Engineering values come from the three explicitly declared premises. The
   // STC abbreviation alone establishes neither their values nor their scope.
   const basis = /^(?:stc|standard test conditions)\s*:\s*(.+)$/i.exec(text);

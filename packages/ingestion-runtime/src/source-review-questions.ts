@@ -47,5 +47,25 @@ export function sourceReviewQuestions(kind: string, text: string): string[] {
     questions.push(
       'Does this specify an operating interval, a full-rating limit or a test reference? Which rows, measurement point and modes does it cover?',
     );
+  if (/\b(?:capacity|amp[- ]hours?|energy capacity|reserve capacity)\b/i.test(text))
+    questions.push(
+      'Which model, test rate and temperature own this capacity? Is it nominal or measured at a stated discharge rate?',
+    );
+  if (/\b(?:pmax|vmp|voc|isc|imp|STC|NMOT)\b/i.test(text))
+    questions.push(
+      'Which model column and reference condition own this PV value? Which footnotes and separate absolute limits apply?',
+    );
+  if (
+    /\b(?:interrupt(?:ing|ion)|breaking capacity|short[- ]circuit|fault current|time[- ]current)\b/i.test(
+      text,
+    )
+  )
+    questions.push(
+      'Is this a fault interruption rating, a protection behavior, or an operating limit? Which voltage, current basis and installation apply?',
+    );
+  if (/\b(?:shunt|load current|motor|power consumption|power assist|transfer switch)\b/i.test(text))
+    questions.push(
+      'Which interface and operating state own this value? What demand, measurement or installation evidence remains separate?',
+    );
   return questions;
 }

@@ -21,12 +21,12 @@ export type ConditionalEngineering =
       };
       readonly relationship_id: string;
       readonly continuous_a: number;
-      readonly wire_awg: string;
-      readonly conductors_per_terminal: number;
-      readonly torque_nm: number;
-      readonly terminal_stack: readonly string[];
-      readonly mounting: readonly string[];
-      readonly timed_publication: readonly {
+      readonly wire_awg?: string;
+      readonly conductors_per_terminal?: number;
+      readonly torque_nm?: number;
+      readonly terminal_stack?: readonly string[];
+      readonly mounting?: readonly string[];
+      readonly timed_publication?: readonly {
         readonly current_a: number;
         readonly duration_s: number;
         readonly duty: 'intermittent' | 'cranking';
@@ -35,15 +35,15 @@ export type ConditionalEngineering =
   | (Publication & {
       readonly kind: 'battery_bank';
       readonly dc_class_v: number;
-      readonly continuous_discharge_a: number;
-      readonly peak_discharge_a: number;
-      readonly peak_duration_s: number;
-      readonly recommended_charge_a: number;
-      readonly max_series: number;
-      readonly max_parallel: number;
+      readonly continuous_discharge_a?: number;
+      readonly peak_discharge_a?: number;
+      readonly peak_duration_s?: number;
+      readonly recommended_charge_a?: number;
+      readonly max_series?: number;
+      readonly max_parallel?: number;
       readonly combined_supported?: boolean;
       /** Exact governed conditions remain descriptive unless there is a consumer. */
-      readonly observations: readonly string[];
+      readonly observations?: readonly string[];
     })
   | (Publication & {
       readonly kind: 'pv_voltage';
@@ -177,7 +177,7 @@ export function conditionalEngineeringErrors(record: ComponentLibraryRecord): st
         (c) => c.quantity === 'current' && c.kind === 'continuous_rating',
       ) ||
       !positive(rule.continuous_a) ||
-      !text(rule.wire_awg) ||
+      (rule.wire_awg !== undefined && !text(rule.wire_awg)) ||
       (rule.terminal_compatibility !== undefined &&
         ((rule.terminal_compatibility.maximum_awg === undefined &&
           rule.terminal_compatibility.maximum_area_mm2 === undefined) ||
@@ -185,17 +185,18 @@ export function conditionalEngineeringErrors(record: ComponentLibraryRecord): st
             !/^(?:[1-9][0-9]*|[1-9][0-9]*\/0)$/.test(rule.terminal_compatibility.maximum_awg)) ||
           (rule.terminal_compatibility.maximum_area_mm2 !== undefined &&
             !positive(rule.terminal_compatibility.maximum_area_mm2)))) ||
-      !count(rule.conductors_per_terminal) ||
-      !positive(rule.torque_nm) ||
-      !wording(rule.terminal_stack) ||
-      !wording(rule.mounting) ||
-      !Array.isArray(rule.timed_publication) ||
-      !rule.timed_publication.every(
-        (v) =>
-          positive(v.current_a) &&
-          positive(v.duration_s) &&
-          ['intermittent', 'cranking'].includes(v.duty),
-      )
+      (rule.conductors_per_terminal !== undefined && !count(rule.conductors_per_terminal)) ||
+      (rule.torque_nm !== undefined && !positive(rule.torque_nm)) ||
+      (rule.terminal_stack !== undefined && !wording(rule.terminal_stack)) ||
+      (rule.mounting !== undefined && !wording(rule.mounting)) ||
+      (rule.timed_publication !== undefined &&
+        (!Array.isArray(rule.timed_publication) ||
+          !rule.timed_publication.every(
+            (v) =>
+              positive(v.current_a) &&
+              positive(v.duration_s) &&
+              ['intermittent', 'cranking'].includes(v.duty),
+          )))
     )
       return [prefix + 'contact profile is invalid or duplicates a flat rating'];
     return [];
@@ -203,17 +204,19 @@ export function conditionalEngineeringErrors(record: ComponentLibraryRecord): st
   if (rule.kind === 'battery_bank') {
     if (
       record.product_role !== 'battery' ||
+      !positive(rule.dc_class_v) ||
       ![
-        rule.dc_class_v,
         rule.continuous_discharge_a,
         rule.peak_discharge_a,
         rule.peak_duration_s,
         rule.recommended_charge_a,
-      ].every(positive) ||
-      rule.peak_discharge_a < rule.continuous_discharge_a ||
-      !count(rule.max_series) ||
-      !count(rule.max_parallel) ||
-      !wording(rule.observations) ||
+      ].every((x) => x === undefined || positive(x)) ||
+      (rule.continuous_discharge_a !== undefined &&
+        rule.peak_discharge_a !== undefined &&
+        rule.peak_discharge_a < rule.continuous_discharge_a) ||
+      (rule.max_series !== undefined && !count(rule.max_series)) ||
+      (rule.max_parallel !== undefined && !count(rule.max_parallel)) ||
+      (rule.observations !== undefined && !wording(rule.observations)) ||
       record.battery?.allowed_parallel_count ||
       record.battery?.allowed_series_count ||
       record.battery?.charge_current?.recommended_a !== undefined ||
@@ -283,6 +286,27 @@ export function conditionalEngineeringErrors(record: ComponentLibraryRecord): st
   return [prefix + 'consumer is unsupported'];
 }
 
+// Product-level retention and proposed isolation do not establish the
+// attachment basis for carrying the full rated current. In particular two
+// missing torque or gauge fields cannot be treated as matching evidence.
+type ContactRule = Extract<ConditionalEngineering, { kind: 'contact_carry' }>;
+export function hasContactRatingBasis(
+  rule: ContactRule,
+): rule is ContactRule &
+  Required<
+    Pick<
+      ContactRule,
+      'mounting' | 'terminal_stack' | 'torque_nm' | 'conductors_per_terminal' | 'wire_awg'
+    >
+  > {
+  return (
+    !!rule.mounting &&
+    !!rule.terminal_stack &&
+    rule.torque_nm !== undefined &&
+    rule.conductors_per_terminal !== undefined &&
+    rule.wire_awg !== undefined
+  );
+}
 export function applicableContactCarry(
   rule: Extract<ConditionalEngineering, { kind: 'contact_carry' }>,
   witness: InstalledContactBasis | undefined,
@@ -295,6 +319,7 @@ export function applicableContactCarry(
   },
 ): number | undefined {
   if (
+    !hasContactRatingBasis(rule) ||
     !use.closed ||
     witness?.instance_id !== use.instance_id ||
     witness.relationship_id !== use.relationship_id ||
@@ -332,12 +357,18 @@ export function batteryAssemblyPermission(
   if (
     !count(series) ||
     !count(parallel) ||
-    series > rule.max_series ||
-    parallel > rule.max_parallel
+    (rule.max_series !== undefined && series > rule.max_series) ||
+    (rule.max_parallel !== undefined && parallel > rule.max_parallel)
   )
     return 'blocked';
   if (series > 1 && parallel > 1 && rule.combined_supported !== true)
     return rule.combined_supported === false ? 'blocked' : 'unresolved';
+  // A single unit does not use a stacking permission on that axis.
+  if (
+    (series > 1 && rule.max_series === undefined) ||
+    (parallel > 1 && rule.max_parallel === undefined)
+  )
+    return 'unresolved';
   return 'satisfied';
 }
 
@@ -443,9 +474,19 @@ export function batteryDischargeBasis(
   if (duty.operating_envelope === 'incompatible') return 'blocked';
   if (duty.operating_envelope !== 'established') return 'unresolved';
   if (duty.pattern === 'continuous')
-    return duty.discharge_a <= rule.continuous_discharge_a ? 'satisfied' : 'blocked';
+    return rule.continuous_discharge_a === undefined
+      ? 'unresolved'
+      : duty.discharge_a <= rule.continuous_discharge_a
+        ? 'satisfied'
+        : 'blocked';
+  if (rule.peak_discharge_a === undefined) return 'unresolved';
   if (duty.discharge_a > rule.peak_discharge_a) return 'blocked';
-  if (duty.pattern !== 'single_peak' || !positive(duty.duration_s)) return 'unresolved';
+  if (
+    rule.peak_duration_s === undefined ||
+    duty.pattern !== 'single_peak' ||
+    !positive(duty.duration_s)
+  )
+    return 'unresolved';
   return duty.duration_s <= rule.peak_duration_s ? 'satisfied' : 'blocked';
 }
 

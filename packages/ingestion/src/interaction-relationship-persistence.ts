@@ -1,3 +1,4 @@
+import { assertActiveStorage } from './recovery-boundary.js';
 // Filesystem persistence for canonical interaction relationships: atomic
 // temp-file write, rename, backup, and rollback mechanics.
 //
@@ -172,6 +173,7 @@ export const writeCanonicalInteractionRelationship = async (
     }
   };
   try {
+    assertActiveStorage(dirname(targetPath));
     await filesystem.mkdir(dirname(targetPath), { recursive: true });
     await filesystem.writeFile(tempPath, serialized, { encoding: 'utf8', flag: 'wx' });
     try {

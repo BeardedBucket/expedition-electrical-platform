@@ -27,6 +27,7 @@ export const finalizeProductionIngest = async (
   approval: ProductionApproval,
   writeRequest: Omit<CanonicalWriteRequest, 'promotion'>,
   catalogContext?: PromotionCatalogContext,
+  ticket?: string,
 ): Promise<ProductionIngestFinalizeResult> => {
   if (prepared.source_resolution) {
     assertAcceptedSourceResolution(prepared.intake, prepared.source_resolution);
@@ -52,6 +53,6 @@ export const finalizeProductionIngest = async (
     prepared.bridge,
     catalogContext,
   );
-  const write_result = await writeProductionPromotion(promotion, writeRequest);
+  const write_result = await writeProductionPromotion(promotion, writeRequest, ticket);
   return { promotion, write_result };
 };

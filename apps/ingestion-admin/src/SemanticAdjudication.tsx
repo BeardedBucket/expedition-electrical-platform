@@ -101,7 +101,7 @@ const outcomes = [
     value: 'unresolved',
     label: 'Leave unresolved',
     explanation:
-      'Record that you reviewed this specification but cannot safely establish its meaning, conditions or model applicability. You can revisit it later.',
+      'Leave this unresolved if you cannot safely establish its meaning, conditions or model applicability. Record the specific question that must be answered before this can be used.',
   },
 ] as const;
 
@@ -708,10 +708,35 @@ export function SemanticAdjudication({
       <div className="review-layout">
         <aside className="review-queue" aria-label="Review queue">
           <p role="status">
-            {semanticReview.complete
-              ? 'Required review decisions recorded. Engineering meaning may remain unresolved; approval and verification are separate.'
-              : requiredIds.length + ' specification(s) await a human decision.'}
+            {requiredIds.length
+              ? requiredIds.length + ' specification(s) await a human decision.'
+              : semanticReview.decisions.length
+                ? 'No required specification decision is pending. Recorded questions and separate authority still apply.'
+                : 'No human specification decisions have been recorded.'}
           </p>
+          {job.review_coverage && (
+            <p>
+              {job.review_coverage.automatic_observations} automatic observations ·{' '}
+              {job.review_coverage.manually_added_observations} manually added observations
+            </p>
+          )}
+          {semanticReview.recorded_effort && (
+            <p>
+              {semanticReview.recorded_effort.confirmations} value-and-unit confirmations ·{' '}
+              {semanticReview.recorded_effort.mapping_corrections} changed mappings ·{' '}
+              {semanticReview.recorded_effort.source_corrections} source corrections ·{' '}
+              {semanticReview.recorded_effort.manual_additions} manual additions
+            </p>
+          )}
+          {!queueItems.length && (
+            <p>
+              {job.review_coverage?.state === 'empty_extraction'
+                ? 'Extraction returned no readable passage.'
+                : job.review_coverage?.state === 'no_qualified_evidence'
+                  ? 'Text was retained, but no source statement qualified for this product.'
+                  : 'There is no proposed engineering field to review.'}
+            </p>
+          )}
           <label>
             Find a specification
             <input
@@ -930,7 +955,11 @@ export function SemanticAdjudication({
             <Section
               title="REVIEW REQUIRED"
               items={work.required}
-              empty="No semantic dispositions remain outstanding."
+              empty={
+                semanticReview.decisions.length
+                  ? 'No required disposition is pending.'
+                  : 'No human dispositions have been recorded.'
+              }
               render={(item) => renderItemCard(item)}
             />
             <Section
@@ -1067,6 +1096,7 @@ function SemanticDecisionEditor({
 }) {
   const semanticReview = job.semantic_review!;
   const [outcome, setOutcome] = useState<(typeof outcomes)[number]['value'] | ''>('');
+  const [askQuestion, setAskQuestion] = useState(false);
   const [selectedFactIds, setSelectedFactIds] = useState<string[]>(() =>
     initialEvidenceBinding(item),
   );
@@ -1315,7 +1345,8 @@ function SemanticDecisionEditor({
     }
   };
 
-  const rationaleRequired = ['map', 'schema_gap', 'reject', 'not_applicable'].includes(outcome);
+  const rationaleRequired =
+    askQuestion || ['map', 'schema_gap', 'reject', 'not_applicable'].includes(outcome);
   const canSubmit =
     snapshotMatches &&
     !!outcome &&
@@ -1347,6 +1378,63 @@ function SemanticDecisionEditor({
       <fieldset className="semantic-editor" disabled={busy}>
         <section className="current-interpretation" aria-label="Current engineering interpretation">
           <h3>Current engineering interpretation</h3>
+          {!item.active_decision && (
+            <>
+              <p>
+                Proposed field:{' '}
+                <strong>
+                  {item.automatic_target.startsWith('source_label:')
+                    ? 'Meaning not established'
+                    : propertyName(item.automatic_target)}
+                </strong>
+              </p>
+              {item.projection_reason && <p role="status">{item.projection_reason}</p>}
+              {item.operational_question && <p>{item.operational_question}</p>}
+              {item.semantic_assertions?.map((assertion) => (
+                <div key={assertion.source_fact_id}>
+                  <p>
+                    Proposed value:{' '}
+                    {assertion.normalized_value === undefined ? (
+                      'Unknown'
+                    ) : (
+                      <>
+                        <ReviewValue value={assertion.normalized_value} />{' '}
+                        {assertion.normalized_unit}
+                      </>
+                    )}
+                  </p>
+                  {!!assertion.qualifiers.source_conditions?.length && (
+                    <p>Conditions: {assertion.qualifiers.source_conditions.join(' · ')}</p>
+                  )}
+                  {assertion.review_required_reasons.map((reason) => (
+                    <p key={reason}>
+                      {reason === 'product_role_required' && assertion.rule.definition.required_role
+                        ? 'Which passage establishes this exact product as a ' +
+                          assertion.rule.definition.required_role +
+                          ', separately from any connected equipment?'
+                        : reason}
+                    </p>
+                  ))}
+                </div>
+              ))}
+              {(item.automatic_value !== undefined ||
+                (item.semantic_assertions?.length === 1 &&
+                  item.semantic_assertions[0].normalized_value !== undefined)) &&
+                !item.automatic_target.startsWith('source_label:') && (
+                  <button
+                    type="button"
+                    disabled={!selectedFactsAreCurrent}
+                    onClick={() => {
+                      setTarget(item.automatic_target);
+                      setSourceUnit('');
+                      setOutcome('map');
+                    }}
+                  >
+                    Review proposed field for confirmation
+                  </button>
+                )}
+            </>
+          )}
           {item.active_decision ? (
             <>
               <strong>
@@ -1476,6 +1564,17 @@ function SemanticDecisionEditor({
           interpretation; use Not applicable for valid evidence belonging to another component or
           context.
         </ReviewHelp>
+        <button
+          type="button"
+          onClick={() => {
+            previewIntentRef.current = '';
+            setPreview(undefined);
+            setOutcome('unresolved');
+            setAskQuestion(true);
+          }}
+        >
+          Ask a specific source question
+        </button>
         <label>
           Review decision
           <select
@@ -1483,6 +1582,7 @@ function SemanticDecisionEditor({
             value={outcome}
             onChange={(event) => {
               const nextOutcome = event.target.value as typeof outcome;
+              setAskQuestion(false);
               if (nextOutcome !== 'map') {
                 previewIntentRef.current = '';
                 setPreview(undefined);
@@ -1656,7 +1756,8 @@ function SemanticDecisionEditor({
         )}
         {outcome && (
           <label>
-            Rationale{rationaleRequired ? ' (required)' : ' (optional)'}
+            {askQuestion ? 'Specific source question' : 'Rationale'}
+            {rationaleRequired ? ' (required)' : ' (optional)'}
             <textarea
               id="review-rationale"
               required={rationaleRequired}

@@ -34,6 +34,15 @@ export interface ManufacturerAcquisitionProfile {
   readonly provenance: {
     readonly source_artifact: string;
     readonly observed_source_content_hash: string;
+    /** Optional independent trust decision supplied only by the profile custodian. */
+    readonly distribution_review?: {
+      readonly decision: 'manufacturer_distribution';
+      readonly review_id: string;
+      readonly reviewer: string;
+      readonly locator: string;
+      readonly basis: string;
+      readonly scope_digest: string;
+    };
   };
 }
 
@@ -48,6 +57,23 @@ export const manufacturerAcquisitionProfileDigest = (
   return artifactDigest(configuration);
 };
 
+/** Identify the evidence and exact host authority for a human decision.
+ * This digest detects changed scope. Computing it cannot authorize anything.
+ * No extraction rule, product or candidate is part of the domain decision. */
+export function distributionScopeDigest(p: ManufacturerAcquisitionProfile) {
+  return artifactDigest({
+    version: 'manufacturer-distribution.v1',
+    profile: p.id,
+    manufacturer: p.manufacturer,
+    publisher: p.publisher,
+    official: p.official_domains,
+    subdomains: p.approved_subdomains ?? [],
+    documents: p.allowed_document_domains ?? [],
+    document_subdomains: p.allowed_document_subdomains ?? [],
+    artifact: p.provenance.source_artifact,
+    observation: p.provenance.observed_source_content_hash,
+  });
+}
 export interface ManufacturerAcquisitionStrategy {
   readonly id: string;
   readonly status: ManufacturerAcquisitionProfileStatus;

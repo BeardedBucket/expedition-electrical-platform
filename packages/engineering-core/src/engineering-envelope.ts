@@ -10,6 +10,8 @@ import {
 } from './engineering-profile.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import { hasPublishedPvOperatingBasis } from './pv-operating-voltage-publication.js';
+import { heldSourceConflicts } from './source-grounded-draft.js';
+import { authoredPvPoint } from './authored-pv-point.js';
 
 export interface EngineeringCheck {
   code: string;
@@ -239,6 +241,9 @@ export function evaluateEngineeringEnvelopeWithPublishedBasis(
   validateNumbers(raw);
   const checks: EngineeringCheck[] = [];
   const calculations: EngineeringCalculation[] = [];
+  const conflicts = new Map(
+    profiles.flatMap((p) => [...heldSourceConflicts(p.source_specification?.facts ?? [])]),
+  );
   const check = (
     code: string,
     subject: string,
@@ -249,6 +254,14 @@ export function evaluateEngineeringEnvelopeWithPublishedBasis(
     limit?: number,
     unit?: string,
   ) => {
+    const contested = evidence_ids.flatMap((id) => conflicts.get(id) ?? []);
+    if (status === 'ELIGIBLE' && contested.length) {
+      status = 'UNRESOLVED';
+      explanation =
+        'Resolve the conflicting source assertions before relying on this comparison. ' +
+        explanation;
+      evidence_ids = [...evidence_ids, ...contested];
+    }
     checks.push({
       code,
       subject,
@@ -421,6 +434,10 @@ export function evaluateEngineeringEnvelopeWithPublishedBasis(
         unknown('module_reference_missing', tracker.id, 'Missing exact module PV reference');
         continue;
       }
+      // Authored profiles retain each standalone source value for review.
+      // Only its own condition-bound measurement can enter calculations.
+      // Independent synthetic profile fixtures have no source draft.
+      const point = owner.source_specification ? authoredPvPoint(owner) : undefined;
       if (
         strings.some(
           (s) => s.module_id !== owner.component_id || s.series_count !== strings[0]!.series_count,
@@ -456,7 +473,8 @@ export function evaluateEngineeringEnvelopeWithPublishedBasis(
         upper: boolean,
         tag: string,
       ): number | undefined => {
-        const v = q === 'voc' ? ref.voc_v : ref.vmp_v;
+        const key = q === 'voc' ? 'voc_v' : 'vmp_v';
+        const v = point && !point.bound.has(key) ? undefined : ref[key];
         const beta = ref.coefficients?.[q],
           u = ref.uncertainty_fraction?.[q];
         const t = ref.reference_cell_c;
@@ -638,7 +656,8 @@ export function evaluateEngineeringEnvelopeWithPublishedBasis(
         );
       }
       const current = (q: 'isc' | 'imp', parallel: number, subject: string) => {
-        const v = q === 'isc' ? ref.isc_a : ref.imp_a;
+        const key = q === 'isc' ? 'isc_a' : 'imp_a';
+        const v = point && !point.bound.has(key) ? undefined : ref[key];
         const factor = pv.current_upper_factors?.[q];
         if (!v || !defined(factor) || factor < 1 || !pv.current_upper_factors?.rationale.trim()) {
           unknown(
@@ -654,7 +673,7 @@ export function evaluateEngineeringEnvelopeWithPublishedBasis(
           { Np: parallel, Iref: v.value, upper_factor: factor },
           parallel * v.value * factor,
           'A',
-          v.evidence_ids,
+          [...v.evidence_ids, ...(point?.referenceIds ?? [])],
           [pv.current_upper_factors.rationale],
         );
       };
@@ -694,7 +713,7 @@ export function evaluateEngineeringEnvelopeWithPublishedBasis(
           idsFor(`${terminal}.imp`),
         );
       }
-      const p = ref.pmax_w,
+      const p = point && !point.bound.has('pmax_w') ? undefined : ref.pmax_w,
         u = ref.uncertainty_fraction?.pmax;
       const power =
         p && u
@@ -704,7 +723,7 @@ export function evaluateEngineeringEnvelopeWithPublishedBasis(
               { Ns: ns, Np: np, Pmax_ref: p.value, uncertainty: u.value },
               ns * np * p.value * (1 + u.value),
               'W',
-              [...p.evidence_ids, ...u.evidence_ids],
+              [...p.evidence_ids, ...u.evidence_ids, ...(point?.referenceIds ?? [])],
               ['Reference-condition power only; no yield or irradiance model'],
             )
           : undefined;

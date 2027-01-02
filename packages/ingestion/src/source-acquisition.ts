@@ -1,3 +1,4 @@
+import { equivalent } from './publication-resolution.js';
 import { parse } from 'parse5';
 import { createHash } from 'node:crypto';
 import type { ComponentLibraryRecord } from '@expedition/engineering-core';
@@ -24,9 +25,11 @@ import {
   type SourceRole,
 } from './production-contracts.js';
 import {
+  distributionScopeDigest,
   manufacturerAcquisitionProfileDigest,
   resolveManufacturerAcquisitionProfile,
   resolveManufacturerAcquisitionStrategy,
+  validateManufacturerAcquisitionProfile,
   type ManufacturerAcquisitionProfile,
   type ManufacturerAcquisitionStrategy,
 } from './manufacturer-acquisition.js';
@@ -74,6 +77,15 @@ export interface SourceAcquisitionRequest {
   readonly reviewed_publisher_exact_model?: boolean;
   /** Recognize reviewed source references carried by current canonical lineage. */
   readonly reviewed_publisher_source_lineage?: boolean;
+  /** Preserve model-bound publishing-site statements for publication resolution.
+   * Older preparations used only the site label and canonical URL. */
+  readonly resolve_publication?: boolean;
+  /** Also inspect official linked documents for exact verified publication
+   * evidence. A submitted URI and an officiality flag are insufficient. */
+  readonly review_publication?: boolean;
+  /** Preserve the reviewed manufacturer's distribution mandate for the
+   * exact document transport and content independently of printed claims. */
+  readonly independent_publication?: boolean;
   readonly policy?: SourceAcquisitionPolicy;
   readonly expected_content?: readonly ExpectedContentAssertion[];
 }
@@ -153,13 +165,15 @@ const walk = (node: ParentNode, visit: (element: Element) => void): void => {
 };
 
 /** Publisher is a source assertion, not a guessed manufacturer or hostname.
- * A unique top-level JSON-LD Organization must explicitly name this publishing
+ * Same-host JSON-LD organizations are publication evidence for the publishing
  * host. Byte-backed decoding and the shared HTML input ceiling prevent metadata
- * extraction from evading ordinary parsing bounds. Duplicate/malformed records
- * abstain; the later officiality gate still controls whether facts can project.
+ * extraction from evading ordinary parsing bounds. A unique meaning may
+ * supply a label. Keep adverse declarations even when no label can be selected.
  */
 const sourceDeclaredPublisher = (
   capture: ProductionSourceCaptureResult,
+  intake?: ProductIntake,
+  independent = false,
 ): ProductionSourceCaptureResult => {
   const source = capture.source;
   if (
@@ -172,6 +186,17 @@ const sourceDeclaredPublisher = (
   )
     return capture;
   const organizations: { name: string; url: string; locator: string }[] = [];
+  const unresolved: { locator: string }[] = [];
+  const publishers: { locator: string; name: string; explicit: true }[] = [];
+  const unrelated = new Set<string>();
+
+  const identifiers = new Map<string, string>();
+  const references = new Map<string, string>();
+  // An explicit publisher edge identifies its subject even when the target's
+  // type is more specific than Organization. Index every local named node,
+  // but never promote a free-standing name or follow the identifier over HTTP.
+  const namedNodes: { id: string; locator: string; name?: string }[] = [];
+  const products: { record: Record<string, unknown>; locator: string }[] = [];
   const siteNames: { value: string; locator: string }[] = [];
   const siteUrls: { value: string; locator: string }[] = [];
   let malformed = false;
@@ -202,16 +227,91 @@ const sourceDeclaredPublisher = (
           ? raw['@graph']
           : [raw];
       records.forEach((record, index) => {
-        if (!isObject(record) || record['@type'] !== 'Organization') return;
+        if (
+          intake &&
+          isObject(record) &&
+          ['ProductGroup', 'Product'].includes(String(record['@type']))
+        )
+          products.push({
+            record,
+            locator: 'json-ld-script[' + ordinal + ']/record[' + (index + 1) + ']',
+          });
+        if (!isObject(record)) return;
+        const locator = 'json-ld-script[' + ordinal + ']/record[' + (index + 1) + ']';
+        const types = [record['@type']].flat();
+        // A seller, author or product manufacturer is not the page publisher.
+        // Role references can occur in later scripts. Resolve after the walk.
+        if (independent) {
+          if (typeof record['@id'] === 'string' && record['@id'].trim()) {
+            namedNodes.push({
+              id: record['@id'],
+              locator,
+              ...(typeof record.name === 'string' && record.name.trim()
+                ? { name: record.name.trim() }
+                : {}),
+            });
+          }
+          for (const role of [
+            'seller',
+            'author',
+            'provider',
+            'manufacturer',
+            'brand',
+            'sponsor',
+            'offers',
+          ]) {
+            for (const item of [record[role]].flat()) {
+              const ref = isObject(item) ? item['@id'] : undefined;
+              if (typeof ref === 'string') unrelated.add(ref);
+            }
+          }
+          if (
+            types.some((t) =>
+              ['WebPage', 'WebSite', 'Product', 'ProductGroup', 'Article'].includes(String(t)),
+            ) &&
+            record.publisher !== undefined &&
+            (record.url === undefined ||
+              record.url === source.final_uri ||
+              (types.includes('WebSite') &&
+                typeof record.url === 'string' &&
+                URL.parse(record.url)?.hostname === URL.parse(source.final_uri)?.hostname))
+          ) {
+            const ids = [record.publisher].flat();
+            ids.forEach((item, j) => {
+              const at =
+                locator +
+                '/publisher' +
+                (Array.isArray(record.publisher) ? '[' + (j + 1) + ']' : '');
+              const name = isObject(item) ? item.name : item;
+              const ref = isObject(item) ? item['@id'] : undefined;
+              const link = typeof ref === 'string' && ref.trim() ? ref : undefined;
+              if (link) references.set(at, link);
+              if (typeof name === 'string' && name.trim())
+                publishers.push({ name: name.trim(), locator: at, explicit: true });
+              else if (!link) unresolved.push({ locator: at });
+            });
+          }
+        }
+        if (!(independent ? types.includes('Organization') : record['@type'] === 'Organization'))
+          return;
+        if (typeof record['@id'] === 'string') {
+          identifiers.set(locator, record['@id']);
+        }
         if (
           typeof record.name !== 'string' ||
           !record.name.trim() ||
           typeof record.url !== 'string'
         ) {
           malformed = true;
+          unresolved.push({ locator });
           return;
         }
-        const url = new URL(record.url);
+        const url = URL.parse(record.url);
+        if (!url) {
+          malformed = true;
+          unresolved.push({ locator });
+          return;
+        }
         if (
           !['https:', 'http:'].includes(url.protocol) ||
           url.hostname !== new URL(source.final_uri).hostname
@@ -225,11 +325,63 @@ const sourceDeclaredPublisher = (
       });
     } catch {
       malformed = true;
+      unresolved.push({ locator: 'json-ld-script[' + ordinal + ']' });
     }
   });
+  if (independent) {
+    const resolve = (o: { locator: string }) => identifiers.get(o.locator);
+    const scoped = organizations.filter(
+      (o) =>
+        !unrelated.has(resolve(o) ?? '') || [...references.values()].includes(resolve(o) ?? ''),
+    );
+    organizations.splice(0, organizations.length, ...scoped);
+    for (const [at, id] of references) {
+      const matches = namedNodes.filter((o) => o.id === id);
+      if (!matches.length && !publishers.some((o) => o.locator === at))
+        unresolved.push({ locator: at });
+      for (const o of matches) {
+        if (!o.name) {
+          unresolved.push({ locator: o.locator });
+          continue;
+        }
+        // Keep both ends, including competing declarations for the same ID.
+        if (!scoped.some((row) => row.locator === o.locator))
+          publishers.push({ name: o.name, locator: o.locator, explicit: true });
+        publishers.push({ name: o.name, locator: at, explicit: true });
+      }
+    }
+    const claims = [
+      ...scoped,
+      ...publishers,
+      ...unresolved.filter((q) => !unrelated.has(resolve(q) ?? '')),
+    ];
+    // A single organization already has an exact publisher_observation.
+    // Do not alter the replay identity of that existing representation.
+    if (claims.length > 1 || publishers.length || claims.length > scoped.length)
+      capture = {
+        ...capture,
+        artifact: {
+          ...capture.artifact,
+          source_provenance: {
+            ...capture.artifact.source_provenance,
+            organization_declarations: claims,
+          },
+        },
+      };
+    if (scoped.length > 1 && scoped.every((o) => equivalent(o.name, scoped[0]!.name)))
+      organizations.length = 1;
+  }
   if (!malformed && !organizations.length && siteNames.length === 1 && siteUrls.length === 1) {
     try {
       if (new URL(siteUrls[0].value).href === new URL(source.final_uri).href) {
+        // A site's label need not be the name of a legal entity. A separate
+        // ProductGroup declaration can link that label to one exact catalog
+        // model on this page. Never infer a brand from the domain or trust a
+        // sibling's SKU. Multiple product records require explicit review.
+        const match =
+          intake && products.length === 1
+            ? productPublication(products[0], intake, source.final_uri, siteNames[0].value)
+            : undefined;
         // Open Graph's site_name explicitly supplies the publishing site's display
         // label (https://ogp.me/#optional). This is not a legal company identity or
         // manufacturer claim. Require the unique canonical URL to name this exact
@@ -248,6 +400,15 @@ const sourceDeclaredPublisher = (
                 locator: siteNames[0].locator,
                 canonical_uri: siteUrls[0].value,
                 uri_locator: siteUrls[0].locator,
+                ...(match
+                  ? { product_binding: match }
+                  : products.length
+                    ? {
+                        product_binding_issue:
+                          'The product declaration does not uniquely establish this exact brand, model, variant SKU and canonical URL.',
+                        product_binding_locator: products[0].locator,
+                      }
+                    : {}),
                 content_digest: capture.artifact.content_digest!,
               },
             },
@@ -274,13 +435,98 @@ const sourceDeclaredPublisher = (
   };
 };
 
+function productPublication(
+  { record, locator }: { record: Record<string, unknown>; locator: string },
+  intake: ProductIntake,
+  uri: string,
+  site: string,
+): Record<string, string> | undefined {
+  const object = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === 'object' && !Array.isArray(value);
+  const brand = (value: unknown) =>
+    object(value) && value['@type'] === 'Brand' ? value.name : value;
+  const model = intake.product_model;
+  const sku = intake.manufacturer_part_number ?? model;
+  // A standalone Product on an exact canonical page may identify the
+  // subject without claiming any brand relationship to the publishing site.
+  // The site name remains a display label for provisional projection only.
+  if (
+    record['@type'] === 'Product' &&
+    /^https?:\/\/schema\.org\/?$/i.test(String(record['@context'])) &&
+    record.name === model &&
+    record.sku === sku &&
+    (record.model === undefined || record.model === model) &&
+    (record.mpn === undefined || record.mpn === sku) &&
+    (record.url === undefined || record.url === uri) &&
+    record.brand === undefined &&
+    record.manufacturer === undefined &&
+    record.publisher === undefined &&
+    record.hasVariant === undefined
+  )
+    return { model, sku, locator, sku_locator: locator + '/sku', scope: 'page_subject_only' };
+  // A standalone Product can have a descriptive page title. In that case
+  // require both independent identifier fields to name the requested code.
+  // Neither a variant list nor a title substring can establish ownership.
+  const ordered =
+    record['@type'] === 'Product' &&
+    record.hasVariant === undefined &&
+    typeof record.name === 'string' &&
+    /\S\s+\S/.test(record.name.trim()) &&
+    model === sku &&
+    record.sku === sku &&
+    record.mpn === sku &&
+    site === intake.manufacturer;
+  if (
+    !/^https?:\/\/schema\.org\/?$/i.test(String(record['@context'])) ||
+    record.url !== uri ||
+    (record.name !== model && !ordered) ||
+    (record.model !== undefined && record.model !== model) ||
+    (record.mpn !== undefined && record.mpn !== sku) ||
+    (record.sku !== undefined && record.sku !== sku) ||
+    brand(record.brand) !== site ||
+    record.publisher !== undefined ||
+    record.manufacturer !== undefined
+  )
+    return;
+  const group = record['@type'] === 'ProductGroup';
+  const variants = group ? record.hasVariant : [record];
+  if (
+    !Array.isArray(variants) ||
+    !variants.every(
+      (v) =>
+        object(v) &&
+        v['@type'] === 'Product' &&
+        (v.brand === undefined || brand(v.brand) === site) &&
+        v.publisher === undefined &&
+        v.manufacturer === undefined,
+    )
+  )
+    return;
+  const selected = variants.filter((v) => v.sku === sku);
+  if (
+    selected.length !== 1 ||
+    (selected[0].model !== undefined && selected[0].model !== model) ||
+    (selected[0].mpn !== undefined && selected[0].mpn !== sku) ||
+    (selected[0].url !== undefined && selected[0].url !== uri)
+  )
+    return;
+  return {
+    model,
+    sku,
+    brand: site,
+    locator,
+    sku_locator:
+      locator + (group ? '/hasVariant[' + (variants.indexOf(selected[0]) + 1) + ']' : '') + '/sku',
+  };
+}
+
 /** Publisher attribution can reuse a verified observation of these exact bytes.
  * A catalog manufacturer label, matching hostname, or earlier publication at
  * the same URL cannot supply this evidence. This adds metadata to a capture
  * only. Existing source officiality, fact qualification and review still run. */
 function publisherFromReviewedPublication(
   capture: ProductionSourceCaptureResult,
-  request: SourceAcquisitionRequest,
+  request: Omit<SourceAcquisitionRequest, 'adapter'>,
 ): ProductionSourceCaptureResult {
   const { artifact } = capture;
   const catalog = request.reviewed_publisher_catalog;
@@ -293,6 +539,19 @@ function publisherFromReviewedPublication(
     !/^sha256:[a-f0-9]{64}$/.test(artifact.content_digest)
   )
     return capture;
+  // An exact publication reference attests the final URL, never an
+  // arbitrary redirector. Cross-origin delivery needs reviewed domains.
+  if (request.independent_publication) {
+    let current = artifact.requested_uri;
+    const origin = URL.parse(artifact.final_uri);
+    if (origin?.protocol !== 'https:') return capture;
+    for (const hop of artifact.redirect_chain ?? []) {
+      if (hop.requested_uri !== current || URL.parse(current)?.origin !== origin.origin)
+        return capture;
+      current = hop.destination_uri;
+    }
+    if (current !== artifact.final_uri) return capture;
+  }
   const { intake } = request;
   const key = (value: string | null | undefined) => value?.trim().toLowerCase() || undefined;
   const manufacturerRecords = catalog.filter(
@@ -380,6 +639,9 @@ function publisherFromReviewedPublication(
         publisher_observation: {
           canonical_component_id: record.id,
           canonical_verification_snapshot: canonicalVerificationSnapshot(canonical),
+          ...(request.review_publication && artifact.source_provenance?.candidate_id
+            ? { linked_document: true }
+            : {}),
           ...(evidence.length
             ? { source_evidence_ids: evidence.map((item) => item.id).sort() }
             : { reviewed_source_ref_ids: lineage.map((item) => item.id).sort() }),
@@ -493,6 +755,155 @@ const candidateOfficiality = (uri: string, policy: DomainPolicy): SourceOfficial
   if (!policy.document_domains.length && host === policy.seed_host) return 'official';
   return 'blocked';
 };
+
+// Trusted configuration, never a claim obtained from a document or an
+// operator-submitted URI. Reuse the normal reviewed-profile lifecycle. A
+// domain-only profile can have no extraction strategies. Unlike the
+// executable profile digest, this receipt binds provenance too. The
+// observation that supported domain review need not be this new edition.
+function hasDistributionProof(p: ManufacturerAcquisitionProfile) {
+  // A legacy review may record only discovery configuration. The all-zero
+  // sentinel has no observed digest. Do not repair it from the new capture,
+  // nor prevent an independent printed or page label from being resolved.
+  return (
+    p.provenance?.distribution_review?.decision === 'manufacturer_distribution' &&
+    p.provenance.distribution_review.scope_digest === distributionScopeDigest(p) &&
+    !!p.provenance?.source_artifact?.trim() &&
+    /^sha256:[0-9a-f]{64}$/.test(p.provenance.observed_source_content_hash) &&
+    [
+      p.provenance.distribution_review.reviewer,
+      p.provenance.distribution_review.review_id,
+      p.provenance.distribution_review.locator,
+      p.provenance.distribution_review.basis,
+    ].every((v) => typeof v === 'string' && v.trim()) &&
+    !/^sha256:0{64}$/.test(p.provenance.observed_source_content_hash)
+  );
+}
+function bindReviewedDistribution(
+  result: ProductionSourceCaptureResult,
+  profile: ManufacturerAcquisitionProfile | undefined,
+  request: Omit<SourceAcquisitionRequest, 'adapter'>,
+  policy: DomainPolicy,
+): ProductionSourceCaptureResult {
+  const c = result.artifact;
+  if (
+    !request.independent_publication ||
+    !profile ||
+    c.disposition !== 'authoritative' ||
+    !c.content_digest ||
+    !c.final_uri ||
+    !validateManufacturerAcquisitionProfile(profile).ok ||
+    !hasDistributionProof(profile) ||
+    !profile.publisher.trim() ||
+    resolveManufacturerAcquisitionProfile([profile], request.intake).status !== 'resolved'
+  )
+    return result;
+  // A reviewed start and end cannot bless a detour through an unreviewed
+  // origin. Follow every retained hop under the same document domain policy.
+  const allowed = (uri: string) =>
+    URL.parse(uri)?.protocol === 'https:' && candidateOfficiality(uri, policy) === 'official';
+  let target = c.requested_uri;
+  for (const hop of c.redirect_chain ?? []) {
+    if (target !== hop.requested_uri || !allowed(target)) return result;
+    target = hop.destination_uri;
+  }
+  if (!allowed(target) || target !== c.final_uri) return result;
+  // The transport label was populated before reading HTML. Inspect the
+  // original page as well. Distribution cannot erase a competing identity.
+  const declared = result.source?.media_type?.includes('html')
+    ? sourceDeclaredPublisher(
+        { ...result, artifact: { ...c, source_provenance: {} } },
+        request.intake,
+        true,
+      ).artifact.source_provenance
+    : undefined;
+  const receipt = {
+    profile_id: profile.id,
+    profile_digest: manufacturerAcquisitionProfileDigest(profile),
+    provenance_digest: artifactDigest(profile.provenance),
+    observed_source_content_hash: profile.provenance.observed_source_content_hash,
+    manufacturer: request.intake.manufacturer,
+    distributor: profile.publisher,
+    requested_uri: c.requested_uri,
+    final_uri: c.final_uri,
+    content_digest: c.content_digest,
+    scope: seedOfficial(target, policy) ? 'manufacturer_domain' : 'approved_document_domain',
+  };
+  return {
+    ...result,
+    artifact: {
+      ...c,
+      source_provenance: {
+        ...c.source_provenance,
+        manufacturer_distribution: receipt,
+        ...(declared?.publisher || declared?.organization_declarations
+          ? { distribution_page_declaration: declared }
+          : {}),
+      },
+    },
+  };
+}
+
+/** Recheck a new action without touching historical jobs or re-fetching
+ * sources. Only the same resolver can renew its receipt. A different kind
+ * of authority requires new preparation even when labels are identical. */
+export function currentPublicationMandate(
+  capture: ProductionSourceCaptureResult,
+  intake: ProductIntake,
+  profiles: readonly ManufacturerAcquisitionProfile[],
+  catalog: SourceAcquisitionRequest['reviewed_publisher_catalog'],
+) {
+  const p = capture.artifact.source_provenance;
+  if (!p) return true;
+  if (
+    p.manufacturer_distribution ||
+    String(p.publisher_basis).startsWith('reviewed_canonical_publication.')
+  ) {
+    const source = capture.source;
+    if (
+      !source ||
+      source.final_uri !== capture.artifact.final_uri ||
+      source.requested_uri !== capture.artifact.requested_uri ||
+      'sha256:' + createHash('sha256').update(source.body.bytes).digest('hex') !==
+        capture.artifact.content_digest
+    )
+      return false;
+  }
+  if (p.manufacturer_distribution) {
+    const resolved = resolveManufacturerAcquisitionProfile(profiles, intake);
+    if (resolved.status !== 'resolved') return false;
+    const { manufacturer_distribution, ...rest } = p;
+    const renewed = bindReviewedDistribution(
+      { ...capture, artifact: { ...capture.artifact, source_provenance: rest } },
+      resolved.profile,
+      { intake, independent_publication: true },
+      profilePolicy(intake, resolved.profile),
+    );
+    const mandate = renewed.artifact.source_provenance?.manufacturer_distribution;
+    return !!mandate && artifactDigest(mandate) === artifactDigest(manufacturer_distribution);
+  }
+  if (String(p.publisher_basis).startsWith('reviewed_canonical_publication.')) {
+    const { publisher, publisher_observation, publisher_basis, ...rest } = p;
+    const renewed = publisherFromReviewedPublication(
+      { ...capture, artifact: { ...capture.artifact, source_provenance: rest } },
+      {
+        intake,
+        independent_publication: true,
+        reviewed_publisher_catalog: catalog,
+        reviewed_publisher_exact_model: true,
+        reviewed_publisher_source_lineage: true,
+        review_publication: true,
+      },
+    ).artifact.source_provenance;
+    return (
+      !!renewed?.publisher_observation &&
+      renewed.publisher === publisher &&
+      renewed.publisher_basis === publisher_basis &&
+      artifactDigest(renewed.publisher_observation) === artifactDigest(publisher_observation)
+    );
+  }
+  return true;
+}
 
 const roleFromText = (
   uri: string,
@@ -910,8 +1321,20 @@ export const acquireOfficialSources = async (
       : undefined);
   const reviewedProfile =
     selectedProfile?.profile_status === 'reviewed' ? selectedProfile : undefined;
-  const profile = reviewedProfile;
+  // A batch may provide the same optional profile for different makes. Use
+  // the generic capture policy for unrelated products, exactly as a miss in
+  // the profile catalog does. No foreign publisher or selector is inherited.
+  const profile =
+    request.resolve_publication &&
+    reviewedProfile &&
+    resolveManufacturerAcquisitionProfile([reviewedProfile], request.intake).status !== 'resolved'
+      ? undefined
+      : reviewedProfile;
   const domain = profilePolicy(request.intake, profile, effectiveSeed);
+  const publisherProfile =
+    profile && (!request.independent_publication || hasDistributionProof(profile))
+      ? profile
+      : undefined;
   const seedUri = validateCaptureUri(effectiveSeed);
   if (!(seedUri instanceof URL)) {
     const seed = emptySeedResult(
@@ -956,6 +1379,9 @@ export const acquireOfficialSources = async (
       })()
     : undefined;
   const seedRequest: ProductionSourceCaptureRequest = {
+    ...(request.independent_publication
+      ? { public_table_model: request.intake.product_model }
+      : {}),
     capture_id: `${request.intake.id}.seed`,
     uri: seedUri.toString(),
     retention_status: policy.retention_status ?? 'not_retained',
@@ -968,7 +1394,7 @@ export const acquireOfficialSources = async (
     source_provenance: {
       acquisition_stage: 'source_acquisition',
       source_role: 'product_page',
-      ...(profile ? { publisher: profile.publisher } : {}),
+      ...(publisherProfile ? { publisher: publisherProfile.publisher } : {}),
     },
   };
   const declaredSeed = sourceDeclaredPublisher(
@@ -976,8 +1402,15 @@ export const acquireOfficialSources = async (
       snapshot_store: policy.snapshot_store,
       now: policy.now,
     }),
+    request.resolve_publication ? request.intake : undefined,
+    request.independent_publication,
   );
-  const seed = publisherFromReviewedPublication(declaredSeed, request);
+  const seed = bindReviewedDistribution(
+    publisherFromReviewedPublication(declaredSeed, request),
+    profile,
+    request,
+    domain,
+  );
   const seedObservedBytes = seed.bytes_observed ?? seed.source?.body.bytes.byteLength ?? 0;
   const seedFinalOfficiality =
     seed.source && candidateOfficiality(seed.source.final_uri, domain) === 'official'
@@ -1191,15 +1624,24 @@ export const acquireOfficialSources = async (
               acquisition_stage: 'source_acquisition',
               candidate_id: id,
               source_role: classified.role,
-              ...(profile ? { publisher: profile.publisher } : {}),
+              ...(publisherProfile ? { publisher: publisherProfile.publisher } : {}),
             },
           },
           { snapshot_store: policy.snapshot_store, now: policy.now },
         ),
+        request.resolve_publication ? request.intake : undefined,
+        request.independent_publication,
       );
       const finalOfficiality = capture.source
         ? candidateOfficiality(capture.source.final_uri, domain)
         : 'official';
+      // A manual discovered from the seed is its own acquisition. Prefer
+      // the exact current reviewed publication over a seed's attribution.
+      // The same identity, verified snapshot, URL and byte checks as a
+      // submitted PDF apply to the child. A changed edition cannot inherit.
+      if (request.review_publication && finalOfficiality === 'official')
+        capture = publisherFromReviewedPublication(capture, request);
+      capture = bindReviewedDistribution(capture, profile, request, domain);
       // A direct official seed anchor can attest the publisher of a same-origin
       // document even when that PDF contains no machine-readable publisher tag.
       // This is source attribution, never model applicability. Redirected origins,
@@ -1209,6 +1651,20 @@ export const acquireOfficialSources = async (
       if (
         !capture.artifact.source_provenance?.publisher &&
         typeof seedPublisher === 'string' &&
+        (!request.independent_publication ||
+          ![seed.artifact.source_provenance?.organization_declarations].some(
+            (v) =>
+              Array.isArray(v) &&
+              v.some(
+                (o) =>
+                  !o ||
+                  typeof o !== 'object' ||
+                  Array.isArray(o) ||
+                  typeof o.name !== 'string' ||
+                  !seedPublisher ||
+                  !equivalent(o.name, seedPublisher),
+              ),
+          )) &&
         seed.artifact.source_provenance?.publisher_basis === 'source_declared_organization' &&
         depth === 0 &&
         parentCaptureId === seed.artifact.id &&

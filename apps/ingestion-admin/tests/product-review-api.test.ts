@@ -1,9 +1,11 @@
 // @vitest-environment node
+import { runInNewContext } from 'node:vm';
+import { listenForOperatorTest } from './fetchable-loopback.js';
 import { mkdtemp, rm, readFile, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import type { Server } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   artifactDigest,
@@ -13,7 +15,7 @@ import {
 import { createOperatorApi } from '../server/api.js';
 import { constructApproval } from '../server/product-review.js';
 import { jobDetail, productReviewView } from '../server/operator-views.js';
-import { fixtureService, input, maintenanceFixture } from './fixtures.js';
+import { fixtureService, input, maintenanceFixture, profile } from './fixtures.js';
 import {
   FileIngestionBatchStore,
   FileIngestionJobStore,
@@ -69,7 +71,7 @@ async function fixture(
     maintenanceFixture(resolvePrincipal),
   );
   servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await listenForOperatorTest(server);
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('No address');
   const url = `http://127.0.0.1:${address.port}/api/ingestion/jobs`;
@@ -1441,6 +1443,7 @@ describe('human review and guarded finalization API', () => {
     const f = await fixture();
     await post(`${f.url}/review/approve`, f.human);
     const failing = new IngestionJobService({
+      loadCurrentProfiles: async () => [profile],
       store: new FileIngestionJobStore(join(f.root, 'jobs')),
       preparationRequest: () => {
         throw new Error('Not called');
@@ -1538,4 +1541,35 @@ describe('Slice A retained source context projection', () => {
     ])
       expect(JSON.stringify(view.product_review)).not.toContain(forbidden);
   });
+});
+
+it('reallocates only a Fetch-forbidden loopback port before any review action', async () => {
+  const server = createServer();
+  servers.push(server);
+  const denied = new TypeError('fetch failed', { cause: new Error('bad port') });
+  const probe = vi
+    .fn<typeof fetch>()
+    .mockRejectedValueOnce(denied)
+    .mockResolvedValueOnce(new Response(null, { status: 405 }));
+  await listenForOperatorTest(server, probe);
+  expect(probe.mock.calls.map(([, init]) => init?.method)).toEqual(['OPTIONS', 'OPTIONS']);
+  const other = createServer();
+  const error = new TypeError('fetch failed', { cause: new Error('connection failed') });
+  const fail = vi.fn<typeof fetch>().mockRejectedValue(error);
+  await expect(listenForOperatorTest(other, fail)).rejects.toBe(error);
+  expect(fail).toHaveBeenCalledTimes(1);
+  expect(other.listening).toBe(false);
+  const remoteError = runInNewContext(
+    "new TypeError('fetch failed',{cause:new Error('bad port')})",
+  );
+  const sequence = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 405 }));
+  for (let n = 0; n < 5; n++) sequence.mockRejectedValueOnce(remoteError);
+  const next = createServer();
+  servers.push(next);
+  await listenForOperatorTest(next, sequence);
+  expect(sequence.mock.calls.map(([, args]) => args?.method)).toEqual(Array(6).fill('OPTIONS'));
+  const repeated = vi.fn<typeof fetch>().mockRejectedValue(denied);
+  await expect(listenForOperatorTest(other, repeated)).rejects.toBe(denied);
+  expect(repeated).toHaveBeenCalledTimes(8);
+  expect(other.listening).toBe(false);
 });

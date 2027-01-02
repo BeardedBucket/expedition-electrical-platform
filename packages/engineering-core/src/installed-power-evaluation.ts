@@ -259,7 +259,33 @@ export const evaluateInstalledPowerTopology = (
     if (relation)
       for (const binding of [from, to]) {
         const matching = contactBindings.get(binding.id) ?? [];
-        matching.push(evaluation);
+        // A switch's closed-contact DC voltage maximum is independently
+        // applicable to either identified end. Cable size and termination
+        // still control carry and the conductive edge, never this voltage.
+        if (topology.published_domain_basis === 'logical-domain-evidence.v1' && conditioned) {
+          const d = endpointDomain(binding.id);
+          const v = d.nominal_voltage_v;
+          const ids: string[] = [];
+          const owned = consume(
+            component,
+            'conductive_relationships.' + edge.relationship_id,
+            relation,
+            ids,
+          );
+          consume(component, 'physical_connection_model', layout, ids);
+          consume(component, 'product_role', role, ids);
+          const supported =
+            owned &&
+            voltage.length === 1 &&
+            rows.filter((x) => x.quantity === 'voltage').length === 1 &&
+            d.kind === 'dc' &&
+            v !== undefined &&
+            v > 0;
+          matching.push({
+            status: !supported ? 'unresolved' : v! <= voltage[0]!.value! ? 'satisfied' : 'blocked',
+            factIds: ids,
+          });
+        } else matching.push(evaluation);
         contactBindings.set(binding.id, matching);
       }
   }
@@ -298,6 +324,7 @@ export const evaluateInstalledPowerTopology = (
     // in Phase 5. Explicit connection witnesses are checked for every category.
     if (
       binding.connection_verification ||
+      binding.connection_verification_required ||
       (connection?.conductors.some((c) => c.physical_point_ids.length === 0) &&
         connection.observed_point_ids.length)
     ) {
@@ -346,7 +373,9 @@ export const evaluateInstalledPowerTopology = (
         result.status,
         'physical_connection_verification',
         result.reason,
-        { binding, connection },
+        // A fitted witness can outlive its source-owned port interpretation.
+        // Keep the unresolved decision portable when there is no connection view.
+        { binding, connection: connection ?? null },
         factIds,
         proof ? [proof.assumption_id] : [],
       );

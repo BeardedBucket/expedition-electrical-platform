@@ -37,6 +37,7 @@ export function bindProductionSupply(
     preparation;
   const rebuilt = buildProductionProductCandidate({
     preparation_revision: preparation.preparation_revision,
+    document_extractions: preparation.document_extractions,
     intake,
     proposals,
     captures,

@@ -1,6 +1,38 @@
+import { resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  validateComponentLibraryRecord,
+  type ComponentLibraryRecord,
+} from '@expedition/engineering-core';
+import {
+  factObservation,
+  authoredEvidenceDisputes,
+  productScope,
+  reconcilePublications,
+  currentPublicationInventory,
+  reconciledEngineeringEvidence,
+  type PublicationInventory,
+  type ProductScope,
+} from '@expedition/ingestion';
+import {
+  bindApprovedVerification,
+  assertApprovedInterpretation,
+  verifyApprovedAdmission,
+  type ApprovedVerification,
+  InterpretationMismatch,
+  promoteProductionCandidate,
+  extendsDiscovery,
+  visualPage,
+  corroborateTable,
+  matchesRenderedSupport,
+  validateVisualDecision,
+  visualFactLocators,
+  type VisualCase,
+  type VisualDecision,
+  type VisualEvent,
   validateAuthoredReviewRequest,
+  currentPublicationMandate,
+  type ManufacturerAcquisitionProfile,
   validateProtectionSourceRevision,
   makeAuthoredReviewEvent,
   authoredReviewSnapshot,
@@ -15,13 +47,33 @@ import {
 } from '@expedition/ingestion';
 import {
   validateAuthoredDraftProposal,
+  retainedAuthoredSource,
   authoredDraftCoverage,
   authoredSourceInventory,
+  authoredScopeBasis,
+  preparedEngineeringRatings,
+  isConsumerDraftRequest,
+  composePreparedConsumerDraft,
+  preparedConsumerGroups,
+  preparedProtectionRevisions,
+  productReviewPlan,
+  type LocalInterpretation,
+  preparedAcNeutralBond,
+  preparedPvHeadroomEvidence,
+  bindPreparedEngineeringRatings,
+  type PreparedRatingSelection,
   type AuthoredDraftImport,
   type AuthoredDraftProposal,
+  type AuthoredScopeComparison,
 } from '@expedition/ingestion';
 import { createHumanSourceEvent, rebuildHumanPreparation } from './human-review.js';
 import { sourceReviewQuestions } from './source-review-questions.js';
+import { combinedConsumerSelection, preserveConsumerScope } from './prepared-consumer-extension.js';
+import {
+  currentSourceReviewCaptures,
+  priorSourceReviewCandidate,
+  sameSourceComparisonProduct,
+} from './source-comparison-discovery.js';
 import type {
   HumanAdjudicationIntent,
   HumanAdjudicationEvent,
@@ -163,7 +215,17 @@ import {
   verifyCanonicalEngineering,
 } from '@expedition/ingestion';
 import { assertJsonInput, deserializeJob, serializeJob } from './codec.js';
-import { JobStoreConflictError, type IngestionJobStore } from './job-store.js';
+import {
+  makePublicationEvent,
+  type PublicationEvent,
+  type PublicationIntent,
+} from './publication-review.js';
+import {
+  intakeScope,
+  publicationWitnesses,
+  JobStoreConflictError,
+  type IngestionJobStore,
+} from './job-store.js';
 import { isPreparationRecoveryEligible, PreparationRecoveryError } from './preparation-recovery.js';
 import {
   HISTORICAL_REVIEW_READ_ONLY,
@@ -193,13 +255,52 @@ export type IngestionJobState =
   | 'finalized'
   | 'finalization_failed';
 
+export interface VerificationOutcome {
+  readonly status:
+    'verified' | 'independent_person_required' | 'content_mismatch' | 'technical_hold';
+  readonly recorded_at: string;
+  readonly event?: string;
+  readonly differences?: string[];
+  readonly reason?: string;
+}
 export interface FinalizationRequest {
   readonly requested_at: string;
   readonly write_request: Omit<CanonicalWriteRequest, 'promotion'>;
   readonly catalog_context?: PromotionCatalogContext;
 }
 
+interface AuthoredSupportingJob {
+  id: string;
+  version: string;
+  purpose?: 'source_comparison';
+}
+
+function sameAuthoredComparisonSelection(
+  entry: AuthoredDraftImport,
+  selected: readonly AuthoredSupportingJob[],
+) {
+  const recorded = new Map(
+    entry.source_comparisons?.map(({ job_id, job_version }) => [job_id, job_version]),
+  );
+  const requested = selected.filter(({ purpose }) => purpose === 'source_comparison');
+  return (
+    requested.length === recorded.size &&
+    new Set(requested.map(({ id }) => id)).size === requested.length &&
+    requested.every(({ id, version }) => recorded.get(id) === version)
+  );
+}
+
 export interface IngestionJob {
+  readonly visual_reviews?: readonly VisualEvent[];
+  /** Local, non-authoritative proposal inputs. Never a replacement preparation. */
+  readonly passage_replays?: readonly {
+    base_version: string;
+    preparation_digest: string;
+    packet: LocalInterpretation;
+    packet_digest: string;
+    screening?: { id: string; result: NonNullable<VisualEvent['support']> }[];
+  }[];
+  publication_reviews?: readonly PublicationEvent[];
   /** Immutable selection used to reconstruct an approved authored candidate.
    * An ordinary approval never sets this member. */
   readonly authored_admission?: AuthoredAdmissionRequest;
@@ -244,19 +345,26 @@ export interface IngestionJob {
   readonly approval?: ProductionApproval;
   readonly product_review_history?: readonly ProductReviewEvent[];
   readonly finalization_request?: FinalizationRequest;
+  readonly approved_verification?: ApprovedVerification;
+  readonly admission_ticket?: string;
+  readonly verification_attempts?: readonly VerificationOutcome[];
   readonly final_result?: ProductionIngestFinalizeResult;
   readonly error?: { readonly operation: 'prepare' | 'finalize'; readonly message: string };
 }
+
+type PreparationRequest = Omit<ProductionIngestWorkflowRequest, 'intake'>;
 
 export interface IngestionRuntimeDependencies {
   readonly store: IngestionJobStore;
   readonly preparationRequest: (
     intake: ProductIntake,
-  ) => Omit<ProductionIngestWorkflowRequest, 'intake'>;
+  ) => PreparationRequest | Promise<PreparationRequest>;
+  readonly loadCurrentProfiles?: () => Promise<readonly ManufacturerAcquisitionProfile[]>;
   readonly loadReviewedPublisherCatalog?: () => Promise<
     ProductionIngestWorkflowRequest['reviewed_publisher_catalog']
   >;
   readonly prepare?: typeof prepareProductionIngestReview;
+  readonly verificationPolicy?: ApprovedVerification['policy'];
   readonly finalize?: typeof finalizeProductionIngest;
   readonly now?: () => string;
   readonly newId?: () => string;
@@ -371,7 +479,369 @@ export const isSourceSelectionRecoveryEligible = (job: IngestionJob): boolean =>
   );
 };
 
+// Stale packets remain inspectable in history. Only a packet for this exact
+// preparation may contribute to a new selection. Admission owns a separate
+// snapshot of the selected evidence and cannot be amended by this replay.
+export function activePassageReplay(job: IngestionJob) {
+  const entry = job.passage_replays?.at(-1);
+  return entry &&
+    job.preparation &&
+    entry.preparation_digest === artifactDigest(job.preparation) &&
+    entry.packet_digest === artifactDigest(entry.packet)
+    ? job.visual_reviews?.length && entry.packet.kind === 'document-replay.v1'
+      ? { ...entry.packet, visual_reviews: job.visual_reviews }
+      : entry.packet
+    : undefined;
+}
+
+// Current views are disposable. A cached or saved record is only an input
+// snapshot. Never copy an old release decision onto a newly edited product.
+export function currentEngineeringRecord(
+  record: ComponentLibraryRecord,
+  inventory: PublicationInventory[],
+) {
+  const draft = record.engineering_profile?.source_specification;
+  const facts = draft?.facts.flatMap((f) => factObservation(f) ?? []) ?? [];
+  if (!facts.length) return record;
+  if (
+    !inventory.length ||
+    !inventory.some((i) => i.publications.some((p) => p.state === 'retained'))
+  )
+    throw new Error(
+      'Missing current evidence for the controller. A saved component alone supports historical replay only.',
+    );
+  const result = reconcilePublications(inventory, facts);
+  type Guard = NonNullable<ComponentLibraryRecord['evidence_reconciliation']>;
+  const holds = new Map<string, Guard['holds'][number]>();
+  const retain = (h: Guard['holds'][number]) => holds.set(artifactDigest(h), h);
+  // A previous objection cannot be cleared by losing its publication.
+  // Releasing a disputed record requires the original adjudicated scope,
+  // never a pruned inventory or an old cached list of selectable rows.
+  for (const prior of record.evidence_reconciliation?.holds ?? []) retain(prior);
+  for (const d of result.decisions) {
+    for (const m of d.members) {
+      if (m.source === 'approved' && m.id && (m.disputes?.length || m.stale_visual))
+        retain({ fact_id: m.id, reasons: ['scope_disputed'] });
+    }
+    if (d.disposition !== 'withheld') continue;
+    const first = d.members[0]!;
+    // A disputed row omitted from a partial approval has no fact ID.
+    // Explain the resulting gap without creating a synthetic approved fact.
+    if (
+      !facts.some(
+        (f) =>
+          f.quantity === d.quantity &&
+          (first.nominal_v === undefined ||
+            f.nominal_v === undefined ||
+            first.nominal_v === f.nominal_v),
+      )
+    ) {
+      retain({
+        withheld_quantity: d.quantity,
+        reasons: d.reasons,
+        ...(first.nominal_v !== undefined ? { nominal_v: first.nominal_v } : {}),
+        ...(first.mode === 'solar_charging' ? { solar_only: true as const } : {}),
+      });
+    }
+    for (const m of d.members) {
+      if (m.source !== 'approved' || !m.id) continue;
+      if (d.reasons.includes('contradictory_values'))
+        retain({ fact_id: m.id, reasons: ['contradictory_values'] });
+      for (const issue of d.issues)
+        retain({
+          fact_id: m.id,
+          reasons: [issue.reason],
+          ...(issue.scope ? { scope: issue.scope } : {}),
+          ...(issue.nominal_v !== undefined ? { nominal_v: issue.nominal_v } : {}),
+          ...(issue.solar_only ? { solar_only: true as const } : {}),
+        });
+    }
+  }
+  if (!holds.size) return record;
+  const exclusions = [...holds.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, h]) => h);
+  return {
+    ...record,
+    evidence_reconciliation: {
+      version: result.version,
+      digest: artifactDigest({ evidence: result.digest, exclusions }),
+      holds: exclusions,
+    },
+  };
+}
+// Bind consent to complete rendered pages, not to client-provided crops.
+// Re-render at each authority boundary. A missing page or changed renderer
+// invalidates the observation and requires a fresh inspection.
+async function checkVisualPages(
+  p: ProductionIngestWorkflowResult,
+  items: VisualCase[],
+  inspected?: string[],
+) {
+  const stamps = new Set<string>();
+  // Rendering is shared. Consent must be checked for each fact separately.
+  const visited = new Map<string, string>();
+  for (const item of items)
+    for (const r of item.finding.visual.regions) {
+      const key = r.capture + '/' + r.page;
+      const stamp = visited.get(key) ?? (await visualPage(p, r.capture, r.page)).stamp;
+      visited.set(key, stamp);
+      if (item.locator && !item.history.at(-1)?.inspected?.includes(stamp))
+        throw Error('Visual page has changed');
+      stamps.add(stamp);
+    }
+  if (
+    !inspected ||
+    inspected.length !== stamps.size ||
+    [...stamps].some((s) => !inspected.includes(s))
+  )
+    throw Error('Inspect the original pages and verify the highlighted evidence');
+  for (const item of items) {
+    if (!item.locator) continue;
+    const event = item.history.at(-1)!;
+    const support = await corroborateTable(p, item, event.correction);
+    if (support && !matchesRenderedSupport(item, event, support))
+      throw Error('Rendered table support has changed. Check the original and current reading.');
+  }
+}
+function visualScope(job: IngestionJob, record: Record<string, unknown>) {
+  const locators = visualFactLocators(record);
+  if (!locators.length) return [];
+  const replay = activePassageReplay(job);
+  if (!job.preparation || !replay) throw Error('Missing original visual evidence');
+  const items = productReviewPlan(job.preparation, { replay }).interpretation?.visuals ?? [];
+  return locators.map((loc) => {
+    const item = items.find((v) => v.locator === loc);
+    if (!item || item.problem || !item.meaning)
+      throw Error('Visual fact has no current source interpretation');
+    return item;
+  });
+}
 export class IngestionJobService {
+  async visualEvidencePage(id: string, capture: string, page: number) {
+    const job = await this.dependencies.store.load(id);
+    if (!job.preparation) throw Error('Missing preparation');
+    // A second publication can belong to the active authored product. Its
+    // capture must be an exact member, not just a matching page or file name.
+    const entry = job.authored_draft_imports?.at(-1);
+    if (entry)
+      for (const source of entry.proposal.draft.sources) {
+        const retained = retainedAuthoredSource(entry, source.id);
+        if (retained?.capture === capture) return visualPage(retained.prep, capture, page);
+      }
+    return visualPage(job.preparation, capture, page);
+  }
+  async reviewVisual(id: string, raw: unknown, actor: string) {
+    const intent = structuredClone(raw) as VisualDecision;
+    return this.exclusiveSemanticDecision(id, async () => {
+      const { job, version } = await this.readVersionedJob(id);
+      const replay = activePassageReplay(job);
+      if (
+        !intent ||
+        intent.expected_job_version !== version ||
+        job.state !== 'review_ready' ||
+        job.preparation?.status !== 'review_ready' ||
+        job.authored_draft_imports?.length ||
+        job.approval ||
+        job.finalization_request ||
+        replay?.kind !== 'document-replay.v1'
+      )
+        throw new JobStoreConflictError(
+          'Visual review is stale or closed. Reopen the current publication.',
+        );
+      let support: VisualEvent['support'];
+      try {
+        validateVisualDecision(intent);
+        const item = productReviewPlan(job.preparation, { replay }).interpretation?.visuals?.find(
+          (v) => v.id === intent.id,
+        );
+        if (!item || !actor.trim()) throw Error('Missing bound visual finding or reviewer');
+        if (
+          intent.issue &&
+          Object.keys(intent.independent ?? {}).some(
+            (id) => !item.relatedByIssue?.[intent.issue!]?.includes(id),
+          )
+        )
+          throw Error('Independent support must identify a related reading');
+        if (['confirm', 'correct'].includes(intent.action)) {
+          if (item.problem) throw Error(item.problem);
+          if (
+            intent.correction &&
+            artifactDigest(intent.correction) ===
+              artifactDigest({
+                literal: item.finding.literal,
+                unit: item.finding.unit,
+                conditions: item.finding.conditions,
+              })
+          )
+            throw Error('Describe the actual correction');
+          await this.requireCurrentAttribution([job.preparation]);
+          // A replacement is evaluated independently of the previous reading.
+          await checkVisualPages(
+            job.preparation,
+            [{ ...item, locator: undefined }],
+            intent.inspected,
+          );
+          support = await corroborateTable(job.preparation, item, intent.correction);
+        }
+      } catch (e) {
+        throw new SemanticDecisionError(400, (e as Error).message);
+      }
+      const history = job.visual_reviews ?? [];
+      const event = {
+        ...intent,
+        ...(support ? { support } : {}),
+        actor,
+        time: this.timestamp(),
+        previous: history.at(-1)?.digest ?? artifactDigest([]),
+        packet: artifactDigest({ capture: replay.capture, response: replay.response }),
+      };
+      const updated = {
+        ...job,
+        visual_reviews: [...history, { ...event, digest: artifactDigest(event) }],
+        updated_at: event.time,
+      };
+      await this.dependencies.store.save(updated, version);
+      return updated;
+    });
+  }
+
+  // Backend only. Serialize against edits, bind the unreviewed input by value
+  // before awaiting anything, and re-run the ordinary validator on each use.
+  async stagePassageReplay(id: string, expected: string, input: LocalInterpretation) {
+    const packet = structuredClone(input);
+    if (Object.hasOwn(packet, 'visual_reviews'))
+      throw new JobStoreConflictError('A nomination cannot contain human decisions');
+    return this.exclusiveSemanticDecision(id, async () => {
+      const { job, version } = await this.readVersionedJob(id);
+      if (
+        version !== expected ||
+        job.state !== 'review_ready' ||
+        job.preparation?.status !== 'review_ready' ||
+        job.authored_draft_imports?.length ||
+        job.approval ||
+        job.finalization_request ||
+        (activePassageReplay(job) && !extendsDiscovery(activePassageReplay(job), packet))
+      )
+        throw new JobStoreConflictError(
+          'Passage replay requires a current, unselected preparation',
+        );
+      const report = productReviewPlan(job.preparation, { replay: packet }).interpretation;
+      if (
+        !report ||
+        (!report.coverage?.length &&
+          !report.recovered.length &&
+          !(packet.kind === 'local-replay.v2' && report.leads.length)) ||
+        report.rejected.length ||
+        !report.recovered.every((id) => report.offered.includes(id))
+      )
+        throw new AuthoredAdmissionError(
+          400,
+          'No complete, independently grounded offer or question',
+        );
+      // This receipt routes empty referrals away from human work. Positive
+      // screens have no authority. Reconstruct support independently after
+      // a decision and at admission, even on exact replay.
+      const screening: { id: string; result: NonNullable<VisualEvent['support']> }[] = [];
+      for (const row of report.visuals ?? []) {
+        if (row.problem) continue;
+        const result = await corroborateTable(job.preparation, row);
+        if (result && result.state !== 'supported') screening.push({ id: row.id, result });
+      }
+      const entry = {
+        ...(screening.length ? { screening } : {}),
+        base_version: version,
+        preparation_digest: artifactDigest(job.preparation),
+        packet,
+        packet_digest: artifactDigest(packet),
+      };
+      await this.dependencies.store.save(
+        {
+          ...job,
+          updated_at: this.timestamp(),
+          passage_replays: [...(job.passage_replays ?? []), entry],
+        },
+        version,
+      );
+    });
+  }
+  async reviewPublication(id: string, raw: unknown, actor: string) {
+    const intent = structuredClone(raw) as PublicationIntent;
+    return this.exclusiveSemanticDecision(id, async () => {
+      const { job, version } = await this.readVersionedJob(id);
+      if (!intent || intent.expected_job_version !== version)
+        throw new JobStoreConflictError('Publication review is stale. Reload before deciding.');
+      let event: PublicationEvent;
+      try {
+        event = makePublicationEvent(job, intent, actor, this.timestamp());
+      } catch (error) {
+        throw new SemanticDecisionError(400, (error as Error).message);
+      }
+      const updated = {
+        ...job,
+        publication_reviews: [...(job.publication_reviews ?? []), event],
+        updated_at: this.timestamp(),
+      };
+      await this.dependencies.store.save(updated, version);
+      return updated;
+    });
+  }
+  // The canonical and profile directories are mutable outside the store CAS.
+  // Snapshot each once per decision. Retractions and historical reads do
+  // not require renewed authority. Scope this check to cited publications
+  // so changes to unrelated companions do not defeat an independent draft.
+  private async requireCurrentAttribution(
+    preparations: readonly ProductionIngestWorkflowResult[],
+    proposal?: AuthoredDraftProposal,
+  ) {
+    const captures = preparations.flatMap((preparation) => {
+      const a = preparation.acquisition;
+      if (!a) return [];
+      return [a.seed_capture, ...a.candidates.flatMap((c) => (c.capture ? [c.capture] : []))]
+        .filter(
+          (c) =>
+            !proposal ||
+            proposal.draft.sources.some(
+              (s) =>
+                s.content_digest === c.artifact.content_digest &&
+                s.url === c.artifact.final_uri &&
+                s.retrieved_at === c.artifact.retrieved_at,
+            ),
+        )
+        .map((c) => ({ c, intake: preparation.intake }));
+    });
+    const { loadCurrentProfiles, loadReviewedPublisherCatalog } = this.dependencies;
+    const checkProfiles = captures.some(
+      ({ c }) => !!c.artifact.source_provenance?.manufacturer_distribution,
+    );
+    const checkCatalog = captures.some(({ c }) =>
+      String(c.artifact.source_provenance?.publisher_basis).startsWith(
+        'reviewed_canonical_publication.',
+      ),
+    );
+    if (!checkCatalog && !checkProfiles) return;
+    const request =
+      (checkProfiles && !loadCurrentProfiles) || (checkCatalog && !loadReviewedPublisherCatalog)
+        ? await this.dependencies.preparationRequest(captures[0]!.intake)
+        : undefined;
+    const profiles = checkProfiles
+      ? loadCurrentProfiles
+        ? await loadCurrentProfiles()
+        : request?.profile
+          ? [request.profile]
+          : request?.profiles
+      : undefined;
+    const catalog = checkCatalog
+      ? loadReviewedPublisherCatalog
+        ? await loadReviewedPublisherCatalog()
+        : request?.reviewed_publisher_catalog
+      : undefined;
+    for (const { c, intake } of captures) {
+      if (!currentPublicationMandate(c, intake, profiles ?? [], catalog))
+        throw new JobStoreConflictError(
+          'Publication authority changed or cannot be re-established. Prepare the source again before continuing.',
+        );
+    }
+  }
+
   async reviewAuthoredFacts(id: string, raw: unknown): Promise<IngestionJob> {
     // Own JSON intent before awaiting locks/reads. This is the ordinary store's
     // CAS transaction, not a second worksheet or a mutation of the author import.
@@ -405,8 +875,37 @@ export class IngestionJobService {
           409,
           'This authored source preparation is no longer the active editable review.',
         );
+      if (request.decisions.some((d) => d.outcome === 'accept' || d.outcome === 'correct'))
+        await this.requireCurrentAttribution(entry.supporting_preparations, entry.proposal);
       let event: AuthoredFactReviewEvent;
       try {
+        // The human may correct the interpretation of a retained passage.
+        // Replacing the passage itself requires new evidence, never an edit to
+        // the interpretation under its old capture and locator.
+        const inspected = new Set<string>();
+        for (const { fact_id, corrected_fact, outcome } of request.decisions) {
+          const original = entry.proposal.draft.facts.find((fact) => fact.id === fact_id);
+          if (original && outcome !== 'defer' && !inspected.has(original.source_id)) {
+            if (!retainedAuthoredSource(entry, original.source_id))
+              throw Error(
+                'Original publication unavailable or changed. Reopen the source before deciding.',
+              );
+            inspected.add(original.source_id);
+          }
+          if (!corrected_fact) continue;
+          if (
+            original?.locator.startsWith('visual.v1/') ||
+            corrected_fact.locator?.startsWith('visual.v1/')
+          )
+            throw Error(
+              'Review a new visual reading against the original pages before preparing a replacement draft',
+            );
+          if (
+            original?.original.source_literal !== undefined &&
+            corrected_fact.original?.source_literal !== original.original.source_literal
+          )
+            throw Error('A correction cannot replace the retained source literal');
+        }
         event = makeAuthoredReviewEvent(
           id,
           entry,
@@ -430,26 +929,14 @@ export class IngestionJobService {
   async authoredSourceBytes(id: string, proposalDigest: string, sourceId: string) {
     const job = await this.dependencies.store.load(id);
     const entry = job.authored_draft_imports?.find((i) => i.proposal_digest === proposalDigest);
-    const source = entry?.proposal.draft.sources.find((s) => s.id === sourceId);
-    const capture =
-      source &&
-      entry?.supporting_preparations
-        .flatMap((p) => [
-          p.acquisition.seed_capture,
-          ...p.acquisition.candidates.flatMap((c) => (c.capture ? [c.capture] : [])),
-        ])
-        .find(
-          (c) =>
-            c.artifact.content_digest === source.content_digest &&
-            c.artifact.final_uri === source.url,
-        );
-    if (!source || !capture?.source) throw Error('Exact retained authored source unavailable');
+    const retained = entry && retainedAuthoredSource(entry, sourceId);
+    if (!retained) throw Error('Exact retained authored source unavailable');
     // Owned bytes from sealed private snapshots; never fetch a live URL or open
     // a browser-selected path. Local review access grants no redistribution right.
     return {
-      source,
-      media_type: capture.source.media_type,
-      bytes: new Uint8Array(capture.source.body.bytes),
+      source: retained.source,
+      media_type: retained.body.media_type,
+      bytes: new Uint8Array(retained.body.body.bytes),
     };
   }
   /** Source preparation and authoring snapshots are distinct. Any source review
@@ -458,34 +945,230 @@ export class IngestionJobService {
   async previewAuthoredSourceInventory(
     id: string,
     expectedJobVersion: string,
-    supportingJobs: readonly { id: string; version: string }[] = [],
+    supportingJobs: readonly AuthoredSupportingJob[] = [],
   ) {
     const { job, version } = await this.readVersionedJob(id);
     if (version !== expectedJobVersion)
       throw new JobStoreConflictError('Authored source inventory snapshot is stale');
     if (!job.preparation) throw Error('Source inventory requires retained preparation');
-    const sources = await this.authoredSupportingPreparations(id, supportingJobs);
+    const { supporting, comparisons } = await this.authoredSupportingPreparations(
+      job,
+      supportingJobs,
+    );
     return authoredSourceInventory(
-      [job.preparation, ...sources],
-      job.authored_draft_imports?.map((entry) => entry.proposal.draft),
+      [job.preparation, ...supporting],
+      [
+        ...(job.authored_draft_imports ?? []).map((entry) => entry.proposal.draft),
+        ...comparisons.map(({ draft }) => draft),
+      ],
+      authoredScopeBasis,
     );
   }
 
-  private async authoredSupportingPreparations(
+  /** Search the configured job store. The caller starts with only the current
+   * job and explicitly chooses which versioned prior scope to bring to review. */
+  async discoverSourceComparisons(id: string, expectedJobVersion: string) {
+    const { job, version } = await this.readVersionedJob(id);
+    if (version !== expectedJobVersion)
+      throw new JobStoreConflictError('Source comparison snapshot is stale');
+    if (!job.preparation || !['review_ready', 'preparation_failed'].includes(job.state))
+      throw Error('Source comparison discovery requires a current retained preparation');
+    const store = this.dependencies.store;
+    if (!store.listJobIds) throw Error('Job listing is not supported.');
+    const captures = currentSourceReviewCaptures(job);
+    const candidates = [];
+    for (const priorId of [...(await store.listJobIds())].sort()) {
+      if (priorId === id) continue;
+      const prior = await store.loadVersioned(priorId);
+      const candidate = priorSourceReviewCandidate(job, captures, prior);
+      if (candidate) candidates.push(candidate);
+    }
+    return {
+      version: 'source-comparison-discovery.v1' as const,
+      expected_job_version: version,
+      authority: 'comparison_only' as const,
+      captures,
+      candidates,
+    };
+  }
+
+  /** Review existing preparation evidence without changing the job or
+   * authorizing a fact. Composition uses the same immutable snapshot. */
+  async previewPreparedEngineeringRatings(
     id: string,
-    supportingJobs: readonly { id: string; version: string }[],
+    expectedJobVersion: string,
+  ): Promise<ReturnType<typeof preparedEngineeringRatings>> {
+    return preparedEngineeringRatings(await this.editableSourcePreparation(id, expectedJobVersion));
+  }
+
+  async composePreparedEngineeringRatings(
+    id: string,
+    expectedJobVersion: string,
+    selected: readonly PreparedRatingSelection[],
+  ): Promise<ReturnType<typeof bindPreparedEngineeringRatings>> {
+    return bindPreparedEngineeringRatings(
+      await this.editableSourcePreparation(id, expectedJobVersion),
+      selected,
+    );
+  }
+
+  async previewPreparedAcNeutralBond(id: string, expectedJobVersion: string) {
+    return preparedAcNeutralBond(await this.editableSourcePreparation(id, expectedJobVersion));
+  }
+
+  async previewPreparedPvHeadroom(id: string, expectedJobVersion: string) {
+    return preparedPvHeadroomEvidence(await this.editableSourcePreparation(id, expectedJobVersion));
+  }
+
+  private exclusiveReview<T>(id: string, work: () => Promise<T>) {
+    return this.exclusive(id, () => this.guardPublications(id, work));
+  }
+  private async guardPublications<T>(id: string, work: () => Promise<T>) {
+    const store = this.dependencies.store;
+    if (!store.withPublicationGuard) return work();
+    const job = await store.load(id);
+    if (!job.preparation) return work();
+    return store.withPublicationGuard(intakeScope(job), work);
+  }
+  async prepareConsumerDraft(id: string, input: unknown) {
+    const request = structuredClone(input);
+    return this.guardPublications(id, () => this.selectConsumerDraft(id, request));
+  }
+  private async selectConsumerDraft(id: string, input: unknown) {
+    if (input && typeof input === 'object' && 'protection_revision' in input) {
+      if (
+        Object.keys(input).length !== 2 ||
+        !('expected_job_version' in input) ||
+        typeof input.expected_job_version !== 'string' ||
+        typeof input.protection_revision !== 'string'
+      )
+        throw new AuthoredAdmissionError(400, 'Expected an exact contact revision');
+      const { job, version } = await this.readVersionedJob(id);
+      if (
+        version !== input.expected_job_version ||
+        job.state !== 'review_ready' ||
+        job.approval ||
+        job.finalization_request
+      )
+        throw new JobStoreConflictError('Protection source review is stale or closed');
+      const current = preparedProtectionRevisions(
+        id,
+        job.authored_draft_imports ?? [],
+        job.authored_fact_reviews ?? [],
+      ).find((r) => r.choice.digest === input.protection_revision);
+      if (!current)
+        throw new AuthoredAdmissionError(
+          400,
+          'Review the exact source premises before proposing a contact role',
+        );
+      return this.importAuthoredDraft(id, version, current.proposal);
+    }
+    if (!isConsumerDraftRequest(input))
+      throw new AuthoredAdmissionError(
+        400,
+        'Select exact prepared evidence and provide scope and withholding reasons',
+      );
+    const selection = structuredClone(input);
+    const expected = selection.expected_job_version;
+    const { job, version } = await this.readVersionedJob(id);
+    const preparation = job.preparation;
+    if (
+      version !== expected ||
+      preparation?.status !== 'review_ready' ||
+      job.state !== 'review_ready' ||
+      job.approval ||
+      job.finalization_request
+    )
+      throw new JobStoreConflictError(
+        'Prepared engineering evidence snapshot is stale or no longer editable',
+      );
+    const request = combinedConsumerSelection(job, selection);
+    const related = await this.currentReviewEvidence(job);
+    if (related.length) {
+      const review = reconciledEngineeringEvidence(
+        preparation,
+        activePassageReplay(job),
+        false,
+        related,
+      );
+      if (
+        review.result.decisions.some((d) =>
+          d.members.some(
+            (m) =>
+              (d.disposition === 'withheld' || m.disputes?.length) &&
+              m.id &&
+              request.rating_ids.includes(m.id),
+          ),
+        )
+      )
+        throw new JobStoreConflictError(
+          'Conflicting publication evidence. Reload the affected rating before continuing.',
+        );
+    }
+    const replay = activePassageReplay(job);
+    const hold = preparedConsumerGroups(preparation, replay).find(
+      (group) => group.id === request.group_id,
+    )?.retention_hold;
+    if (hold) throw new AuthoredAdmissionError(400, hold);
+    const inventory = await this.previewAuthoredSourceInventory(id, expected);
+    let proposal;
+    try {
+      proposal = composePreparedConsumerDraft(preparation, request, inventory, replay);
+    } catch (error) {
+      throw new AuthoredAdmissionError(
+        400,
+        error instanceof Error ? error.message : 'Invalid rating selection',
+      );
+    }
+    return this.importAuthoredDraft(id, expected, preserveConsumerScope(job, proposal));
+  }
+
+  private async editableSourcePreparation(id: string, expectedJobVersion: string) {
+    const { job, version } = await this.readVersionedJob(id);
+    if (version !== expectedJobVersion)
+      throw new JobStoreConflictError('Prepared engineering evidence snapshot is stale');
+    if (job.preparation?.status !== 'review_ready' || job.state !== 'review_ready')
+      throw Error('Prepared engineering evidence requires an editable preparation');
+    return job.preparation;
+  }
+
+  private async authoredSupportingPreparations(
+    job: IngestionJob,
+    supportingJobs: readonly AuthoredSupportingJob[],
   ) {
     const requested = supportingJobs.map((source) => ({ ...source }));
     if (
       new Set(requested.map((s) => s.id)).size !== requested.length ||
-      requested.some((s) => s.id === id)
+      requested.some(
+        (s) => s.id === job.id || (s.purpose !== undefined && s.purpose !== 'source_comparison'),
+      )
     )
       throw Error('Ambiguous supporting source jobs');
     const supporting: ProductionIngestWorkflowResult[] = [];
+    const comparisons: AuthoredScopeComparison[] = [];
     for (const source of requested) {
       const loaded = await this.dependencies.store.loadVersioned(source.id);
       if (loaded.version !== source.version)
         throw new JobStoreConflictError('Supporting source job changed');
+      if (source.purpose === 'source_comparison') {
+        const prior = loaded.job;
+        if (
+          !sameSourceComparisonProduct(prior.intake, job.intake) ||
+          !prior.authored_draft_imports?.length
+        )
+          throw Error('Source comparison requires an exact product and retained authored scope');
+        for (const entry of prior.authored_draft_imports) {
+          const { draft } = entry.proposal;
+          comparisons.push({
+            job_id: prior.id,
+            job_version: loaded.version,
+            proposal_digest: entry.proposal_digest,
+            draft_digest: artifactDigest(draft),
+            draft,
+          });
+        }
+        continue;
+      }
       if (
         !loaded.job.preparation ||
         loaded.job.approval ||
@@ -495,20 +1178,17 @@ export class IngestionJobService {
         throw Error('Supporting job must retain unapproved source preparation');
       supporting.push(loaded.job.preparation);
     }
-    return supporting;
+    return { supporting, comparisons };
   }
 
   async previewAuthoredDraft(
     id: string,
     expectedJobVersion: string,
     proposal: unknown,
-    supportingJobs: readonly { id: string; version: string }[] = [],
+    supportingJobs: readonly AuthoredSupportingJob[] = [],
   ) {
     proposal = deserializeJob(serializeJob(proposal));
-    supportingJobs = deserializeJob(serializeJob(supportingJobs)) as {
-      id: string;
-      version: string;
-    }[];
+    supportingJobs = deserializeJob(serializeJob(supportingJobs)) as AuthoredSupportingJob[];
     const { job, version } = await this.readVersionedJob(id);
     if (version !== expectedJobVersion)
       throw new JobStoreConflictError('Authored proposal snapshot is stale');
@@ -519,7 +1199,10 @@ export class IngestionJobService {
       job.finalization_request
     )
       throw Error('Authoring requires an unapproved retained preparation');
-    const supporting = await this.authoredSupportingPreparations(id, supportingJobs);
+    const { supporting, comparisons } = await this.authoredSupportingPreparations(
+      job,
+      supportingJobs,
+    );
     if (
       (proposal as Partial<AuthoredDraftProposal> | null)?.draft?.product?.role_proposal?.protection
     ) {
@@ -531,6 +1214,17 @@ export class IngestionJobService {
       supporting.push(...active.supporting_preparations);
     }
     const validated = validateAuthoredDraftProposal(proposal, job.preparation, supporting);
+    await this.requireCurrentAttribution([job.preparation, ...supporting], validated);
+    if (
+      comparisons.some(
+        ({ draft }) =>
+          draft.product.id !== validated.draft.product.id ||
+          draft.product.hardware_revision !== validated.draft.product.hardware_revision ||
+          draft.product.manufacturer_part_number !==
+            validated.draft.product.manufacturer_part_number,
+      )
+    )
+      throw Error('Foreign product revision in authored source comparison');
     // A new import must not borrow a named sibling order code through a
     // matching family/model name. Older imports replay with their original
     // byte and decision checks, independently of this admission guard.
@@ -553,6 +1247,8 @@ export class IngestionJobService {
       job.preparation,
       supporting,
       job.authored_draft_imports,
+      authoredScopeBasis,
+      comparisons,
     );
     return {
       version: 'authored-draft-preview.v1' as const,
@@ -562,6 +1258,7 @@ export class IngestionJobService {
       proposal: validated,
       authority: 'codex_prepared_unreviewed' as const,
       source_coverage: sourceCoverage,
+      source_comparisons: comparisons,
       supporting_preparations: deserializeJob(
         serializeJob(protectionBase ? supporting : [job.preparation, ...supporting]),
       ) as ProductionIngestWorkflowResult[],
@@ -571,15 +1268,12 @@ export class IngestionJobService {
     id: string,
     expectedJobVersion: string,
     proposal: unknown,
-    supportingJobs: readonly { id: string; version: string }[] = [],
+    supportingJobs: readonly AuthoredSupportingJob[] = [],
   ) {
     // Submission owns copies before its first await. Caller edits cannot change
     // the saved draft, its idempotency identity, or supporting source selection.
     proposal = deserializeJob(serializeJob(proposal));
-    supportingJobs = deserializeJob(serializeJob(supportingJobs)) as {
-      id: string;
-      version: string;
-    }[];
+    supportingJobs = deserializeJob(serializeJob(supportingJobs)) as AuthoredSupportingJob[];
     return this.exclusiveSemanticDecision(id, async () => {
       const initial = await this.readVersionedJob(id);
       // Exact retry after a successful atomic write is idempotent only while its
@@ -589,7 +1283,8 @@ export class IngestionJobService {
           (i) =>
             i.base_job_version === expectedJobVersion &&
             i.proposal_digest === artifactDigest(proposal) &&
-            i.preparation_digest === artifactDigest(initial.job.preparation),
+            i.preparation_digest === artifactDigest(initial.job.preparation) &&
+            sameAuthoredComparisonSelection(i, supportingJobs),
         ) &&
         !initial.job.approval &&
         !initial.job.finalization_request &&
@@ -611,8 +1306,16 @@ export class IngestionJobService {
       const { job, version } = await this.readVersionedJob(id);
       if (version !== expectedJobVersion)
         throw new JobStoreConflictError('Authored proposal snapshot is stale');
-      if (job.authored_draft_imports?.some((i) => i.proposal_digest === preview.proposal_digest))
+      const existing = job.authored_draft_imports?.find(
+        (i) => i.proposal_digest === preview.proposal_digest,
+      );
+      if (existing) {
+        if (!sameAuthoredComparisonSelection(existing, supportingJobs))
+          throw new JobStoreConflictError(
+            'Authored proposal already has a different comparison scope',
+          );
         return job;
+      }
       const entry: AuthoredDraftImport = {
         version: 'authored-draft-import.v2',
         proposal: preview.proposal,
@@ -623,6 +1326,10 @@ export class IngestionJobService {
         authority: 'codex_prepared_unreviewed',
         supporting_preparations: preview.supporting_preparations,
         source_inventory_digest: preview.source_coverage.digest,
+        source_inventory_basis: authoredScopeBasis,
+        ...(preview.source_comparisons.length
+          ? { source_comparisons: preview.source_comparisons }
+          : {}),
       };
       const updated = {
         ...job,
@@ -633,6 +1340,114 @@ export class IngestionJobService {
       return updated;
     });
   }
+  private requiresIndependentPerson(job: IngestionJob) {
+    return (
+      !job.approved_verification ||
+      job.approved_verification.policy === 'independent-person' ||
+      this.dependencies.verificationPolicy === 'independent-person'
+    );
+  }
+
+  // This contract is saved in the human approval transaction, before the
+  // writer ever sees the proposal. Retain the whole selected projection and
+  // the supporting judgments, including exclusions and explicit holds.
+  private expectation(
+    job: IngestionJob,
+    approval: ProductionApproval,
+    authored: AuthoredAdmissionRequest | undefined,
+    policy: ApprovedVerification['policy'],
+  ) {
+    const p = job.preparation;
+    if (p?.status !== 'review_ready') throw Error('No approved preparation');
+    const promotion = authored
+      ? promoteAuthoredAdmission(this.authoredAdmissionInput(job, authored), approval)
+      : promoteProductionCandidate(approval, p.review_package, p.bridge);
+    if (promotion.result.status !== 'success' || !promotion.result.proposal) return undefined;
+    const scope = artifactDigest({
+      job: job.id,
+      policy,
+      approval,
+      authored: authored ?? null,
+      preparation: artifactDigest(p),
+      publications: job.publication_reviews ?? [],
+      source_reviews: job.authored_fact_reviews ?? [],
+      visual: job.visual_reviews ?? [],
+      nomination: job.passage_replays?.at(-1)?.packet_digest ?? null,
+    });
+    return bindApprovedVerification(approval, promotion.result.proposal, scope, policy);
+  }
+  private async replayExpectation(job: IngestionJob) {
+    const binding = job.approved_verification;
+    if (!binding || !job.approval || job.preparation?.status !== 'review_ready')
+      throw new InterpretationMismatch(['/approval']);
+    const entry = job.authored_admission ? job.authored_draft_imports?.at(-1) : undefined;
+    await this.requireCurrentAttribution(
+      entry?.supporting_preparations ?? [job.preparation],
+      entry?.proposal,
+    );
+    const replay = this.expectation(job, job.approval, job.authored_admission, binding.policy);
+    if (!replay) throw new InterpretationMismatch(['/promotion']);
+    assertApprovedInterpretation(binding, {
+      ...replay.expected,
+      verification_status: 'unverified',
+    });
+    if (artifactDigest(replay) !== artifactDigest(binding))
+      throw new InterpretationMismatch(['/approved_scope']);
+    const items = visualScope(job, binding.expected);
+    if (items.length) {
+      // Reopen the reviewed originals. These are machine comparisons with
+      // existing source inspection stamps, never a second person's signature.
+      const inspected = [...new Set(items.flatMap((x) => x.history.at(-1)!.inspected ?? []))];
+      await checkVisualPages(job.preparation, items, inspected);
+    }
+    return binding;
+  }
+
+  private async reconcileAdmission(id: string, root: string) {
+    // The write result, job and canonical file are reopened independently.
+    // A crash after recording the canonical event is idempotent on recovery.
+    const { job, version } = await this.readVersionedJob(id);
+    const origin = this.verificationOrigin(job);
+    const recorded_at = this.timestamp();
+    let outcome: VerificationOutcome;
+    try {
+      const binding = await this.replayExpectation(job);
+      const strict = this.requiresIndependentPerson(job);
+      await this.requireUncontested(binding, true);
+      const event = await verifyApprovedAdmission(
+        root,
+        origin,
+        binding,
+        recorded_at,
+        strict,
+        job.admission_ticket,
+        job.verification_attempts?.filter((x) => x.status === 'verified').at(-1)?.event,
+      );
+      outcome = event
+        ? { status: 'verified', event, recorded_at }
+        : { status: 'independent_person_required', recorded_at };
+    } catch (e) {
+      outcome =
+        e instanceof InterpretationMismatch
+          ? { status: 'content_mismatch', differences: e.differences, recorded_at }
+          : {
+              status: 'technical_hold',
+              reason:
+                'Could not validate the original sources, write destination or canonical receipt. Inspect local storage and locks before retrying.',
+              recorded_at,
+            };
+    }
+    const prior = job.verification_attempts ?? [];
+    if (
+      outcome.status === 'verified' &&
+      prior.at(-1)?.event === outcome.event &&
+      prior.at(-1)?.status === 'verified'
+    )
+      return job;
+    const updated = { ...job, verification_attempts: [...prior, outcome], updated_at: recorded_at };
+    await this.dependencies.store.save(updated, version);
+    return updated;
+  }
   private verificationOrigin(job: IngestionJob) {
     if (job.state !== 'finalized' || !job.approval || !job.final_result)
       throw new Error(
@@ -640,32 +1455,222 @@ export class IngestionJobService {
       );
     return { job_id: job.id, approval: job.approval, finalization: job.final_result };
   }
+  // Always take a fresh membership snapshot. A warm service, a restart and
+  // a cached component all follow the same read path. An unavailable member
+  // is an error, never evidence that the last contradiction disappeared.
+  async currentReviewEvidence(job: IngestionJob) {
+    const p = job.preparation;
+    if (p?.status !== 'review_ready' || isHistoricalIngestionReview(job)) return [];
+    const local = reconciledEngineeringEvidence(p, activePassageReplay(job), true).inventory;
+    if (!local.observations.length) return [];
+    return this.relatedEvidence(local.product);
+  }
+  // Cache derived observations only. Membership, file checksums, job
+  // validity, authority and all decisions are checked afresh on every read.
+  private readonly derived = new Map<string, PublicationInventory[]>();
+  // Exact checksummed versions let a long-lived operator skip expensive
+  // interpretation of unchanged unrelated records. Bound only the small
+  // routing hints. Eviction always falls back to full validation.
+  private readonly routing = new Map<string, { version: string; scope: string }>();
+  private async relatedEvidence(product: ProductScope) {
+    const store = this.dependencies.store;
+    if (!store.listJobIds) throw new Error('Current evidence needs an enumerable job store');
+    const result: PublicationInventory[] = [];
+    const ids = [...(await store.listJobIds())].sort();
+    const versions = new Map<string, string>();
+    const witnessed = new Set<string>();
+    const target = artifactDigest(product);
+    for (const id of ids) {
+      const prior = this.routing.get(id);
+      if (
+        prior &&
+        prior.scope !== target &&
+        store.readVersion &&
+        (await store.readVersion(id)) === prior.version
+      )
+        continue;
+      const { job, version } = await store.loadVersioned(id);
+      // At most 1,024 short routing entries per service, for interactive fleet
+      // reviews. No cached authority, assertion or publication contents.
+      if (this.routing.size >= 1024) this.routing.delete(this.routing.keys().next().value!);
+      this.routing.set(id, { version, scope: artifactDigest(intakeScope(job)) });
+      const p = job.preparation;
+      if (
+        job.intake.manufacturer !== product.manufacturer ||
+        job.intake.product_model !== product.model ||
+        (job.intake.manufacturer_part_number ?? null) !== product.part
+      )
+        continue;
+      versions.set(id, version);
+      if (store.checkMembership) for (const w of publicationWitnesses(job)) witnessed.add(w);
+      const cacheKey = id + ':' + version;
+      const cached = this.derived.get(cacheKey);
+      if (cached) {
+        result.push(...structuredClone(cached));
+        continue;
+      }
+      const local: PublicationInventory[] = [];
+      // Reopening a preparation is not a publisher retraction. Keep the
+      // earlier witness even if a later extraction loses a restriction.
+      for (const entry of [
+        ...(job.source_resolution_recovery_history ?? []),
+        ...(job.preparation_recovery_history ?? []),
+      ]) {
+        if (artifactDigest(productScope(entry.preparation)) === artifactDigest(product))
+          local.push(await currentPublicationInventory(entry.preparation));
+      }
+      if (p && artifactDigest(productScope(p)) === artifactDigest(product)) {
+        const inventory = await currentPublicationInventory(p, activePassageReplay(job));
+        const active = job.authored_draft_imports?.at(-1);
+        if (active && job.authored_fact_reviews?.length) {
+          const disputes = authoredEvidenceDisputes(active, job.authored_fact_reviews);
+          if (disputes.length) inventory.disputes = [...(inventory.disputes ?? []), ...disputes];
+        }
+        local.push(inventory);
+      }
+      result.push(...local);
+      // Bound the worker cache to 8.2 million serialized UTF-16 units
+      // (32 jobs). A tuning budget only. Large records are recomputed.
+      if (JSON.stringify(local).length <= 256_000) {
+        if (this.derived.size >= 32) this.derived.delete(this.derived.keys().next().value!);
+        this.derived.set(cacheKey, structuredClone(local));
+      }
+    }
+    await store.checkMembership?.(product, witnessed);
+    for (const [id, version] of versions)
+      if (
+        (store.readVersion
+          ? await store.readVersion(id)
+          : (await store.loadVersioned(id)).version) !== version
+      )
+        throw new JobStoreConflictError('Related publication changed during reconciliation');
+    if (artifactDigest([...(await store.listJobIds())].sort()) !== artifactDigest(ids))
+      throw new JobStoreConflictError('Publication inventory changed');
+    return result;
+  }
+  async currentEngineeringRecord(input: unknown): Promise<ComponentLibraryRecord> {
+    const checked = validateComponentLibraryRecord(input);
+    if (!checked.ok) throw new Error('Invalid saved component: ' + checked.errors.join(', '));
+    const record = checked.value;
+    const draft = record.engineering_profile?.source_specification;
+    if (!draft?.facts.some((f) => factObservation(f))) return record;
+    const { manufacturer, model, manufacturer_part_number } = draft.product;
+    const inventory = await this.relatedEvidence({
+      manufacturer,
+      model,
+      part: manufacturer_part_number ?? null,
+    });
+    return currentEngineeringRecord(record, inventory);
+  }
+  private async requireUncontested(binding: ApprovedVerification, automatic = false) {
+    const checked = await this.currentEngineeringRecord({
+      ...binding.expected,
+      verification_status: 'unverified',
+    });
+    const conflicts = checked.evidence_reconciliation?.holds.filter((h) => h.fact_id !== undefined);
+    if (conflicts?.length && !automatic)
+      throw new JobStoreConflictError(
+        'The selected evidence is disputed. Reload related publications and review the affected facts again.',
+      );
+    if (conflicts?.length)
+      throw new InterpretationMismatch(
+        conflicts.map((h) => '/engineering_profile/source_specification/facts/' + h.fact_id),
+      );
+  }
   async engineeringVerificationPreview(id: string, canonicalRoot: string) {
     const job = await this.dependencies.store.load(id);
-    return readEngineeringVerificationPreview(canonicalRoot, this.verificationOrigin(job));
+    const preview = await readEngineeringVerificationPreview(
+      canonicalRoot,
+      this.verificationOrigin(job),
+    );
+    if (job.approved_verification) {
+      const binding = await this.replayExpectation(job);
+      assertApprovedInterpretation(binding, preview.record);
+      const prior = job.verification_attempts?.filter((x) => x.status === 'verified').at(-1)?.event;
+      if (
+        prior &&
+        (!preview.current ||
+          (preview.record.engineering_verification_history as { id: string }[]).at(-1)?.id !==
+            prior)
+      )
+        throw new InterpretationMismatch(['/engineering_verification_history']);
+      if (preview.current) {
+        const events = preview.record.engineering_verification_history as {
+          interpretation?: unknown;
+          actor?: { identifier: string };
+        }[];
+        const last = events.at(-1)!;
+        if (
+          this.requiresIndependentPerson(job)
+            ? !last.actor || last.actor.identifier === job.approval?.reviewer_id
+            : !last.interpretation ||
+              artifactDigest(last.interpretation) !== artifactDigest(binding.interpretation)
+        )
+          throw Error('Verification event differs from the approved policy or scope');
+      }
+    }
+    const visuals = visualScope(job, preview.record);
+    const view = await this.currentEngineeringRecord(preview.record);
+    return {
+      ...preview,
+      ...(view.evidence_reconciliation
+        ? { record: { ...preview.record, evidence_reconciliation: view.evidence_reconciliation } }
+        : {}),
+      ...(visuals.length ? { visuals } : {}),
+    };
   }
   async verifyEngineering(
     id: string,
     canonicalRoot: string,
     expectedSnapshot: string,
     operatorLabel: string,
+    inspected?: string[],
   ) {
-    return this.exclusive(id, async () => {
+    const stamps = inspected?.slice();
+    return this.exclusiveReview(id, async () => {
       const job = await this.dependencies.store.load(id);
+      const preview = await readEngineeringVerificationPreview(
+        canonicalRoot,
+        this.verificationOrigin(job),
+      );
+      if (!this.requiresIndependentPerson(job))
+        throw new JobStoreConflictError(
+          'Automatic scope cannot receive a human verification event',
+        );
+      if (job.approved_verification) {
+        if (operatorLabel.trim() === job.approval?.reviewer_id.trim())
+          throw Error('Independent verifier required by policy');
+        await this.requireUncontested(await this.replayExpectation(job));
+      }
+      const items = visualScope(job, preview.record);
+      if (items.length) {
+        if (items.some((i) => i.history.some((h) => h.actor === operatorLabel)))
+          throw Error('Independent visual verification required');
+        await checkVisualPages(job.preparation!, items, stamps);
+      }
       await verifyCanonicalEngineering({
+        ...(items.length ? { inspected_visual_locators: items.map((v) => v.locator!) } : {}),
         root: canonicalRoot,
         origin: this.verificationOrigin(job),
+        approved: job.approved_verification,
         expected_snapshot: expectedSnapshot,
         operator_label: operatorLabel,
         recorded_at: this.timestamp(),
       });
+      if (job.approved_verification) await this.reconcileAdmission(id, canonicalRoot);
       return this.engineeringVerificationPreview(id, canonicalRoot);
     });
   }
   private readonly busy = new Set<string>();
   // This queue reduces same-process contention; durable store CAS is authoritative.
   private readonly decisionTails = new Map<string, Promise<void>>();
-  constructor(private readonly dependencies: IngestionRuntimeDependencies) {}
+  constructor(private readonly dependencies: IngestionRuntimeDependencies) {
+    if (
+      dependencies.verificationPolicy !== undefined &&
+      !['automatic', 'independent-person'].includes(dependencies.verificationPolicy)
+    )
+      throw Error('Invalid verification policy');
+  }
 
   private timestamp(): string {
     return (this.dependencies.now ?? (() => new Date().toISOString()))();
@@ -911,7 +1916,7 @@ export class IngestionJobService {
       try {
         attempt = await captureSourceResolutionCandidate(
           {
-            ...this.dependencies.preparationRequest(job.intake),
+            ...(await this.dependencies.preparationRequest(job.intake)),
             intake: job.intake,
           },
           uri.trim(),
@@ -1103,7 +2108,7 @@ export class IngestionJobService {
       try {
         const reviewedPublisherCatalog = await this.dependencies.loadReviewedPublisherCatalog?.();
         preparation = await (this.dependencies.prepare ?? prepareProductionIngestReview)({
-          ...this.dependencies.preparationRequest(job.intake),
+          ...(await this.dependencies.preparationRequest(job.intake)),
           intake: job.intake,
           ...(reviewedPublisherCatalog
             ? { reviewed_publisher_catalog: reviewedPublisherCatalog }
@@ -1159,6 +2164,9 @@ export class IngestionJobService {
       throw new JobStoreConflictError('Authored admission job version is stale');
     if (job.state !== 'review_ready' || job.approval || job.finalization_request)
       throw Error('Authored admission preview requires an unapproved review-ready job');
+    const current = job.authored_draft_imports?.at(-1);
+    if (current)
+      await this.requireCurrentAttribution(current.supporting_preparations, current.proposal);
     return previewAuthoredAdmission(
       this.authoredAdmissionInput(job, {
         ...request,
@@ -1178,12 +2186,19 @@ export class IngestionJobService {
     const authored =
       authoredSelection === undefined ? undefined : structuredClone(authoredSelection);
     approval = structuredClone(approval);
-    return this.exclusive(id, async () => {
+    return this.exclusiveReview(id, async () => {
       const { job, version } = await this.readVersionedJob(id);
       if (job.state !== 'review_ready' || job.preparation?.status !== 'review_ready')
         throw new Error(`Cannot approve job in state ${job.state}.`);
       const issues = validateProductionApproval(approval);
       if (issues.length) throw new Error(`Invalid production approval: ${issues.join('; ')}`);
+      if (approval.decision === 'approved') {
+        const entry = authored ? job.authored_draft_imports?.at(-1) : undefined;
+        await this.requireCurrentAttribution(
+          entry?.supporting_preparations ?? [job.preparation],
+          entry?.proposal,
+        );
+      }
       if (authored) {
         assertAuthoredAdmissionRequest(authored);
         authored.fact_usage_basis = 'selected-engineering-facts.v1';
@@ -1245,8 +2260,19 @@ export class IngestionJobService {
             completion.required_dispositions.map((requirement) => requirement.proposal_id),
           );
       }
+      const binding =
+        approval.decision === 'approved'
+          ? this.expectation(
+              job,
+              approval,
+              authored,
+              this.dependencies.verificationPolicy ?? 'automatic',
+            )
+          : undefined;
+      if (binding) await this.requireUncontested(binding);
       const updated: IngestionJob = {
         ...job,
+        ...(binding ? { approved_verification: binding } : {}),
         state:
           approval.decision === 'approved'
             ? 'approved'
@@ -1407,6 +2433,7 @@ export class IngestionJobService {
       if (decisionIssues.length) throw new SemanticDecisionError(400, decisionIssues.join('; '));
       const nextDecisions = [...decisions, decision];
       const bridgeInput = {
+        document_extractions: preparation.document_extractions,
         preparation_revision: preparation.preparation_revision,
         intake: preparation.intake,
         captures: preparation.captures,
@@ -1783,13 +2810,18 @@ export class IngestionJobService {
     writeRequest: Omit<CanonicalWriteRequest, 'promotion'>,
     catalogContext?: PromotionCatalogContext,
   ): Promise<IngestionJob> {
-    return this.exclusive(id, async () => {
+    return this.exclusiveReview(id, async () => {
       const { job, version } = await this.readVersionedJob(id);
       if (job.state !== 'approved' || job.preparation?.status !== 'review_ready' || !job.approval)
         throw new Error(`Cannot finalize job in state ${job.state}.`);
       // Reconstruct and validate before consuming the one-shot finalization. The
       // approval's old CAS was checked when it was saved. The new CAS below
       // protects finalization and the proposal/history snapshots still bind replay.
+      const entry = job.authored_admission ? job.authored_draft_imports?.at(-1) : undefined;
+      await this.requireCurrentAttribution(
+        entry?.supporting_preparations ?? [job.preparation],
+        entry?.proposal,
+      );
       const authored = job.authored_admission
         ? promoteAuthoredAdmission(
             this.authoredAdmissionInput(job, job.authored_admission),
@@ -1807,49 +2839,121 @@ export class IngestionJobService {
           ...(catalogContext === undefined ? {} : { catalog_context: catalogContext }),
         }),
       ) as FinalizationRequest;
+      if (job.approved_verification)
+        await this.requireUncontested(await this.replayExpectation(job));
       const finalizingJob: IngestionJob = {
         ...job,
         state: 'finalizing',
         finalization_request,
+        ...(job.approved_verification &&
+        finalization_request.write_request.write === true &&
+        !this.dependencies.finalize
+          ? { admission_ticket: randomUUID() }
+          : {}),
         updated_at: this.timestamp(),
       };
       const finalizingVersion = await this.dependencies.store.save(finalizingJob, version);
-      let final_result: ProductionIngestFinalizeResult;
-      try {
-        final_result = authored
-          ? {
-              promotion: authored,
-              write_result: await writeProductionPromotion(
-                authored,
-                finalization_request.write_request,
-              ),
-            }
-          : await (this.dependencies.finalize ?? finalizeProductionIngest)(
-              job.preparation as ReviewReadyProductionIngest,
-              job.approval,
-              finalization_request.write_request,
-              finalization_request.catalog_context,
-            );
-      } catch (error) {
-        const updated: IngestionJob = {
-          ...finalizingJob,
-          state: 'finalization_failed',
-          finalization_request,
-          updated_at: this.timestamp(),
-          error: { operation: 'finalize', message: String(error) },
-        };
-        await this.dependencies.store.save(updated, finalizingVersion);
-        return updated;
+      return this.finishAdmission(finalizingJob, finalizingVersion, authored);
+    });
+  }
+  // Recovery accepts no replacement scope, identity, destination or new
+  // authority. Only a previously authorized create or its receipt is replayed.
+  async recoverAdmission(id: string, root: string): Promise<IngestionJob> {
+    return this.exclusiveReview(id, async () => {
+      const { job, version } = await this.readVersionedJob(id);
+      const req = job.finalization_request;
+      if (
+        !job.approved_verification ||
+        !req ||
+        !req.write_request.write ||
+        req.write_request.overwrite ||
+        resolve(root) !== resolve(req.write_request.destinationRoot)
+      )
+        throw new JobStoreConflictError('No matching authorized write to recover');
+      if (job.state === 'finalized' && job.final_result?.write_result.status === 'written') {
+        return this.reconcileAdmission(id, root);
       }
+      if (
+        !job.admission_ticket ||
+        !job.approval ||
+        !(
+          ['finalizing', 'finalization_failed'].includes(job.state) ||
+          (job.state === 'finalized' &&
+            job.final_result?.write_result.issues.some((x) => x.code === 'write_failed'))
+        )
+      )
+        throw new JobStoreConflictError('No interrupted admission to recover');
+      await this.requireUncontested(await this.replayExpectation(job));
+      const authored = job.authored_admission
+        ? promoteAuthoredAdmission(
+            this.authoredAdmissionInput(job, job.authored_admission),
+            job.approval,
+            req.catalog_context,
+          )
+        : undefined;
+      const retry: IngestionJob = {
+        ...job,
+        state: 'finalizing',
+        error: undefined,
+        final_result: undefined,
+        updated_at: this.timestamp(),
+      };
+      const locked = await this.dependencies.store.save(retry, version);
+      return this.finishAdmission(retry, locked, authored);
+    });
+  }
+  private async finishAdmission(
+    finalizingJob: IngestionJob,
+    finalizingVersion: string,
+    authored: ReturnType<typeof promoteAuthoredAdmission> | undefined,
+  ) {
+    const job = finalizingJob,
+      finalization_request = job.finalization_request!;
+    let final_result: ProductionIngestFinalizeResult;
+    try {
+      final_result = authored
+        ? {
+            promotion: authored,
+            write_result: await writeProductionPromotion(
+              authored,
+              finalization_request.write_request,
+              finalizingJob.admission_ticket,
+            ),
+          }
+        : await (this.dependencies.finalize ?? finalizeProductionIngest)(
+            job.preparation as ReviewReadyProductionIngest,
+            job.approval!,
+            finalization_request.write_request,
+            finalization_request.catalog_context,
+            ...(this.dependencies.finalize || !finalizingJob.admission_ticket
+              ? []
+              : ([finalizingJob.admission_ticket] as const)),
+          );
+    } catch (error) {
       const updated: IngestionJob = {
         ...finalizingJob,
-        state: 'finalized',
+        state: 'finalization_failed',
         finalization_request,
-        final_result,
         updated_at: this.timestamp(),
+        error: { operation: 'finalize', message: String(error) },
       };
       await this.dependencies.store.save(updated, finalizingVersion);
       return updated;
-    });
+    }
+    const updated: IngestionJob = {
+      ...finalizingJob,
+      state: 'finalized',
+      finalization_request,
+      final_result,
+      updated_at: this.timestamp(),
+    };
+    await this.dependencies.store.save(updated, finalizingVersion);
+    if (updated.approved_verification && final_result.write_result.status === 'written') {
+      return this.reconcileAdmission(
+        updated.id,
+        finalization_request.write_request.destinationRoot,
+      );
+    }
+    return updated;
   }
 }

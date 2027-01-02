@@ -8,6 +8,10 @@ import type {
   SystemOption,
   PairwiseComparison,
 } from './recommendation-contracts.js';
+import {
+  recordedFunctionalAdmission,
+  type FunctionalDutyAdmission,
+} from './functional-engineering-evaluation.js';
 import { assertRecommendationSchema } from './recommendation-validation.js';
 import { validateSelectionForHandoff } from './product-selection.js';
 import { assertExactDemandSchedules } from './product-selection-handoff.js';
@@ -41,6 +45,9 @@ export const RECOMMENDATION_ENGINE_REVISION = 'recommendation/1.3.1' as const;
 const COINCIDENT_DC_RECOMMENDATION_REVISION = 'recommendation/1.4.0' as const;
 const PUBLISHED_RATING_RECOMMENDATION_REVISION = 'recommendation/1.5.0' as const;
 const TERMINAL_RATING_RECOMMENDATION_REVISION = 'recommendation/1.6.0' as const;
+
+const recordedDutyAdmission = (result: RecommendationResult): FunctionalDutyAdmission =>
+  recordedFunctionalAdmission(result.options.map(({ passport }) => passport.input));
 const freeze = (value: unknown): void => {
   if (value && typeof value === 'object') {
     Object.values(value).forEach(freeze);
@@ -83,6 +90,7 @@ export const evaluateRecommendation = (
   currentCoincidentDc = reconstruction !== exactOperatingSnapshot,
   currentRatingApplicability = reconstruction !== exactOperatingSnapshot,
   currentTerminalRatings = reconstruction !== exactOperatingSnapshot,
+  currentRatingDuty: FunctionalDutyAdmission = reconstruction !== exactOperatingSnapshot,
 ): RecommendationResult => {
   assertRecommendationSchema(input, 'input');
   assertRecommendationSchema(policy, 'policy');
@@ -111,6 +119,8 @@ export const evaluateRecommendation = (
           s.handoff.fitted_wiring?.route_refinement,
           s.handoff.fitted_wiring?.proposed_installation,
           s.handoff.fitted_wiring?.installed_circuits,
+          s.handoff.fitted_wiring?.connection_requirement_basis,
+          s.handoff.fitted_wiring?.connection_requirements,
           s.handoff.fitted_wiring?.connection_verifications,
           s.handoff.fitted_wiring?.pv_voltage_bases,
           s.handoff.fitted_wiring?.battery_bases,
@@ -266,6 +276,7 @@ export const evaluateRecommendation = (
         currentCoincidentDc,
         currentRatingApplicability,
         currentTerminalRatings,
+        currentRatingDuty,
       );
       const facts = deriveTradeoffFacts(exact.id, source, choice, normalized.context, criteria);
       const missing = criteria
@@ -380,7 +391,9 @@ export const evaluateRecommendation = (
           handoff.installed_operating?.uses.some(({ monitoring }) => monitoring !== undefined),
         )) ||
       options.some(
-        ({ passport }) => passport.input.architecture.power_topology.terminal_rating_basis,
+        ({ passport }) =>
+          passport.input.architecture.power_topology.terminal_rating_basis ||
+          passport.input.architecture.power_topology.published_domain_basis,
       )
         ? TERMINAL_RATING_RECOMMENDATION_REVISION
         : options.some(
@@ -460,6 +473,7 @@ const reconstruct = (value: unknown): RecommendationResult => {
     revision === PUBLISHED_RATING_RECOMMENDATION_REVISION ||
       revision === TERMINAL_RATING_RECOMMENDATION_REVISION,
     revision === TERMINAL_RATING_RECOMMENDATION_REVISION,
+    recordedDutyAdmission(result),
   );
   if (serializePassportValue(reproduced) !== serializePassportValue(result))
     throw new TypeError('Recommendation does not reproduce from exact authoritative inputs.');
@@ -491,8 +505,11 @@ export const replayRecommendation = (
     result.engine_revision === PUBLISHED_RATING_RECOMMENDATION_REVISION ||
       result.engine_revision === TERMINAL_RATING_RECOMMENDATION_REVISION,
     result.engine_revision === TERMINAL_RATING_RECOMMENDATION_REVISION,
+    recordedDutyAdmission(result),
   );
   if (live.input_digest !== result.input_digest || live.policy_digest !== result.policy_digest)
     throw new TypeError('Recommendation replay selection/choice/profile/context/policy changed.');
   return reconstruct(result);
 };
+
+export * from './proposed-design.js';

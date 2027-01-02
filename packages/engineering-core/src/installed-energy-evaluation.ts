@@ -651,16 +651,18 @@ export const evaluateInstalledBatteryBanks = (
     }
     // Nominal bank arithmetic uses the proven pure permission. Installed
     // routing, member identity, matching and sharing keep their own gates.
+    // After assembly permission succeeds, an absent axis bound can only
+    // describe the one native member. Use it for this arithmetic alone.
     const series = governed
       ? assembly === 'satisfied'
-        ? { min: 1, max: governed.max_series }
+        ? { min: 1, max: governed.max_series ?? 1 }
         : undefined
       : pure?.status === 'satisfied'
         ? pure.series
         : legacySeries;
     const parallel = governed
       ? assembly === 'satisfied'
-        ? { min: 1, max: governed.max_parallel }
+        ? { min: 1, max: governed.max_parallel ?? 1 }
         : undefined
       : pure?.status === 'satisfied'
         ? pure.parallel

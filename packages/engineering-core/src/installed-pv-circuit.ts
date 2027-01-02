@@ -239,6 +239,8 @@ export function evaluateInstalledPvCircuit(
     );
   const physicalInventory = [];
   for (const s of array.strings) {
+    if (!s.terminal_id || !s.tracker_id)
+      throw Error('Installed circuit requires a specific controller terminal and tracker');
     const members = scenario.module_instances[s.id]!;
     const expected = [
       pair(

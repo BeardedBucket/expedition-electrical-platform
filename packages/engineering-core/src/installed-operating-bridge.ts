@@ -8,6 +8,7 @@ import {
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import { evaluateInstalledSystem } from './whole-system-evaluator.js';
+import { recordedFunctionalAdmission } from './functional-engineering-evaluation.js';
 import Ajv2020 from 'ajv/dist/2020.js';
 import scenarioSchema from '../../../data/schemas/installed-operating-scenario.schema.json' with { type: 'json' };
 import { verifiedPublishedBatteryTemperature } from './battery-operating-evidence.js';
@@ -673,6 +674,7 @@ function evaluateOperatingVersion(
   legacy = false,
   currentMonitoringRatings = !legacy,
   currentTerminalRatings = true,
+  currentRatingDuty: import('./functional-engineering-evaluation.js').FunctionalDutyAdmission = true,
 ) {
   const binding = bindOperatingVersion(input, catalog, scenario, legacy, currentMonitoringRatings);
   const content = {
@@ -693,6 +695,7 @@ function evaluateOperatingVersion(
       undefined,
       undefined,
       currentTerminalRatings,
+      currentRatingDuty,
     ),
   };
   return { ...content, digest: passportDigest(content) };
@@ -724,7 +727,9 @@ export function replayInstalledOperating(raw: unknown) {
     r.binding.scenario,
     r.version === 'installed-operating-evaluation.v1',
     r.version === 'installed-operating-evaluation.v4',
-    r.passport.input.architecture.power_topology.terminal_rating_basis !== undefined,
+    r.passport.input.architecture.power_topology.terminal_rating_basis !== undefined ||
+      r.passport.input.architecture.power_topology.published_domain_basis !== undefined,
+    recordedFunctionalAdmission([r.passport.input]),
   );
   if (serializePassportValue(reconstructed) !== serializePassportValue(raw))
     throw new Error('Operating evaluation differs from exact replay');

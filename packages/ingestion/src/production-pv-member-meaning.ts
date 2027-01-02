@@ -4,6 +4,7 @@ import type {
   PvQuantity,
 } from '@expedition/engineering-core/engineering-profile';
 import type { QualifiedFactArtifact } from './production-contracts.js';
+import { PDF_PV_SCOPE } from './pdf-module-schedule.js';
 
 export const PV_LIMITS_COMPOSITION_REVISION = 'production-pv-profile.v2';
 export const PV_PHYSICAL_COMPOSITION_REVISION = 'production-pv-physical-limits.v1';
@@ -225,7 +226,16 @@ export function readPvSupplement(
     return { key, observation: { key, supplement: 'uncertainty', quantity, value } };
   }
 
-  const [valueText, ...qualifiers] = raw.split(/\s*;\s*|\s*\((?=valid)/i);
+  // Only a source-owned temperature-coefficient table can disambiguate
+  // the compact "(%/C)" unit. Celsius and kelvin differences have the
+  // same magnitude. Do not infer a reference point or a validity domain.
+  const thermallyScoped =
+    fact.qualifier_version === PDF_PV_SCOPE &&
+    conditions.some((c) => /^thermal characteristics$/i.test(c));
+  const coefficientText = thermallyScoped
+    ? raw.replace(/^([+-]?)\s*(\d+(?:\.\d+)?)\s*\(%\/C\)$/i, '$1$2 %/°C')
+    : raw;
+  const [valueText, ...qualifiers] = coefficientText.split(/\s*;\s*|\s*\((?=valid)/i);
   const valueMatch = coefficientValue.exec(valueText.trim());
   const sourceUnit = valueMatch?.[2].toLowerCase();
   const expectedAbsolute =

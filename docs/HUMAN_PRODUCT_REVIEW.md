@@ -7,30 +7,24 @@ can inspect rule identity and raw source evidence without assigning an engineeri
 target. No candidate projection or product approval follows. See
 [the workload policy](INGESTION_CONTEXT_WORKLOAD.md).
 
-## Explicit engineering verification after canonical write
+## One approval and a separate content check
 
-Semantic review, product approval, and finalization do not verify a product.
-After a successful approved canonical write, the separate engineering-verification
-panel loads the exact current record and requires an operator label and explicit
-acknowledgement before the service binds verification to that snapshot. Labels
-are unauthenticated audit text under the existing trusted-local operator policy.
-The service owns time, record, and durable promotion origin. Its path is the exact
-recorded successful write destination, validated against the configured canonical
-root and component identity; a changed root with a same-ID file is rejected.
-Status alone does not establish verification authority without a valid current
-content-bound event. Ordinary amendments cannot edit the verification history.
-Stale content
-or history requires reloading and reconfirming intent. A changed canonical record
-retains history but loses authority until a new explicit verification action;
-verification does not fill missing fields. See [the lifecycle and recovery
-contract](INGESTION_ARCHITECTURE_REPAIR.md). The original 20-product pressure batch
-has not crossed any approval, write, or verification boundary.
+Review the manufacturer evidence and individual findings. Correct, reject or hold disputed items. Inspect original pages for visual readings. Explicitly approve only the selected interpretation and scope once. Confirm the create-only write separately when authorized. The operator may hold all required review and admission permissions. A machine cannot supply the human judgment.
+
+For a reviewed draft, save the individual judgments under Authored facts. In Reviewable fields, use Preview reviewed product. Inspect the selected and withheld rows, exact proposed record and evidence. Explain each remaining open check if accepting a narrower scope. Preview those holds before explicitly approving. To change a source judgment return to Authored facts. An existing canonical identity requires its own comparison and separate amendment authority. If a save response is lost, reload the job before taking another action.
+
+The admission receipt retains the unverified proposal. The service independently reloads it and the canonical file and checks the meaning against the pre-write approval. Read the latest result and its history under Approved scope and verification. A recorded success describes the exact content and selection at that check. A changed record has no inherited authority. The software check never fills a missing condition or certifies a design.
+
+For technical interruption, resolve the local storage, source availability or lock problem. Resume the existing admission. Recovery cannot accept new fields, authorization or destinations. Investigate any differing paths against the original review. Restore demonstrably exact content through authorized recovery. For a real change, review the affected interpretations and explicitly approve the new scope. Do not endorse a damaged copy or repeat consent solely to recover a receipt.
+
+The separate person form applies to explicit stricter policy and historical jobs. A different authorized person must then inspect the current content and applicable originals. See [the lifecycle and recovery contract](INGESTION_ARCHITECTURE_REPAIR.md). The original pressure batch remains outside this exercise.
+
 
 ## Contract audit
 
 `ProductionApproval` requires an ID, schema/artifact kind, reviewer string, timestamp,
 decision, exact review-package reference, review-package snapshot and semantic snapshot.
-The reviewer string represents an operator-entered label; there is no authentication.
+The operator service binds the reviewer to its trusted principal. A label in a request cannot supply authority.
 `reviewed_decisions` optionally records human rationale as strings.
 
 `validateProductionApproval` accepts rejected/deferred decisions without promotion
@@ -275,3 +269,21 @@ Three correction passes addressed test fixture assumptions/typing, blocked-resul
 setup and compiled-server schema access. No shared ingestion/runtime authority, extraction,
 qualification, canonical schema or source-resolution behavior was changed. Protected local
 archive and Ekrano YAML were preserved; the protected YAML was not read or used.
+
+## Reviewing a visual proposal
+
+Open the original pages in the prepared review. Inspect the indicated model and row, adjacent alternatives, axis units, curve legend, measurement point and all related restrictions. Use Hide regions to see unobstructed pixels. With focus on the page, use Page Up and Page Down, plus and minus, and zero to fit. Check the full document even when the highlighted box seems convincing. A page-open indicator alone does not establish inspection.
+
+Choose an action explicitly. Confirm the original reading, correct its value, unit or conditions, reject the assignment, or choose Unable to determine. You may add clarification or a question. A wrong region or subject requires a new nomination. Record fully reviewed corrections before preparing the draft. Preserve previous readings. If the source changes after drafting, withhold the affected fact and prepare a new review under the current evidence. Never convert an illustration to an installation, an optional fuse to mandatory protection, or an interpolation into an exact rating.
+
+Select only supported uses in the ordinary draft. Product approval and admission remain separate. Software reopens the original pages and checks the reviewed rendering and exact admitted meaning. Under independent-person policy the additional reviewer must also inspect those pages. Leave verification pending when the evidence or its resolution is insufficient.
+
+## Partial selection at document scale
+
+Each missing requirement starts unacknowledged. Use the individual checkbox only if its explanation accurately describes why the check must stay open. Otherwise supply your own reason. The preview displays the recorded reason. Neither action establishes the fact or grants consent. For a source reading the corrected fields, selected rejection or explicit inability to determine are recorded with the original. Clarification is optional. A separate policy exception or technical rationale retains its own requirements.
+
+For example a rated charging current can support the nameplate comparison. Regulated power also needs applicable delivery current and operating voltage. An adjustment range can support a setting check without promising available output. The receiving battery has separate acceptance limits. Leave each unsatisfied comparison visible. A publication finding without a supported quantity stays a review question.
+
+## Competing publication evidence
+
+Read the withheld rating above the selection controls. Check the model, operating point, quoted passages, source locations and any missing correction. A competing reading can come from another job. Leave it unresolved if the applicable revision or restriction cannot be established. Keep independent supported choices in scope. If the evidence changes during selection, reload the job and inspect the current issue. A storage verification receipt preserves what was approved. It cannot decide a later technical dispute.

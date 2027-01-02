@@ -53,6 +53,7 @@ export * from './engineering-property-meaning.js';
 export {
   authoredProtectionPropertyId,
   projectProtectionTopology,
+  proposedProtection,
   protectionPublicationObservations,
 } from './authored-protection.js';
 export * from './charging-control.js';
@@ -90,3 +91,4 @@ export {
 } from './protective-device-time-current.js';
 export type { InstalledReturnLink } from './installed-return-path.js';
 export { protectionEnvironmentBasis } from './published-rating-applicability.js';
+export * from './applicability.js';

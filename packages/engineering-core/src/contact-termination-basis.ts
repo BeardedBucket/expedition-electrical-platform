@@ -1,3 +1,4 @@
+import { hasContactRatingBasis } from './conditional-engineering.js';
 import type { ConditionalEngineering, InstalledContactBasis } from './conditional-engineering.js';
 import type { installedContactTerminations } from './fitted-route-evidence.js';
 import { awgOrder } from './fitted-route-evidence.js';
@@ -77,6 +78,7 @@ export function reconcileContactTerminations(
         !inconsistent &&
         !incompatibility &&
         compatibilityKnown &&
+        hasContactRatingBasis(rule) &&
         total === rule.conductors_per_terminal &&
         point.wires.every((row) => row.awg === rule.wire_awg) &&
         point.wires.every(

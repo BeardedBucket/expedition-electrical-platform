@@ -5,6 +5,29 @@ import type {
 import { artifactDigest } from './production-contracts.js';
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
 import { OPERATING_ROW_INTERPRETER } from './publication-ratings.js';
+import { preparedAcNeutralBond } from './production-ac-bond-evidence.js';
+
+export const authoredScopeBasis = 'review-scope-continuity.v2';
+export type AuthoredScopeBasis = 'review-scope-continuity.v1' | typeof authoredScopeBasis;
+
+const assertionScope = (fact: SourceGroundedFact) =>
+  artifactDigest({
+    quantity: fact.quantity,
+    basis: fact.basis,
+    mode: fact.mode,
+    direction: fact.direction,
+    domain: fact.electrical_domain,
+    normalized: fact.normalized,
+    ...(fact.scope ? { scope: fact.scope } : {}),
+    conditions: [...fact.conditions].sort((a, b) => a.key.localeCompare(b.key)),
+    unresolved: [...fact.unresolved_conditions].sort(),
+  });
+
+const namedPorts = (draft: SourceGroundedDraft, factId: string) =>
+  (draft.ports ?? [])
+    .filter((port) => port.source_fact_ids.includes(factId))
+    .map((port) => port.id)
+    .sort();
 
 export interface AuthoredSourceCoverage {
   inventory_digest: string;
@@ -22,6 +45,7 @@ export interface AuthoredSourceCoverage {
 export function authoredSourceInventory(
   preparations: readonly ProductionIngestWorkflowResult[],
   earlierDrafts: readonly SourceGroundedDraft[] = [],
+  scopeBasis?: AuthoredScopeBasis,
 ) {
   const assertions = new Map<string, AuthoredInventoryAssertion>();
   const editions = new Map<string, AuthoredInventoryEdition>();
@@ -91,6 +115,40 @@ export function authoredSourceInventory(
         });
       }
     }
+    if (scopeBasis)
+      for (const { source, facts } of preparedAcNeutralBond(prepared)) {
+        const edition = [...editions.values()].find(
+          ({ digest, uri, retrieved_at }) =>
+            digest === source.content_digest &&
+            uri === source.url &&
+            retrieved_at === source.retrieved_at,
+        );
+        if (!edition) continue;
+        for (const fact of facts) {
+          const scope = assertionScope(fact);
+          const assertion = artifactDigest({
+            capture: edition.capture,
+            locator: fact.locator,
+            scope,
+          });
+          assertions.set(assertion, {
+            assertion,
+            capture: edition.capture,
+            capture_digest: edition.digest,
+            locators: [fact.locator],
+            applicability: {
+              kind: 'exact_product',
+              value: source.model,
+              reason:
+                'Retained model cover and mode-specific publication statement require review.',
+            },
+            label: fact.quantity,
+            raw_value: fact.original.source_literal ?? fact.original.value,
+            proposals: [],
+            scope,
+          });
+        }
+      }
   }
   for (const draft of earlierDrafts) {
     for (const fact of draft.facts) {
@@ -125,6 +183,13 @@ export function authoredSourceInventory(
         raw_value: fact.original.value,
         proposals: [],
         prior_quantity: fact.quantity,
+        ...(scopeBasis ? { scope: assertionScope(fact) } : {}),
+        ...(scopeBasis === authoredScopeBasis
+          ? {
+              prior_document_revision: source.document_revision,
+              prior_port_ids: namedPorts(draft, fact.id),
+            }
+          : {}),
       });
     }
   }
@@ -155,6 +220,9 @@ export interface AuthoredInventoryAssertion {
   raw_value: ProductionIngestWorkflowResult['qualified_facts'][number]['metadata']['raw_value'];
   proposals: string[];
   prior_quantity?: string;
+  prior_document_revision?: string | null;
+  prior_port_ids?: string[];
+  scope?: string;
   operating_choices?: { unit: 'V' | 'Hz'; members: readonly number[] };
 }
 
@@ -219,16 +287,27 @@ export function reconcileAuthoredSourceInventory(
   const dispositions = new Map(coverage?.dispositions.map((entry) => [entry.assertion, entry]));
   const sources = new Map(draft.sources.map((entry) => [entry.id, entry]));
   const roleIds = new Set(draft.product.role_proposal?.source_fact_ids);
+  const scopes = inventory.assertions.some(({ scope }) => scope !== undefined)
+    ? new Map(draft.facts.map((fact) => [fact.id, assertionScope(fact)]))
+    : undefined;
   const rows = inventory.assertions.map((assertion) => {
     const edition = inventory.editions.find((entry) => entry.capture === assertion.capture)!;
     const matchingFacts = draft.facts.filter((fact) => {
       const source = sources.get(fact.source_id);
+      // Alternate captures can reconcile an earlier typed assertion only when
+      // the bytes, edition label, exact locator, wording and named scope agree.
+      // A port alias with different names needs its own review disposition.
+      const captureScope =
+        assertion.prior_document_revision === undefined
+          ? source?.url === edition.uri && source.retrieved_at === edition.retrieved_at
+          : source?.document_revision === assertion.prior_document_revision &&
+            JSON.stringify(assertion.prior_port_ids) === JSON.stringify(namedPorts(draft, fact.id));
       return (
         !roleIds.has(fact.id) &&
         source?.content_digest === edition.digest &&
-        source.url === edition.uri &&
-        source.retrieved_at === edition.retrieved_at &&
+        captureScope &&
         linksOperatingChoice(assertion, fact) &&
+        (assertion.scope === undefined || assertion.scope === scopes?.get(fact.id)) &&
         (assertion.prior_quantity === undefined || assertion.prior_quantity === fact.quantity) &&
         [
           fact.original.source_literal,

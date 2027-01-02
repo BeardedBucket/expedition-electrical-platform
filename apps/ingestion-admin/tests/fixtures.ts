@@ -1,3 +1,4 @@
+import { fictionalDistribution } from '../../../packages/ingestion/tests/fixtures/distribution-review.js';
 import { createHash } from 'node:crypto';
 import {
   prepareProductionIngestReview,
@@ -53,7 +54,7 @@ export const intake: ProductIntake = {
   id: 'intake.test',
   ...input,
 };
-export const profile: ManufacturerAcquisitionProfile = {
+export const profile: ManufacturerAcquisitionProfile = fictionalDistribution({
   schema_version: '1.2',
   id: 'example.admin.reviewed',
   profile_status: 'reviewed',
@@ -86,7 +87,7 @@ export const profile: ManufacturerAcquisitionProfile = {
     source_artifact: 'synthetic admin test fixture',
     observed_source_content_hash: `sha256:${'a'.repeat(64)}`,
   },
-};
+});
 export function fixtureAdapter(
   withCandidate: boolean | 'qualified' | 'mixed' | 'semantic' | 'provenance' = true,
   failedCapture = false,
@@ -151,8 +152,10 @@ export function fixtureService(
   withCandidate: boolean | 'qualified' | 'mixed' | 'semantic' | 'provenance' = true,
   failedCapture = false,
   preparationRevision?: Parameters<typeof prepareProductionIngestReview>[0]['preparation_revision'],
+  verificationPolicy: 'automatic' | 'independent-person' = 'automatic',
 ) {
   return new IngestionJobService({
+    verificationPolicy,
     store: new FileIngestionJobStore(root),
     preparationRequest: () => ({
       adapter: fixtureAdapter(withCandidate, failedCapture),

@@ -1,11 +1,15 @@
 // @vitest-environment node
+import { listenForOperatorTest } from './fetchable-loopback.js';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { parse, stringify } from 'yaml';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   canonicalEngineeringDigest,
+  canonicalEngineeringContent,
+  consumerInterpretationDigest,
+  canonicalLineageDigest,
   hasCurrentCanonicalVerification,
   canonicalVerificationHistoryValid,
   canonicalVerificationEventId,
@@ -15,6 +19,8 @@ import { fixtureService, intake, maintenanceFixture } from './fixtures.js';
 import { constructApproval } from '../server/product-review.js';
 import { createOperatorApi } from '../server/api.js';
 import {
+  FileIngestionJobStore,
+  type IngestionJob,
   IngestionBatchService,
   FileIngestionBatchStore,
   productReviewLifecycleSnapshot,
@@ -35,12 +41,15 @@ afterEach(async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
-const promoted = async (write = true) => {
+const promoted = async (
+  write = true,
+  policy: 'automatic' | 'independent-person' = 'independent-person',
+) => {
   const root = await mkdtemp(join(tmpdir(), 'verification-synthetic-'));
   roots.push(root);
   const canonical = join(root, 'canonical');
   await mkdir(canonical);
-  const service = fixtureService(join(root, 'jobs'));
+  const service = fixtureService(join(root, 'jobs'), true, false, undefined, policy);
   const created = await service.createJob(intake);
   const prepared = await service.prepareJob(created.id);
   if (prepared.preparation?.status !== 'review_ready')
@@ -63,6 +72,122 @@ const promoted = async (write = true) => {
   const path = job.final_result?.write_result.path;
   return { root, canonical, service, id: created.id, path: path!, job };
 };
+describe('single consent recovery', () => {
+  it.each(['admitted', 'verified', 'collision'])(
+    'reopens a job after interruption at %s',
+    async (point) => {
+      const save = FileIngestionJobStore.prototype.save;
+      let interrupted: IngestionJob | undefined;
+      const fault = vi
+        .spyOn(FileIngestionJobStore.prototype, 'save')
+        .mockImplementation(async function (this: FileIngestionJobStore, job, version) {
+          if (
+            !interrupted &&
+            job.final_result?.write_result.status === 'written' &&
+            (point !== 'verified' || job.verification_attempts?.length)
+          ) {
+            interrupted = job;
+            throw Error('Interrupted before receipt');
+          }
+          return save.call(this, job, version);
+        });
+      try {
+        await expect(promoted(true, 'automatic')).rejects.toThrow('Interrupted before receipt');
+      } finally {
+        fault.mockRestore();
+      }
+      const root = roots.at(-1)!,
+        canonical = join(root, 'canonical'),
+        reopened = fixtureService(join(root, 'jobs'));
+      const { id, approval, final_result } = interrupted!,
+        path = final_result!.write_result.path!;
+      const before = await readFile(path);
+      if (point === 'collision') {
+        // Another writer owns this leaf, even with identical bytes.
+        await rm(path);
+        await writeFile(path, before, { flag: 'wx' });
+      }
+      const result = await reopened.recoverAdmission(id, canonical);
+      expect(result.approval).toEqual(approval);
+      if (point === 'collision') {
+        expect(result.final_result?.write_result.collision).toBe(true);
+        expect(result.verification_attempts).toBeUndefined();
+        expect(await readFile(path)).toEqual(before);
+        return;
+      }
+      expect(result.verification_attempts).toMatchObject([{ status: 'verified' }]);
+      expect(await reopened.recoverAdmission(id, canonical)).toEqual(result);
+      const preview = await reopened.engineeringVerificationPreview(id, canonical);
+      expect(preview.current).toBe(true);
+      expect(preview.record.engineering_verification_history).toHaveLength(1);
+      if (point === 'verified') expect(await readFile(path)).toEqual(before);
+      await expect(
+        reopened.verifyEngineering(id, canonical, preview.snapshot, 'No human needed'),
+      ).rejects.toThrow(/automatic scope/i);
+    },
+  );
+  it('replays the approved selection against coherent rewritten hashes, missing history and a technical outage', async () => {
+    const f = await promoted(true, 'automatic');
+    const bytes = await readFile(f.path);
+    const original = parse(bytes.toString());
+    const amended = { ...original, weight_kg: original.weight_kg === 7 ? 8 : 7 };
+    const event = amended.engineering_verification_history[0];
+    event.content_snapshot = canonicalEngineeringContent(amended);
+    event.content_digest = canonicalEngineeringDigest(amended);
+    event.lineage_digest = canonicalLineageDigest(amended);
+    event.interpretation.approved_digest = event.content_digest;
+    event.interpretation.consumer_digest = consumerInterpretationDigest(amended);
+    delete event.id;
+    event.id = canonicalVerificationEventId(event);
+    expect(hasCurrentCanonicalVerification(amended)).toBe(false);
+    // Even an editor replacing BOTH on-disk copies cannot rewrite the job.
+    event.approved_content = structuredClone(event.content_snapshot);
+    delete event.id;
+    event.id = canonicalVerificationEventId(event);
+    expect(hasCurrentCanonicalVerification(amended)).toBe(false);
+    const replay = async () =>
+      (await f.service.recoverAdmission(f.id, f.canonical)).verification_attempts!.at(-1);
+    await writeFile(f.path, stringify(amended));
+    await expect(f.service.engineeringVerificationPreview(f.id, f.canonical)).rejects.toThrow();
+    expect(await replay()).toMatchObject({
+      status: 'content_mismatch',
+      differences: ['/weight_kg'],
+    });
+    await writeFile(f.path, stringify(f.job.final_result!.write_result.proposal));
+    expect(await replay()).toMatchObject({
+      status: 'content_mismatch',
+      differences: ['/engineering_verification_history'],
+    });
+    await rm(f.path);
+    expect(await replay()).toMatchObject({ status: 'technical_hold' });
+    await writeFile(f.path, bytes, { flag: 'wx' });
+    expect(await replay()).toEqual(
+      expect.objectContaining({ status: 'verified', event: f.job.verification_attempts![0].event }),
+    );
+    expect((await f.service.getJob(f.id)).approval).toEqual(f.job.approval);
+    const store = new FileIngestionJobStore(join(f.root, 'jobs'));
+    const { job, version } = await store.loadVersioned(f.id);
+    await expect(
+      store.save(
+        {
+          ...job,
+          approved_verification: { ...job.approved_verification!, policy: 'independent-person' },
+        },
+        version,
+      ),
+    ).rejects.toThrow();
+  });
+  it('retains the policy on restart and rejects self verification', async () => {
+    const f = await promoted();
+    const reopened = fixtureService(join(f.root, 'jobs'));
+    const preview = await reopened.engineeringVerificationPreview(f.id, f.canonical);
+    expect(f.job.verification_attempts).toMatchObject([{ status: 'independent_person_required' }]);
+    await expect(
+      reopened.verifyEngineering(f.id, f.canonical, preview.snapshot, 'Approval label'),
+    ).rejects.toThrow(/independent verifier/i);
+    expect((await reopened.engineeringVerificationPreview(f.id, f.canonical)).current).toBe(false);
+  });
+});
 describe('separate trusted local engineering verification', () => {
   it('rejects canonical root drift even when another root contains the same-ID file', async () => {
     const f = await promoted(),
@@ -165,7 +290,7 @@ describe('separate trusted local engineering verification', () => {
     ).rejects.toThrow(/stale/);
     expect(await readFile(f.path, 'utf8')).toBe(bytes);
   });
-  it('keeps historical events after a content edit and requires a fresh explicit re-verification', async () => {
+  it('keeps historical events and rejects an unapproved edit even from a second verifier', async () => {
     const f = await promoted(),
       preview = await f.service.engineeringVerificationPreview(f.id, f.canonical);
     const verified = await f.service.verifyEngineering(
@@ -178,25 +303,26 @@ describe('separate trusted local engineering verification', () => {
     await writeFile(f.path, stringify(record));
     expect(canonicalVerificationHistoryValid(record)).toBe(true);
     expect(hasCurrentCanonicalVerification(record)).toBe(false);
-    const stale = await f.service.engineeringVerificationPreview(f.id, f.canonical);
-    expect(stale.current).toBe(false);
+    await expect(f.service.engineeringVerificationPreview(f.id, f.canonical)).rejects.toThrow(
+      /weight_kg/,
+    );
     expect(canonicalEngineeringDigest(record)).not.toBe(verified.content_digest);
     const loaded = await loadComponentLibraryFile(f.path);
     expect(loaded.ok && loaded.value.verification_status).toBe('unverified');
     await expect(
       f.service.verifyEngineering(f.id, f.canonical, verified.snapshot, 'Engineer'),
     ).rejects.toThrow(/stale/);
-    const renewed = await f.service.verifyEngineering(
-      f.id,
-      f.canonical,
-      stale.snapshot,
-      'Second label',
+    const altered = await readEngineeringVerificationPreview(f.canonical, {
+      job_id: f.id,
+      approval: f.job.approval!,
+      finalization: f.job.final_result!,
+    });
+    await expect(
+      f.service.verifyEngineering(f.id, f.canonical, altered.snapshot, 'Another engineer'),
+    ).rejects.toThrow(/weight_kg/);
+    expect(parse(await readFile(f.path, 'utf8')).engineering_verification_history).toEqual(
+      verified.record.engineering_verification_history,
     );
-    expect(renewed.current).toBe(true);
-    const events = renewed.record.engineering_verification_history as unknown[];
-    expect(events).toHaveLength(2);
-    expect(events[0]).toEqual((verified.record.engineering_verification_history as unknown[])[0]);
-    expect(renewed.record).not.toHaveProperty('battery');
   });
   it('cannot verify a dry-run finalization or an unpromoted job', async () => {
     const dry = await promoted(false);
@@ -268,7 +394,7 @@ describe('separate trusted local engineering verification', () => {
       maintenanceFixture(),
     );
     servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await listenForOperatorTest(server);
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('No address');
     const url = `http://127.0.0.1:${address.port}/api/ingestion/jobs/${f.id}/engineering-verification`;

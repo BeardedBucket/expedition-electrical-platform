@@ -18,6 +18,7 @@ import {
 } from './production-contracts.js';
 import type { CapturedSource, ExtractedBlock } from './capture-types.js';
 import type { SourceOwnedSpecification } from './source-owned-specification.js';
+import { ownedHtmlModule } from './pdf-module-schedule.js';
 
 type Node = DefaultTreeAdapterTypes.ChildNode;
 type Element = DefaultTreeAdapterTypes.Element;
@@ -54,6 +55,7 @@ export const qualifyHtmlProduct = (input: {
   readonly acquisition: SourceAcquisitionArtifact;
   readonly document: DocumentExtractionArtifact;
   readonly intake: ProductIntake;
+  readonly publication_review?: boolean;
 }):
   | { document: DocumentExtractionArtifact; qualification: DocumentQualificationResult }
   | undefined => {
@@ -161,7 +163,21 @@ export const qualifyHtmlProduct = (input: {
   // Exact model scope survives a missing/different source order code. It does
   // not attest that code: exact_product and exact_mpn_or_sku remain distinct.
   // No case folding, punctuation repair or partial-name comparison is used.
-  const identityMatches = exactPart || exactModel;
+  // A code-only request may identify the page's sole Product by its exact
+  // SKU. This grants model scope only. It cannot override a different
+  // printed model/MPN, select a variant or attest an unrequested part.
+  const literalSku =
+    input.publication_review &&
+    !exactPart &&
+    !exactModel &&
+    !group &&
+    !intake.manufacturer_part_number &&
+    product.value.sku === identity &&
+    product.value.hasVariant === undefined &&
+    product.value.isVariantOf === undefined &&
+    product.value.model === undefined &&
+    (product.value.mpn === undefined || product.value.mpn === identity);
+  const identityMatches = exactPart || exactModel || literalSku;
   // A directly requested seed can preserve its unmatched owner for diagnosis.
   // Discovered related-product pages are not the requested subject; preserving
   // all their properties would create unrelated human engineering workload.
@@ -183,8 +199,9 @@ export const qualifyHtmlProduct = (input: {
     ? {
         kind: exactPart ? ('exact_mpn_or_sku' as const) : ('exact_product' as const),
         value: identity,
-        reason:
-          'source-product-html.v2: unique literal Product identity and matching source owner primary heading; ProductGroup membership does not imply inherited properties',
+        reason: literalSku
+          ? 'source-product-html.v3: unique Product SKU exactly matches the requested model and the sole Product name matches the primary heading. No separate part number is attested.'
+          : 'source-product-html.v2: unique literal Product identity and matching source owner primary heading; ProductGroup membership does not imply inherited properties',
       }
     : {
         kind: 'unresolved',
@@ -500,6 +517,7 @@ export const qualifyHtmlProduct = (input: {
   }
   if (!pairs.length) return undefined;
   const distinct = [...new Map(pairs.map((p) => [p.path + ':' + p.label, p])).values()];
+  const moduleRows = literalSku ? ownedHtmlModule(clean(product.value.name), distinct) : undefined;
   // Blocks plus facts intentionally share the ordinary HTML item envelope.
   if (
     distinct.length * 2 > DEFAULT_DOCUMENT_EXTRACTION_LIMITS.max_items ||
@@ -609,8 +627,22 @@ export const qualifyHtmlProduct = (input: {
           : {}),
       },
       evidence: [
-        evidence('subject', p.identity ?? observedIdentity, p.identity_path ?? product.path),
-        evidence('applicability', p.identity ?? observedIdentity, p.identity_path ?? product.path),
+        evidence(
+          'subject',
+          p.identity ?? observedIdentity,
+          literalSku ? product.path + '/sku' : (p.identity_path ?? product.path),
+        ),
+        evidence(
+          'applicability',
+          p.identity ?? observedIdentity,
+          literalSku ? product.path + '/sku' : (p.identity_path ?? product.path),
+        ),
+        ...(literalSku
+          ? [evidence('applicability', clean(String(owner.value.name)), headings[0].path)]
+          : []),
+        ...(moduleRows?.includes(p)
+          ? moduleRows.map((row) => evidence('applicability', row.label, row.label_path))
+          : []),
         evidence('label', p.label, p.label_path),
         evidence('value', p.value, p.path),
         ...(p.unit ? [evidence('value', p.unit, p.path)] : []),
@@ -624,7 +656,7 @@ export const qualifyHtmlProduct = (input: {
         ...p.context.map((c) => evidence('qualifier', c, headingPath(regions, c) ?? p.path)),
       ],
       qualifier: 'source-product-html',
-      qualifier_version: '2.0.0',
+      qualifier_version: literalSku ? '3.0.0' : '2.0.0',
       qualification_state: identityMatches ? 'structurally_supported' : 'unresolved',
     }),
   );

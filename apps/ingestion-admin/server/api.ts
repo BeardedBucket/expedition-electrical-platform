@@ -1,5 +1,7 @@
 import {
   validateProductIntake,
+  artifactReference,
+  reviewPackageSnapshot,
   validateHumanAdjudicationIntent,
   assertAuthoredAdmissionRequest,
   AuthoredAdmissionError,
@@ -62,9 +64,15 @@ export type OperatorService = Pick<
       | 'humanEvidence'
       | 'humanProperties'
       | 'finalizeJob'
+      | 'recoverAdmission'
       | 'engineeringVerificationPreview'
       | 'verifyEngineering'
       | 'authoredSourceBytes'
+      | 'visualEvidencePage'
+      | 'reviewVisual'
+      | 'reviewPublication'
+      | 'currentReviewEvidence'
+      | 'prepareConsumerDraft'
       | 'reviewAuthoredFacts'
       | 'previewAuthoredProductAdmission'
     >
@@ -91,7 +99,7 @@ const fields = [
 ] as const;
 const validId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-async function jsonValue(req: IncomingMessage) {
+async function jsonValue(req: IncomingMessage, study = false) {
   if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json')
     throw new RequestError(415, 'Send application/json.');
   let bytes = 0;
@@ -101,10 +109,14 @@ async function jsonValue(req: IncomingMessage) {
     // Retain the existing local JSON transport bound for review intents too.
     // It limits allocation, not retained source size: reviewers cite the exact
     // relevant passage rather than posting an entire document. No truncation occurs.
-    if (bytes > 16_384)
+    // A research export can contain many corrected rows. Allow up to the
+    // existing document response envelope, only on the isolated study route.
+    if (bytes > (study ? 4 * 1024 * 1024 : 16_384))
       throw new RequestError(
         413,
-        'Review or intake request exceeds 16 KiB. Cite the relevant source passage instead of the entire document.',
+        study
+          ? 'Research review exceeds 4 MiB.'
+          : 'Review or intake request exceeds 16 KiB. Cite the relevant source passage instead of the entire document.',
       );
     chunks.push(Buffer.from(chunk));
   }
@@ -328,7 +340,18 @@ export function createOperatorApi(
       request: IncomingMessage,
     ) => string | undefined | Promise<string | undefined>;
   },
+  accounting?: () => Promise<import('@expedition/ingestion-runtime').AccountingReport>,
+  research?: {
+    exercises?: ReturnType<typeof import('./host.js').practiceDirectory>;
+    study: import('@expedition/ingestion-runtime').ReferenceStudy;
+    practiceEvent?: (choice: string, effect: string, revision: number, prior?: string) => void;
+    resolveOwner: (req: IncomingMessage) => string | undefined | Promise<string | undefined>;
+  },
 ) {
+  // A POST can render the next scope directly. Resolve current evidence on
+  // that route as well as on a full reload. Never mutate a stored review.
+  const detailOf = async (job: Parameters<typeof jobDetail>[0]) =>
+    jobDetail(job, undefined, await service.currentReviewEvidence?.(job));
   return createServer((req, res) => {
     const requestId = randomUUID();
     res.setHeader('X-Request-Id', requestId);
@@ -364,6 +387,194 @@ export function createOperatorApi(
         throw new RequestError(403, 'Origin must match the local admin server.');
       const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
       context = requestContext(requestId, req.method ?? 'UNKNOWN', pathname);
+      const reference =
+        /^\/api\/ingestion\/research(?:\/(exercises)(?:\/([1-9]\d*))?)?(?:\/(review\.html|\d+-\d+\.png|original-[12]\.pdf))?$/.exec(
+          pathname,
+        );
+      if (reference) {
+        if (!research) return send(res, 404, { error: 'Study disabled.' });
+        const owner = await research.resolveOwner(req);
+        if (!owner?.trim()) return send(res, 403, { error: 'Study owner required.' });
+        try {
+          const library = research.exercises;
+          // This is a surface boundary for the same paired participant.
+          // The session, installation, setup, scope and revision checks still apply.
+          const simulator =
+            !!library && req.headers.referer === 'http://' + req.headers.host + '/simulator';
+          if (reference[1] && !library) throw Error();
+          if (reference[1] && !reference[2] && library) {
+            if (reference[3]) throw Error();
+            if (req.method === 'GET') return send(res, 200, await library.list(simulator));
+            if (req.method !== 'POST' || !req.headers.origin) throw Error();
+            const data = await jsonValue(req, true);
+            if (
+              !simulator &&
+              data &&
+              typeof data === 'object' &&
+              'intake' in data &&
+              'cursor' in data &&
+              Object.keys(data).length === 2
+            ) {
+              return send(
+                res,
+                200,
+                await library.allocate(
+                  data.cursor,
+                  'standard',
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  { selected: data.intake, owner },
+                ),
+              );
+            }
+            if (simulator && data && typeof data === 'object' && 'manage' in data) {
+              const { manage, revision, scopes, label } = data as Record<string, unknown>;
+              return send(res, 200, library.manage(manage, revision, scopes, label));
+            }
+            if (
+              !data ||
+              typeof data !== 'object' ||
+              !Object.keys(data).every((k) =>
+                (simulator
+                  ? ['cursor', 'scenario', 'label', 'revision', 'replacing']
+                  : ['cursor', 'from']
+                ).includes(k),
+              )
+            )
+              throw Error();
+            const { cursor, scenario, from, label, revision, replacing } = data as Record<
+              string,
+              unknown
+            >;
+            if (simulator ? from !== undefined : scenario !== undefined || from === undefined)
+              throw Error();
+            return send(
+              res,
+              200,
+              await library.allocate(cursor, scenario, from, label, revision, replacing),
+            );
+          }
+          const target =
+            reference[2] && library ? await library.open(Number(reference[2])) : research;
+          const slot = Number(reference[2] ?? 0);
+          library?.available(slot);
+          if (library) await library.verifyOrigin(slot);
+          if (req.method === 'GET' && reference[3]) {
+            if (reference[3].endsWith('.pdf')) {
+              if (!library) throw Error();
+              const original = library.original(Number(reference[2] ?? 0), reference[3].charAt(9));
+              res.writeHead(200, {
+                'Content-Type': 'application/pdf',
+                'Content-Disposition': 'inline; filename="' + reference[3] + '"',
+                'X-Content-Type-Options': 'nosniff',
+                'Cache-Control': 'no-store',
+                'Content-Security-Policy':
+                  "frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+              });
+              res.end(original);
+              return;
+            }
+            const raw = await target.study.view(reference[3]);
+            res.writeHead(200, {
+              'Content-Type': reference[3].endsWith('.png')
+                ? 'image/png'
+                : 'text/html; charset=utf-8',
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'no-store',
+              'Content-Security-Policy':
+                "default-src 'none'; frame-ancestors 'self'; form-action 'none'; connect-src 'self'; img-src blob: 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'",
+            });
+            res.end(raw);
+            return;
+          }
+          if (req.method === 'POST' && !reference[3]) {
+            if (!req.headers.origin) throw new Error('No trusted origin');
+            const body = await jsonValue(req, true);
+            if (!body || typeof body !== 'object' || Array.isArray(body))
+              throw new Error('Missing intent');
+            const work = body as Record<string, unknown>;
+            if (library) {
+              const event = [
+                'disconnect',
+                'reconnect',
+                'check-connection',
+                'restore-funding',
+              ].includes(String(work.intent));
+              if (event !== simulator) throw Error();
+              const assignment = library.assigned(Number(reference[2] ?? 0));
+              if (work.intent === 'prepare') {
+                if (
+                  !work.work ||
+                  typeof work.work !== 'object' ||
+                  Array.isArray(work.work) ||
+                  'scenario' in work.work
+                )
+                  throw Error();
+                work.work = { ...work.work, scenario: assignment.scenario };
+              }
+            }
+            let completed = false;
+            try {
+              const submit = () => {
+                library?.available(slot);
+                return target.study.act(owner, work);
+              };
+              if (library && ['authorize', 'resume', 'successor'].includes(String(work.intent)))
+                await library.exclusive(submit);
+              else if (library) await library.write(slot, submit);
+              else await submit();
+              completed = true;
+            } finally {
+              if (target.practiceEvent) {
+                const view = target.study.snapshot();
+                const verb = work.intent;
+                const safe =
+                  typeof verb === 'string' &&
+                  [
+                    'prepare',
+                    'check-connection',
+                    'restore-funding',
+                    'disconnect',
+                    'reconnect',
+                    'check-funding',
+                    'authorize',
+                    'decline',
+                    'pause',
+                    'cancel',
+                    'resume',
+                    'successor',
+                    'save',
+                    'review',
+                    'accept',
+                  ].includes(verb)
+                    ? verb
+                    : 'unknown';
+                const last = view.history.at(-1)?.action as { action?: string } | undefined;
+                const choice = safe === 'save' && completed ? (last?.action ?? safe) : safe;
+                // A launch can move the snapshot before observation. Bind only
+                // a completed transition to the revision the service checked.
+                target.practiceEvent(
+                  choice,
+                  completed ? view.phase : 'refused',
+                  view.revision,
+                  completed &&
+                    typeof work.control === 'string' &&
+                    /^[0-9a-f]{64}$/.test(work.control)
+                    ? work.control
+                    : undefined,
+                );
+              }
+            }
+          } else if (req.method !== 'GET') return send(res, 405, { error: 'Invalid operation.' });
+          return send(res, 200, target.study.snapshot());
+        } catch {
+          return send(res, 409, {
+            error: 'Study action refused. Check authorization, queue version and decisions.',
+          });
+        }
+      }
       const legacyMatch = /^\/api\/ingestion\/legacy\/([a-z0-9][a-z0-9._-]+)$/.exec(pathname);
       if (legacyMatch) {
         if (!legacyReview)
@@ -406,6 +617,73 @@ export function createOperatorApi(
         }
         throw new RequestError(405, 'Method not allowed.');
       }
+      const page =
+        /^\/api\/ingestion\/jobs\/([^/]+)\/visual-page\/(review|verify)\/(sha256:[a-f0-9]{64})\/([1-9]\d*)$/.exec(
+          pathname,
+        );
+      if (page && req.method === 'GET') {
+        const id = page[1]!;
+        if (!validId.test(id) || !service.visualEvidencePage)
+          throw new RequestError(400, 'Page unavailable');
+        await requirePermission(
+          page[2] === 'review' ? 'source.review' : 'canonical.verify',
+          'job',
+          id,
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        try {
+          return send(res, 200, await service.visualEvidencePage(id, page[3]!, Number(page[4])));
+        } catch {
+          throw new RequestError(409, 'Cannot render the exact retained page. Do not confirm it.');
+        }
+      }
+      const visual = /^\/api\/ingestion\/jobs\/([^/]+)\/visual-review$/.exec(pathname);
+      if (visual && req.method === 'POST') {
+        const id = visual[1]!;
+        if (!validId.test(id) || !service.reviewVisual)
+          throw new RequestError(400, 'Review unavailable');
+        const principal = await requirePermission('source.review', 'job', id);
+        return send(
+          res,
+          200,
+          await detailOf(await service.reviewVisual(id, await jsonBody(req), principal.auditLabel)),
+        );
+      }
+      const publicationMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/publication-review$/.exec(
+        pathname,
+      );
+      if (publicationMatch) {
+        if (req.method !== 'POST') throw new RequestError(405, 'Method not allowed.');
+        const id = publicationMatch[1]!;
+        if (!validId.test(id) || !service.reviewPublication)
+          throw new RequestError(400, 'Publication review unavailable.');
+        const principal = await requirePermission('source.review', 'job', id);
+        return send(
+          res,
+          200,
+          await detailOf(
+            await service.reviewPublication(id, await jsonBody(req), principal.auditLabel),
+          ),
+        );
+      }
+      const consumerDraftMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/prepared-consumer-draft$/.exec(
+        pathname,
+      );
+      if (consumerDraftMatch) {
+        if (req.method !== 'POST') throw new RequestError(405, 'Method not allowed.');
+        const id = consumerDraftMatch[1]!;
+        if (!validId.test(id) || !service.prepareConsumerDraft)
+          throw new RequestError(400, 'Engineering draft preparation unavailable.');
+        // Interpreting scope is reserved to an authorized source reviewer.
+        // The service rechecks the snapshot and derives facts from the job.
+        // This route creates no review decision, approval or verification.
+        await requirePermission('source.review', 'job', id);
+        return send(
+          res,
+          200,
+          await detailOf(await service.prepareConsumerDraft(id, await jsonBody(req))),
+        );
+      }
       const authoredReviewMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/authored-fact-review$/.exec(
         pathname,
       );
@@ -417,7 +695,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.reviewAuthoredFacts(authoredReviewMatch[1]!, {
               ...body,
               actor_label: principal.auditLabel,
@@ -425,9 +703,10 @@ export function createOperatorApi(
           ),
         );
       }
-      const admissionMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/authored-admission-preview$/.exec(
-        pathname,
-      );
+      const admissionMatch =
+        /^\/api\/ingestion\/jobs\/([^/]+)\/authored-admission-preview(\/selection)?$/.exec(
+          pathname,
+        );
       if (admissionMatch && req.method === 'POST') {
         const id = admissionMatch[1]!;
         if (!validId.test(id) || !service.previewAuthoredProductAdmission)
@@ -438,12 +717,44 @@ export function createOperatorApi(
         } catch {
           throw new RequestError(400, 'Invalid authored admission selection.');
         }
+        const principal = admissionMatch[2]
+          ? await requirePermission('product.review', 'job', id)
+          : undefined;
         const components = canonicalRoot ? await loadCanonicalCatalog(canonicalRoot) : undefined;
-        return send(
-          res,
-          200,
-          await service.previewAuthoredProductAdmission(id, input, { components }),
-        );
+        const preview = await service.previewAuthoredProductAdmission(id, input, { components });
+        if (!principal) return send(res, 200, preview);
+        // Exact review references belong to the server. This read-only
+        // response has no decision, consent, timestamp or promotion command.
+        const { reviewPackage: pkg, selection: s } = preview;
+        return send(res, 200, {
+          assignment: {
+            reviewer_id: principal.auditLabel,
+            id: s.id,
+            review_package: artifactReference('review_package', pkg),
+            review_package_snapshot: reviewPackageSnapshot(pkg),
+            semantic_snapshot: pkg.semantic_snapshot,
+          },
+          fields: s.approved_fields,
+          role: s.product_role,
+          category: s.category,
+          topology: s.topology_evidence,
+          rows: preview.engineeringScope?.rows ?? [],
+          pending: [...preview.pendingFacts, ...preview.pendingRoles],
+          checks: preview.unacknowledgedChecks,
+          target: preview.target_filename,
+          digest: preview.content_digest,
+          proposal: preview.preview.proposal,
+          issues: preview.preview.issues,
+          existing: !!preview.canonicalComparisons?.length,
+        });
+      }
+      if (pathname === '/api/ingestion/accounting') {
+        if (req.method !== 'GET')
+          return send(res, 405, { error: { message: 'Read-only accounting.' } });
+        if (!accounting)
+          return send(res, 503, { error: { message: 'Local accounting unavailable.' } });
+        res.setHeader('Cache-Control', 'no-store');
+        return send(res, 200, await accounting());
       }
       if (pathname === '/api/ingestion/suggestions' && req.method === 'GET') {
         try {
@@ -467,7 +778,7 @@ export function createOperatorApi(
             id: `intake.${randomUUID()}`,
             ...input,
           });
-          return send(res, 201, jobDetail(job));
+          return send(res, 201, await detailOf(job));
         }
         throw new RequestError(405, 'Method not allowed.');
       }
@@ -552,7 +863,7 @@ export function createOperatorApi(
         return;
       }
       const jobMatch =
-        /^\/api\/ingestion\/jobs\/([^/]+)(\/engineering-verification|\/prepare|\/preparation\/reopen|\/review\/(?:approve|reject|defer|resume|semantic-decisions|human-adjudication|human-preview|human-evidence|human-properties)|\/review\/semantic-proposals\/([^/]+)\/(?:targets|preview)|\/finalize|\/source-resolution\/(?:candidates|accept|reject|reopen))?$/.exec(
+        /^\/api\/ingestion\/jobs\/([^/]+)(\/engineering-verification|\/prepare|\/preparation\/reopen|\/review\/(?:approve|reject|defer|resume|semantic-decisions|human-adjudication|human-preview|human-evidence|human-properties)|\/review\/semantic-proposals\/([^/]+)\/(?:targets|preview)|\/recover-admission|\/finalize|\/source-resolution\/(?:candidates|accept|reject|reopen))?$/.exec(
           pathname,
         );
       const batchMatch =
@@ -584,12 +895,18 @@ export function createOperatorApi(
         if (!['GET', 'POST'].includes(req.method ?? ''))
           throw new RequestError(405, 'Method not allowed.');
         // Intent only: the runtime owns the canonical path, durable promotion and time.
-        let intent: { expected_snapshot: string; operator_label: string } | undefined;
+        let intent:
+          { expected_snapshot: string; operator_label: string; inspected?: string[] } | undefined;
         if (req.method === 'POST') {
           const principal = await requirePermission('canonical.verify', 'job', jobMatch[1]);
           const body = await jsonBody(req);
           if (
-            Object.keys(body).some((k) => !['expected_snapshot', 'operator_label'].includes(k)) ||
+            Object.keys(body).some(
+              (k) => !['expected_snapshot', 'operator_label', 'inspected'].includes(k),
+            ) ||
+            (body.inspected !== undefined &&
+              (!Array.isArray(body.inspected) ||
+                !body.inspected.every((x) => typeof x === 'string'))) ||
             typeof body.expected_snapshot !== 'string' ||
             !/^sha256:[a-f0-9]{64}$/.test(body.expected_snapshot) ||
             typeof body.operator_label !== 'string' ||
@@ -601,6 +918,7 @@ export function createOperatorApi(
             );
           intent = {
             expected_snapshot: body.expected_snapshot,
+            ...(Array.isArray(body.inspected) ? { inspected: body.inspected as string[] } : {}),
             operator_label: principal.auditLabel,
           };
         }
@@ -614,6 +932,7 @@ export function createOperatorApi(
                   canonicalRoot,
                   intent.expected_snapshot,
                   intent.operator_label,
+                  ...(intent.inspected ? ([intent.inspected] as const) : ([] as const)),
                 )
               : await service.engineeringVerificationPreview(jobMatch[1], canonicalRoot),
           );
@@ -658,7 +977,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.recordSemanticDecision(jobMatch[1], {
               ...request,
               actor_label: principal.auditLabel,
@@ -703,7 +1022,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.recordHumanAdjudication(jobMatch[1], {
               ...request,
               actor_label: principal.auditLabel,
@@ -809,7 +1128,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.resumeDeferredReview(jobMatch[1], {
               expected_lifecycle_snapshot: body.expected_lifecycle_snapshot,
               actor_label: principal.auditLabel,
@@ -850,7 +1169,7 @@ export function createOperatorApi(
           return send(
             res,
             200,
-            jobDetail(
+            await detailOf(
               await service.submitApproval(jobMatch[1]!, approval, undefined, selection, {
                 components,
               }),
@@ -862,7 +1181,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.submitApproval(
               jobMatch[1],
               { ...approval, reviewer_id: principal.auditLabel },
@@ -874,6 +1193,18 @@ export function createOperatorApi(
                 : undefined,
             ),
           ),
+        );
+      }
+      if (jobMatch[2] === '/recover-admission' && req.method === 'POST') {
+        await requirePermission('canonical.admit', 'job', jobMatch[1]);
+        if (!canonicalRoot || !service.recoverAdmission)
+          throw new RequestError(409, 'Recovery is not configured');
+        if (Object.keys(await jsonBody(req)).length)
+          throw new RequestError(400, 'Recovery accepts no replacement inputs');
+        return send(
+          res,
+          200,
+          await detailOf(await service.recoverAdmission(jobMatch[1], canonicalRoot)),
         );
       }
       if (jobMatch[2] === '/finalize' && req.method === 'POST') {
@@ -893,7 +1224,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.finalizeJob(
               jobMatch[1],
               {
@@ -917,7 +1248,7 @@ export function createOperatorApi(
             throw new RequestError(400, 'Source-selection recovery accepts no request fields.');
           if (!service.reopenSourceSelection)
             throw new Error('Source-selection recovery is not configured.');
-          return send(res, 200, jobDetail(await service.reopenSourceSelection(jobMatch[1])));
+          return send(res, 200, await detailOf(await service.reopenSourceSelection(jobMatch[1])));
         }
         const field = action === 'candidates' ? 'official_product_uri' : 'attempt_id';
         if (
@@ -936,7 +1267,7 @@ export function createOperatorApi(
                 body[field],
                 action === 'accept' ? 'accepted' : 'rejected',
               );
-        return send(res, 200, jobDetail(job));
+        return send(res, 200, await detailOf(job));
       }
       if (jobMatch[2] === '/preparation/reopen' && req.method === 'POST') {
         await requirePermission('product.review', 'job', jobMatch[1]);
@@ -955,7 +1286,7 @@ export function createOperatorApi(
         return send(
           res,
           200,
-          jobDetail(
+          await detailOf(
             await service.reopenPreparation(
               jobMatch[1],
               body.expected_review_snapshot,
@@ -971,7 +1302,7 @@ export function createOperatorApi(
         prepareStarted = performance.now();
         logRequest('PREPARE REQUEST START', context);
         const job = await service.prepareJob(jobMatch[1]);
-        send(res, 200, jobDetail(job));
+        send(res, 200, await detailOf(job));
         logRequest('PREPARE REQUEST COMPLETE', context, {
           state: job.state,
           elapsed_ms: Math.round(performance.now() - prepareStarted),
@@ -980,7 +1311,7 @@ export function createOperatorApi(
       }
       if (!jobMatch[2] && req.method === 'GET') {
         const job = await service.getJob(jobMatch[1]);
-        const detail = jobDetail(job);
+        const detail = await detailOf(job);
         const bridge =
           job.preparation?.status === 'review_ready' ? job.preparation.bridge : undefined;
         if (!canonicalRoot || !detail.product_review || !bridge?.candidate)

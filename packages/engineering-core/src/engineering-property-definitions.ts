@@ -264,6 +264,7 @@ export const canonicalEngineeringTargetDefinitions: Readonly<
   'electrical.charge_current_a': { dimension: 'current', unit: 'A' },
   'electrical.discharge_current_a': { dimension: 'current', unit: 'A' },
   'electrical.output_voltage_v': { dimension: 'voltage', unit: 'V' },
+  'electrical.connected_battery_voltage_range_v': { dimension: 'voltage', unit: 'V' },
   'electrical.input_voltage_v': { dimension: 'voltage', unit: 'V' },
   'electrical.operating_power_w': { dimension: 'power', unit: 'W' },
   'electrical.output_power_w': { dimension: 'power', unit: 'W' },
@@ -323,7 +324,8 @@ export interface EngineeringPropertyContract {
   domains?: readonly SourceGroundedFact['electrical_domain'][];
   directions?: readonly SourceGroundedFact['direction'][];
   legacy_installed?: boolean;
-  specialized_consumer?: 'sourceDraftPvChecks' | 'batteryFunctionalCeiling';
+  specialized_consumer?:
+    'sourceDraftPvChecks' | 'batteryFunctionalCeiling' | 'batteryTestedCapacity';
   temperature_point?: 'ambient' | 'battery_cell' | 'battery_internal' | 'module';
   functional_scope_guard?: 'nominal_reference' | 'nominal_clipping_power';
   functional_reference_conditions?: readonly { key: string; value: string; unit: string }[];
@@ -646,6 +648,42 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       null,
       ['installation'],
     ),
+    // The inverter's continuous input consumption is demand on a supply.
+    // It is not an absolute ceiling on current entering that inverter.
+    property(
+      'electrical.continuous_dc_draw_a',
+      'continuous_dc_draw',
+      'A',
+      'current',
+      'number',
+      null,
+      ['continuous'],
+      { domains: dc, directions: ['input'] },
+    ),
+    property(
+      'distribution.maximum_total_current_a',
+      'maximum_total_current',
+      'A',
+      'current',
+      'number',
+      'at_most',
+      ['absolute'],
+      { domains: dc, directions: ['output'] },
+    ),
+    property(
+      'distribution.supply_voltage_ceiling_v',
+      'supply_voltage_ceiling',
+      'V',
+      'voltage',
+      'number',
+      null,
+      ['absolute'],
+      { domains: dc, directions: ['input'] },
+    ),
+    property('load.dc_draw_a', 'dc_load_draw', 'A', 'current', 'number', null, ['measurement'], {
+      domains: dc,
+      directions: ['input'],
+    }),
     property(
       'electrical.supply_current_upper_ma',
       'supply_current_less_than,no_load_current_less_than,standby_current_less_than,self_consumption_less_than',
@@ -685,6 +723,78 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       null,
       factual,
       { domains: ['ac', 'dc'], directions: ['input'] },
+    ),
+    // Distinct controller thresholds, proposed settings and charging references
+    // use the scoped control checks, never the generic continuous predicates.
+    property(
+      'battery.initial_charge_lt_c_over_h',
+      'initial_charge_current_lt_c_over',
+      'h',
+      'time',
+      'number',
+      null,
+      ['recommended'],
+      { domains: dc, directions: ['input'] },
+    ),
+    property(
+      'battery.cycle_reference_capacity_ah',
+      'cycle_reference_capacity',
+      'Ah',
+      'capacity',
+      'number',
+      null,
+      ['nominal'],
+      { domains: dc, directions: ['input'] },
+    ),
+    property(
+      'battery.cycle_voltage_v',
+      'cycle_charge_voltage_window',
+      'V',
+      'voltage',
+      'range',
+      null,
+      ['recommended'],
+      { domains: dc, directions: ['input'] },
+    ),
+    property(
+      'controller.charger_start_v',
+      'charger_start_voltage',
+      'V',
+      'voltage',
+      'number',
+      null,
+      ['operating'],
+      { domains: dc, directions: ['input'] },
+    ),
+    property(
+      'controller.charger_stop_v',
+      'charger_stop_voltage',
+      'V',
+      'voltage',
+      'number',
+      null,
+      ['operating'],
+      { domains: dc, directions: ['input'] },
+    ),
+    property(
+      'controller.starter_battery_type',
+      'starter_battery_type',
+      'text',
+      'chemistry',
+      'text',
+      null,
+      ['descriptive'],
+      { domains: dc, directions: ['input'] },
+    ),
+    property(
+      'controller.charge_program',
+      'charge_program_by_jumper',
+      'text',
+      'program',
+      'text',
+      null,
+      ['descriptive'],
+      { domains: dc, directions: ['output'] },
     ),
     property(
       'electrical.turn_on_threshold_v',
@@ -939,6 +1049,39 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       null,
       ['nominal', 'recommended'],
       { domains: dc, functional_scope_guard: 'nominal_clipping_power' },
+    ),
+    // Only the controller consumer can bind the reviewed output terminal and
+    // operation. A generic scalar comparison cannot do either. Keep the
+    // nameplate basis separate from continuous, peak and array-side ratings.
+    property(
+      'charger.rated_charge_power_limit_w',
+      'charge_power_limit',
+      'W',
+      'power',
+      'number',
+      null,
+      ['rated'],
+      { domains: dc, directions: ['output'] },
+    ),
+    property(
+      'charger.rated_charge_current_a',
+      'rated_charge_current',
+      'A',
+      'current',
+      'number',
+      null,
+      ['rated'],
+      { domains: dc, directions: ['output'] },
+    ),
+    property(
+      'charger.rated_discharge_current_a',
+      'rated_discharge_current',
+      'A',
+      'current',
+      'number',
+      null,
+      ['rated'],
+      { domains: dc, directions: ['output'] },
     ),
     property(
       'charger.battery_terminal_operating_voltage_v',
@@ -1468,9 +1611,41 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
     property('battery.nominal_capacity_ah', 'capacity', 'Ah', 'capacity', 'number', null, [
       'nominal',
     ]),
+    // A discharge test point can answer a like-for-like test requirement.
+    // It cannot populate scalar nominal/usable capacity or bank energy.
+    property(
+      'battery.tested_capacity_ah',
+      'tested_capacity',
+      'Ah',
+      'capacity',
+      'number',
+      null,
+      ['measurement'],
+      { domains: dc, directions: ['output'], specialized_consumer: 'batteryTestedCapacity' },
+    ),
     property('electrical.nominal_voltage_v', 'nominal_voltage', 'V', 'voltage', 'number', null, [
       'nominal',
     ]),
+    property(
+      'electrical.dc_input_class_witness_v',
+      'dc_input_class_witness',
+      'V',
+      'voltage',
+      'number',
+      null,
+      ['descriptive'],
+      { domains: dc, directions: ['input'] },
+    ),
+    property(
+      'electrical.dc_output_class_witness_v',
+      'dc_output_class_witness',
+      'V',
+      'voltage',
+      'number',
+      null,
+      ['descriptive'],
+      { domains: dc, directions: ['output'] },
+    ),
     property(
       'electrical.nominal_input_voltage_v',
       'input_voltage_nominal',
@@ -1560,6 +1735,16 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
     property(
       'pv.start_headroom_v',
       'startup_delta_v,startup_headroom',
+      'V',
+      'voltage',
+      'number',
+      null,
+      ['operating'],
+      { domains: dc, directions: ['input'], specialized_consumer: 'sourceDraftPvChecks' },
+    ),
+    property(
+      'pv.start_headroom_exclusive_v',
+      'startup_delta_exclusive_v',
       'V',
       'voltage',
       'number',

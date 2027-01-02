@@ -9,6 +9,17 @@
       "enum": ["functional-rating-applicability.v1", "functional-rating-applicability.v2"]
     },
     "operating_point": { "const": "electrical-operating-point.v1" },
+    "battery_interface_basis": { "const": "battery-interface-voltage.v1" },
+    "battery_point_basis": { "const": "active-battery-point.v1" },
+    "solar_path_basis": { "const": "reviewed-solar-path.v1" },
+    "duty_binding": { "enum": ["functional-rating-duty.v1", "functional-rating-duty.v2"] },
+    "decision_basis": {
+      "enum": [
+        "functional-decision-obligations.v1",
+        "functional-decision-obligations.v2",
+        "functional-decision-obligations.v3"
+      ]
+    },
     "nameplate_binding": { "const": "battery-nameplate-reference.v1" },
     "dc_returns": {
       "type": "object",
@@ -208,7 +219,23 @@
           "input_power_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
           "required_rating_checks": {
             "type": "array",
-            "items": { "enum": ["ambient", "maximum_ac_output_current"] },
+            "items": {
+              "enum": [
+                "ambient",
+                "maximum_ac_output_current",
+                "rated_charging_power",
+                "rated_charging_current",
+                "charge_operating_envelope",
+                "rated_discharge_current",
+                "continuous_dc_draw",
+                "supply_ceiling",
+                "no_load_bound",
+                "maximum_dc_input_current",
+                "battery_terminal_voltage",
+                "ac_output_voltage_tolerance",
+                "ac_frequency"
+              ]
+            },
             "minItems": 1,
             "uniqueItems": true
           },
@@ -344,6 +371,12 @@
               "rationale"
             ]
           },
+          "concurrent_branch_currents_a": {
+            "type": "array",
+            "items": { "type": "number", "minimum": 0 },
+            "minItems": 1
+          },
+          "array_open_circuit_v": { "type": "number", "minimum": 0 },
           "branch_count": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
           "branch_circuits": {
             "type": "array",
@@ -496,7 +529,15 @@
         "additionalProperties": false,
         "properties": {
           "id": { "type": "string", "minLength": 1 },
-          "controller_use_id": { "type": "string", "minLength": 1 },
+          "controller_use_id": {
+            "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }]
+          },
+          "unavailable_pmax_members": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1,
+            "uniqueItems": true
+          },
           "strings": {
             "type": "array",
             "items": {
@@ -510,8 +551,12 @@
                   "minItems": 1,
                   "uniqueItems": true
                 },
-                "tracker_id": { "type": "string", "minLength": 1 },
-                "terminal_id": { "type": "string", "minLength": 1 }
+                "tracker_id": {
+                  "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }]
+                },
+                "terminal_id": {
+                  "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }]
+                }
               },
               "required": ["id", "module_instance_ids", "tracker_id", "terminal_id"]
             }
@@ -533,7 +578,31 @@
             "required": ["isc", "imp", "rationale"]
           }
         },
-        "required": ["id", "controller_use_id", "strings"]
+        "required": ["id", "controller_use_id", "strings"],
+        "allOf": [
+          {
+            "if": { "properties": { "controller_use_id": { "type": "null" } } },
+            "then": {
+              "properties": {
+                "strings": {
+                  "items": {
+                    "properties": {
+                      "tracker_id": { "type": "null" },
+                      "terminal_id": { "type": "null" }
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "strings": {
+                  "items": { "properties": { "terminal_id": { "type": "string", "minLength": 1 } } }
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "connections": {
@@ -606,6 +675,37 @@
     }
   },
   "required": ["version", "uses"],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "arrays": {
+            "contains": {
+              "anyOf": [
+                { "required": ["unavailable_pmax_members"] },
+                { "properties": { "controller_use_id": { "type": "null" } } },
+                {
+                  "properties": {
+                    "strings": {
+                      "contains": {
+                        "properties": { "tracker_id": { "type": "null" } },
+                        "required": ["tracker_id"]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "required": ["arrays"]
+      },
+      "then": {
+        "properties": { "version": { "const": "functional-engineering.v2" } },
+        "required": ["decision_basis"]
+      }
+    }
+  ],
   "$defs": {
     "model": {
       "oneOf": [
@@ -1127,7 +1227,8 @@
                             "supply",
                             "contact_a",
                             "contact_b",
-                            "branches"
+                            "branches",
+                            "load"
                           ]
                         },
                         "port_id": { "type": "string", "minLength": 1 },
@@ -1140,6 +1241,12 @@
                           "uniqueItems": true
                         },
                         "source_mode": { "type": "string", "minLength": 1 },
+                        "mode_fact_ids": {
+                          "type": "array",
+                          "items": { "type": "string", "minLength": 1 },
+                          "minItems": 1,
+                          "uniqueItems": true
+                        },
                         "physical_terminal_group_id": { "type": "string", "minLength": 1 },
                         "physical_terminal_status": { "enum": ["source_grouped", "unknown"] }
                       },
@@ -1171,6 +1278,17 @@
           "enum": ["functional-rating-applicability.v1", "functional-rating-applicability.v2"]
         },
         "operating_point": { "const": "electrical-operating-point.v1" },
+        "battery_interface_basis": { "const": "battery-interface-voltage.v1" },
+        "battery_point_basis": { "const": "active-battery-point.v1" },
+        "solar_path_basis": { "const": "reviewed-solar-path.v1" },
+        "duty_binding": { "enum": ["functional-rating-duty.v1", "functional-rating-duty.v2"] },
+        "decision_basis": {
+          "enum": [
+            "functional-decision-obligations.v1",
+            "functional-decision-obligations.v2",
+            "functional-decision-obligations.v3"
+          ]
+        },
         "nameplate_binding": { "const": "battery-nameplate-reference.v1" },
         "dc_returns": {
           "type": "object",
@@ -1372,7 +1490,23 @@
               "input_power_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
               "required_rating_checks": {
                 "type": "array",
-                "items": { "enum": ["ambient", "maximum_ac_output_current"] },
+                "items": {
+                  "enum": [
+                    "ambient",
+                    "maximum_ac_output_current",
+                    "rated_charging_power",
+                    "rated_charging_current",
+                    "charge_operating_envelope",
+                    "rated_discharge_current",
+                    "continuous_dc_draw",
+                    "supply_ceiling",
+                    "no_load_bound",
+                    "maximum_dc_input_current",
+                    "battery_terminal_voltage",
+                    "ac_output_voltage_tolerance",
+                    "ac_frequency"
+                  ]
+                },
                 "minItems": 1,
                 "uniqueItems": true
               },
@@ -1508,6 +1642,12 @@
                   "rationale"
                 ]
               },
+              "concurrent_branch_currents_a": {
+                "type": "array",
+                "items": { "type": "number", "minimum": 0 },
+                "minItems": 1
+              },
+              "array_open_circuit_v": { "type": "number", "minimum": 0 },
               "branch_count": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
               "branch_circuits": {
                 "type": "array",
@@ -1663,7 +1803,15 @@
             "additionalProperties": false,
             "properties": {
               "id": { "type": "string", "minLength": 1 },
-              "controller_use_id": { "type": "string", "minLength": 1 },
+              "controller_use_id": {
+                "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }]
+              },
+              "unavailable_pmax_members": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 },
+                "minItems": 1,
+                "uniqueItems": true
+              },
               "strings": {
                 "type": "array",
                 "items": {
@@ -1677,8 +1825,12 @@
                       "minItems": 1,
                       "uniqueItems": true
                     },
-                    "tracker_id": { "type": "string", "minLength": 1 },
-                    "terminal_id": { "type": "string", "minLength": 1 }
+                    "tracker_id": {
+                      "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }]
+                    },
+                    "terminal_id": {
+                      "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }]
+                    }
                   },
                   "required": ["id", "module_instance_ids", "tracker_id", "terminal_id"]
                 }
@@ -1700,7 +1852,33 @@
                 "required": ["isc", "imp", "rationale"]
               }
             },
-            "required": ["id", "controller_use_id", "strings"]
+            "required": ["id", "controller_use_id", "strings"],
+            "allOf": [
+              {
+                "if": { "properties": { "controller_use_id": { "type": "null" } } },
+                "then": {
+                  "properties": {
+                    "strings": {
+                      "items": {
+                        "properties": {
+                          "tracker_id": { "type": "null" },
+                          "terminal_id": { "type": "null" }
+                        }
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "strings": {
+                      "items": {
+                        "properties": { "terminal_id": { "type": "string", "minLength": 1 } }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
           }
         },
         "connections": {
@@ -1772,7 +1950,38 @@
           }
         }
       },
-      "required": ["version", "uses"]
+      "required": ["version", "uses"],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "arrays": {
+                "contains": {
+                  "anyOf": [
+                    { "required": ["unavailable_pmax_members"] },
+                    { "properties": { "controller_use_id": { "type": "null" } } },
+                    {
+                      "properties": {
+                        "strings": {
+                          "contains": {
+                            "properties": { "tracker_id": { "type": "null" } },
+                            "required": ["tracker_id"]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "required": ["arrays"]
+          },
+          "then": {
+            "properties": { "version": { "const": "functional-engineering.v2" } },
+            "required": ["decision_basis"]
+          }
+        }
+      ]
     }
   }
 }

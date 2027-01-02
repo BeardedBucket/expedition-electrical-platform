@@ -21,6 +21,7 @@ export function composeContactCarry(
   facts: readonly QualifiedFactArtifact[],
   source: (fact: QualifiedFactArtifact) => string,
   owned: (fact: QualifiedFactArtifact) => boolean,
+  independent = false,
 ): Profile | undefined {
   const observations = new Map<string, string>();
   const locators = new Map<string, object>();
@@ -68,7 +69,7 @@ export function composeContactCarry(
   const mounting = names(raw('mounting positions'), /\s*,\s*/);
   const maxWire = gauge.exec(raw('largest conductor'))?.[1];
   const maxArea = Number(/^(\d+(?:\.\d+)?)\s*mm[²2]$/i.exec(raw('maximum conductor area'))?.[1]);
-  const timed: Profile['timed_publication'][number][] = [];
+  const timed: NonNullable<Profile['timed_publication']>[number][] = [];
   for (const duty of ['intermittent', 'cranking'] as const) {
     const entry = observations.get(duty + ' duty');
     if (entry === undefined) continue;
@@ -80,12 +81,12 @@ export function composeContactCarry(
   }
   if (
     !positive(current) ||
-    !wire ||
-    !Number.isSafeInteger(count) ||
-    !positive(count) ||
-    !positive(torque) ||
-    !stack ||
-    !mounting ||
+    ((!independent || observations.has('cable for full rating')) && !wire) ||
+    ((!independent || observations.has('conductors at each terminal')) &&
+      (!Number.isSafeInteger(count) || !positive(count))) ||
+    ((!independent || observations.has('tightening torque')) && !positive(torque)) ||
+    ((!independent || observations.has('terminal stack')) && !stack) ||
+    ((!independent || observations.has('mounting positions')) && !mounting) ||
     (observations.has('largest conductor') && !maxWire) ||
     (observations.has('maximum conductor area') && !positive(maxArea))
   )
@@ -99,12 +100,12 @@ export function composeContactCarry(
     ),
     relationship_id: relationship,
     continuous_a: current,
-    wire_awg: wire,
-    conductors_per_terminal: count,
-    torque_nm: torque,
-    terminal_stack: stack,
-    mounting,
-    timed_publication: timed,
+    ...(wire ? { wire_awg: wire } : {}),
+    ...(positive(count) ? { conductors_per_terminal: count } : {}),
+    ...(positive(torque) ? { torque_nm: torque } : {}),
+    ...(stack ? { terminal_stack: stack } : {}),
+    ...(mounting ? { mounting } : {}),
+    ...(!independent || timed.length ? { timed_publication: timed } : {}),
     ...(maxWire || positive(maxArea)
       ? {
           terminal_compatibility: {

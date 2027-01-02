@@ -134,7 +134,12 @@ export const evaluateProductSelection = (
   if (currentRatingApplicability && snapshot.functional_engineering)
     snapshot.functional_engineering = {
       ...snapshot.functional_engineering,
-      context: currentFunctionalRatingContext(snapshot.functional_engineering.context),
+      context: currentFunctionalRatingContext(
+        snapshot.functional_engineering.context,
+        true,
+        snapshot.generation.input.requirements.operating_point ? true : undefined,
+        snapshot.corpus,
+      ),
     };
   if (snapshot.generation.input.requirements.operating_point && snapshot.functional_engineering)
     snapshot.functional_engineering.context.operating_point = 'electrical-operating-point.v1';
@@ -282,7 +287,7 @@ export const evaluateProductSelection = (
       attached?.context.uses.filter((u) => relevantInstances.includes(u.instance_id)) ?? [];
     const subjects = new Set(uses.map((u) => u.id));
     for (const a of attached?.context.arrays ?? [])
-      if (subjects.has(a.controller_use_id)) subjects.add(a.id);
+      if (a.controller_use_id !== null && subjects.has(a.controller_use_id)) subjects.add(a.id);
     for (const c of attached?.context.connections ?? [])
       if (subjects.has(c.from_use_id) || subjects.has(c.to_use_id)) subjects.add(c.id);
     const diagnostic =

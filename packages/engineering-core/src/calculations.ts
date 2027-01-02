@@ -56,18 +56,30 @@ export const directCurrentToPower = (
   return success({ powerW: input.currentA * input.voltageV, ...input });
 };
 
+// A modeled power balance has no voltage operand. Keep this stage
+// available when the operating point is still missing its current basis.
+export function conversionInputPower(
+  powerW: number,
+  efficiency: number,
+): CalculationResult<number> {
+  if (!finiteNonNegative(powerW)) return failure('invalid_input', ['powerW must be non-negative.']);
+  if (!validEfficiency(efficiency)) {
+    return failure('invalid_input', [
+      'Conversion efficiency must be greater than 0 and no greater than 1.',
+    ]);
+  }
+  return success(powerW / efficiency);
+}
+
 export const conversionPowerToCurrent = (
   input: ConversionPowerCurrentInput,
 ): CalculationResult<ConversionPowerCurrentResult> => {
   if (!finiteNonNegative(input.powerW) || !finitePositive(input.voltageV)) {
     return failure('invalid_input', ['powerW must be non-negative and voltageV must be positive.']);
   }
-  if (!validEfficiency(input.efficiency)) {
-    return failure('invalid_input', [
-      'Conversion efficiency must be greater than 0 and no greater than 1.',
-    ]);
-  }
-  const inputPowerW = input.powerW / input.efficiency;
+  const supply = conversionInputPower(input.powerW, input.efficiency);
+  if (!supply.ok) return supply;
+  const inputPowerW = supply.value;
   return success({
     currentA: inputPowerW / input.voltageV,
     inputPowerW,

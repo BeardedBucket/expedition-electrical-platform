@@ -323,7 +323,8 @@ export function evaluateOperationalInstalledSystem(
     for (const u of uses) u.id = originalUseIds.get(u.id)!;
     for (const a of point.requirements.functional_engineering?.arrays ?? []) {
       a.id = prefix + a.id;
-      a.controller_use_id = originalUseIds.get(a.controller_use_id)!;
+      if (a.controller_use_id !== null)
+        a.controller_use_id = originalUseIds.get(a.controller_use_id)!;
     }
     for (const c of point.requirements.functional_engineering?.connections ?? []) {
       c.id = prefix + c.id;
@@ -845,7 +846,9 @@ export function evaluateOperationalInstalledSystem(
               .map((x) => ({ record: r, fact: x })),
           ),
         );
-        const held = raw.filter((x) => x.fact.unresolved_conditions.length);
+        const held = raw.filter(
+          (x) => x.fact.unresolved_conditions.length || x.fact.scope?.restrictions.length,
+        );
         if (f.authority?.kind === 'provisional_source')
           localCauses.push(
             cause(
@@ -859,13 +862,22 @@ export function evaluateOperationalInstalledSystem(
         for (const x of held)
           localCauses.push(
             cause(
-              x.fact.unresolved_conditions.some((c) => /conflict|versus|reconcil/i.test(c))
+              (
+                x.fact.scope
+                  ? x.fact.scope.restrictions.some(
+                      (r) => r.reason === 'model_conflict' || r.reason === 'source_conflict',
+                    )
+                  : x.fact.unresolved_conditions.some((c) => /conflict|versus|reconcil/i.test(c))
+              )
                 ? 'manufacturer_fact_conflict'
                 : 'manufacturer_fact_missing',
               'manufacturer_review',
               x.record.id,
               x.fact.id,
-              x.fact.unresolved_conditions.join('; ') +
+              [
+                ...x.fact.unresolved_conditions,
+                ...(x.fact.scope?.restrictions.map((r) => r.reason + ': ' + r.detail) ?? []),
+              ].join('; ') +
                 '; source ' +
                 x.fact.source_id +
                 ' ' +
@@ -1000,7 +1012,7 @@ export function evaluateOperationalInstalledSystem(
       for (const u of point.requirements.functional_engineering?.uses ?? []) u.id = map.get(u.id)!;
       for (const a of point.requirements.functional_engineering?.arrays ?? []) {
         a.id = prefix + a.id;
-        a.controller_use_id = map.get(a.controller_use_id)!;
+        if (a.controller_use_id !== null) a.controller_use_id = map.get(a.controller_use_id)!;
       }
       for (const c of point.requirements.functional_engineering?.connections ?? []) {
         c.id = prefix + c.id;

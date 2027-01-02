@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { listenForOperatorTest } from './fetchable-loopback.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -48,7 +49,7 @@ async function fixture(failedCapture = false) {
     maintenanceFixture(),
   );
   servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await listenForOperatorTest(server);
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('No address.');
   const url = `http://127.0.0.1:${address.port}/api/ingestion/jobs/${job.id}`;
@@ -91,7 +92,7 @@ it('reopens only the displayed empty preparation and preserves its source/histor
     maintenanceFixture(),
   );
   servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await listenForOperatorTest(server);
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('No address.');
   const url = `http://127.0.0.1:${address.port}/api/ingestion/jobs/${job.id}/preparation/reopen`;

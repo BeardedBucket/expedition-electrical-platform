@@ -1,3 +1,4 @@
+import { VisualEvidence } from './VisualEvidence.js';
 import { useState } from 'react';
 import { verificationApi, type EngineeringVerificationPreview } from './api.js';
 import { ReviewValue } from './ReviewValue.js';
@@ -11,6 +12,7 @@ export function EngineeringVerification({
 }) {
   const [preview, setPreview] = useState<EngineeringVerificationPreview>();
   const [label, setLabel] = useState('');
+  const [stamps, setStamps] = useState<string[]>([]);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -20,10 +22,16 @@ export function EngineeringVerification({
     try {
       setPreview(
         verify
-          ? await client.verify(jobId, preview!.snapshot, label.trim())
+          ? await client.verify(
+              jobId,
+              preview!.snapshot,
+              label.trim(),
+              ...(preview?.visuals?.length ? ([stamps] as const) : ([] as const)),
+            )
           : await client.preview(jobId),
       );
       setConfirmed(false);
+      setStamps([]);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Engineering verification failed.');
       // A stale or failed intent requires loading and reviewing a fresh snapshot.
@@ -50,10 +58,21 @@ export function EngineeringVerification({
             {preview.current ? 'verified for this exact content' : 'requires explicit verification'}
           </p>
           <p>Content digest: {preview.content_digest}</p>
+          {preview.visuals?.length ? (
+            <VisualEvidence
+              job={jobId}
+              key={preview.snapshot}
+              items={preview.visuals}
+              onInspection={(s) => {
+                setStamps(s);
+                setConfirmed(false);
+              }}
+            />
+          ) : null}
           <ReviewValue value={preview.record} />
           <p>
-            This action uses the trusted local operator boundary. The label is operator-supplied and
-            unauthenticated.
+            This separate action applies to stricter policy or historical records. The local service
+            records the authorized principal. A typed label alone grants no authority.
           </p>
           <label>
             Verifier operator label
@@ -67,7 +86,12 @@ export function EngineeringVerification({
             />
             I have reviewed and verified the exact canonical engineering content shown above.
           </label>
-          <button disabled={busy || !label.trim() || !confirmed} onClick={() => void perform(true)}>
+          <button
+            disabled={
+              busy || !label.trim() || !confirmed || (!!preview.visuals?.length && !stamps.length)
+            }
+            onClick={() => void perform(true)}
+          >
             Record explicit engineering verification
           </button>
         </>

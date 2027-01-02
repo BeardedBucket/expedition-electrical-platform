@@ -14,9 +14,10 @@ Private deliverable producers derive the archive from the physical checkout.
 Reuse `scripts/project-review-archive.mjs` to validate and create their run
 directories. It checks each child before descending and rejects symbolic links
 and junctions. The archive must be owner-controlled throughout a run. The
-inspection writer uses exclusive file creation and writes the manifest last.
-Keep reviewed or superseded runs separate. Identify the complete package by the
-containing directory, filenames, byte lengths, and SHA-256 digests.
+inspection writer follows the [owner handoff guide](OWNER_HANDOFF.md). It
+stages and verifies a private pair before reserving `handoff/` with exclusive
+creation, and checks the published pair again. Keep reviewed or superseded
+runs separate. Identify the pair by directory, filenames, sizes and SHA-256s.
 
 Wave 3's opt-in functional contracts, normal Phase 4/5/3 connections, provisional
 diagnostic authority, replay and source-unit boundaries are documented in
@@ -112,6 +113,22 @@ independent predicates and source conditions. Concurrent charger draw and
 pass-through load each retain their own current rating. Their sum is compared
 against the separately published common-input limit and the fitted supply limit.
 
+The ordinary authored-source command can preview neutral-to-chassis switching
+evidence from a complete retained inverter-charger manual. A single printed
+cover model list and a single switch section containing the inversion, charging
+and alternate-configuration statements establish the bounded proposal. Keep
+each paragraph locator and any named firmware scope in the evidence. Ordinary
+authored review, admission and separate verification grant authority. The
+functional decision also requires independent fitted configuration and bond
+observations. AC protective earth, transfer and DC return remain independent.
+
+A PV note that requires startup voltage to exceed battery terminal voltage by
+an explicit difference owns an exclusive comparison. The next representable
+point above the boundary can satisfy that predicate. Equality still satisfies
+an inclusive running minimum. Earlier source fact types keep their original
+replay behavior. Actual operating voltage and battery terminal voltage supply
+the comparison independently of string Voc and nominal sizing guidance.
+
 Source fact IDs are local to the reviewed product. When multiple fitted products
 use the same fact ID, functional diagnostics resolve it with the product identity.
 The installed evidence trace still reads each fact from its original record and
@@ -136,6 +153,36 @@ whole-product draft can be imported. Editions with extraction gaps remain
 visible for source review. A finite inventory of machine-recognized assertions
 does not establish completeness of a publisher's narrative.
 
+New inventories also recover the source assertions produced by the retained
+AC neutral-bond interpretation. The inventory keeps the separate mode,
+configuration and firmware predicates on the same publication. Matching
+words and a locator alone supply no continuity when those predicates differ.
+The authored command can discover prior versions using the current job ID
+and configured job store. It requires the same intake manufacturer, model
+and order code. It verifies retained authoritative publication bytes and
+shows each capture's URL, time and digest, including different captures of
+identical bytes. Prior prepared and authored assertions are comparison
+candidates. Explicitly selecting a prior authored job binds its version;
+the full authored product identity and hardware revision are checked again
+at preview. The current job still needs its retained bytes, its own review,
+approval and separate content-bound verification.
+
+Inventory revision 2 can reconcile an earlier typed assertion across captures
+when the exact bytes, declared edition, locator, wording, named ports, units,
+conditions and interpretation agree. A locator or port alias, a changed source,
+and competing conditions each remain visible for explicit review. Stored
+imports retain their original inventory interpretation for replay.
+
+Functional duty revision 2 gives a continuous reverse battery duty separate
+absolute-maximum and continuous-current decisions. A typed rating basis and
+the equivalent explicit duty condition establish the same continuous request.
+An applicable absolute
+maximum can reject an excessive operating point or programmed setting.
+Qualification within that maximum requires a separate continuous rating,
+and independent temperature, BMS and fitted protection checks retain their
+own authority. Existing recorded duty revisions replay with their original
+semantics.
+
 Preparation revision v15 preserves exact, owned operating temperature ranges
 and inverter setting choices as qualified observations. The temperature row
 alone does not establish a measurement point or full-power derating curve.
@@ -149,6 +196,32 @@ output-current rating. The functional consumer evaluates each under its own
 published conditions. A project can require the ambient or maximum AC current
 check on a specific functional use. The check ID and unresolved reason survive
 withdrawal of its supporting fact, including when a different rating remains.
+
+Preparation revision v16 reads an exact model column from an inverter rating
+matrix when repeated input rows corroborate the printed section and model axis.
+The qualification keeps each original label, value, model and note locator.
+An aligned singleton in the output block keeps its unresolved model span. A
+reviewer can establish the shared meaning from the retained publication before
+using the prepared value. Unknown notes, incomplete columns and differing
+applicable values stay visible in preparation. They require their own resolution.
+
+The rating interpreter supplies the same numeric values and applied scope to
+semantic proposals and authored review composition. A table-wide ambient
+reference applies to the table ratings. A resistive load and power factor note
+applies to watts. Absolute and nominal endpoints are preserved independently.
+For an HTML continuous current with no direction, or a battery-terminal
+operating range that needs a fitted function assignment, the reviewer confirms
+the missing port meaning. The same prepared-rating review handles the ambient
+measurement point of an operating-temperature publication. Candidate proposals,
+authored scope review, product approval and separate content-bound engineering
+verification each retain their ordinary roles. The review preserves the official
+publisher label when the authored identity uses a different case or omits a
+corporate designator. These spelling changes still require a matching full name
+and independently established official capture and exact product applicability.
+
+A project may keep the DC input maximum, battery-terminal voltage and AC
+tolerance checks visible when a required assertion is withdrawn. Their stable
+IDs then show the missing evidence at the same operating point.
 
 The runtime derives engineering fact selection for new imports from accepted
 or corrected assertions and the production property contracts, even when the
@@ -267,16 +340,24 @@ disposition.
 
 ## Human source adjudication and integration validation
 
-The existing source evidence navigator can filter individual retained passages
-and table cells by engineering review questions. The questions identify wording
-that merits inspection even when preparation qualified no facts. Each result
-keeps the original locator, publication identity and any qualified fact IDs
-bound to that exact extraction and value location. Structured parser records
-and flattened tables do not supply review-question matches. The ordinary
-unfiltered browser still exposes their retained evidence. A question has no
-applicability, mapping or approval effect. The existing source citation and
-review checks govern any use of the passage, and saved artifacts and replay
-identities are unaffected by this view.
+The ordinary review displays the rule, missing scope and supporting passage
+for each proposed interpretation. A mapped proposal that cannot project
+reports the actual candidate bridge reason. When extraction retained text
+without qualifying a claim, the queue remains incomplete and the source
+navigator stays available for optional inspection. Its lexical matches do
+not become questions for the reviewer to transcribe. Review receipts count
+confirmations of offered values and units, changed mappings, source corrections
+and manual additions separately. Those counts do not measure elapsed effort.
+
+Preparation revision v19 recognizes unmerged identifier rows with printed
+column headers and bounded horizontal PDF model schedules. A wrapped
+copyright declaration and printed site can establish a publishing label when
+the manufacturer, capture host and document evidence agree. Each publication
+retains its own capture and scope. A printed footnote, test rate or conditional
+load point does not transfer from a companion based on a matching value. A
+projected discharge rating can supply a guarded operational draft after
+source-grounded role and terminal review. Installed port binding, operating
+conditions and separate verification continue to govern its engineering use.
 
 Source correction is a provisional, append-only review event over immutable
 captures, retained documents and original automated observations. Its
@@ -479,6 +560,24 @@ marker versions the new interpretation; source digests and document artifact
 identity include the actual emitted structure. No source-trust policy or canonical
 schema is changed. Auxiliary-document profile/seed support remains a separate
 known follow-up, not the cause of the original zero-fact preparation.
+
+Current preparation also retains explicit model-owned rating rows under
+`engineering-ingestion-contract.v18`. An HTML key/value table can bind
+its explicit model or SKU row. An HTML matrix uses the printed horizontal
+spans and withholds rows touched by vertical spans. PDF qualification can
+link a printed Model/SKU key to a repeated unit-bearing specification block,
+or follow repeated complete rows in a labelled model matrix. A compressed
+prefix and suffix axis needs the exact requested member, separate glyph
+items for every physical value column, and three complete rows repeating the
+positions. A fused row stays in the retained extraction.
+
+These rules preserve capture and locator identities. The semantic bridge
+keeps descriptive qualifications alongside their conditions. An unresolved
+reference, publication, or physical interface stays an explicit question.
+The operator resolves evidence directly from the proposal's digest-bound
+facts, even if a candidate field could not be projected. Source browsing
+and optional manual additions remain independent of product approval and
+content-bound verification.
 
 The original empty-result same-job recovery is deliberately restricted to an empty,
 unapproved `review_ready` preparation with no facts, candidate, proposals, or
@@ -842,6 +941,25 @@ independently. A change to publisher metadata never approves the engineering
 assertion. The previous preparation revisions keep their original publisher
 handling and persisted reviews keep their original inputs.
 
+Preparation v17 can also retain a unique printed corporate imprint and its
+standalone website and telephone in one bounded contact stack. Match the
+printed legal name independently of the authoritative capture. A site on the
+captured HTTPS host, or a corroborating brand domain embedded in the printed
+contact stack of an officially acquired document on a different host, can
+support the publisher label. Retain the original three locators. An ambiguous
+stack, a reference URL elsewhere in the text, or a CDN alone supplies no
+publisher. The projected review question identifies the exact model, capture
+URI and digest when publisher evidence is still needed.
+
+Progressive v17 qualification recognizes repeated painted label/value cells
+under a unique printed model title and sectioned HTML model matrices. Preserve
+the original table cells, section text, source spans and scoped note markers.
+A family heading with a unique voltage/capacity label can place the appropriate
+column in review. It does not prove that the column is the requested order
+code. A guarded source-grounded disposition must resolve that relationship
+against exact identity evidence before admission. Earlier preparation
+revisions and their reviewed source scopes keep their original interpretation.
+
 ### Bounded source-capture bytes
 
 PDF extraction has an independent parser-input ceiling of 32,000,000 bytes,
@@ -901,6 +1019,23 @@ source authority, snapshot verification, qualification, and review remain
 separate unchanged boundaries. No OCR or image extraction was added.
 
 ### PDF retained-output policy
+
+The owned-specification workflow can encode repeated PDF geometry text as
+ordered references to the retained page items when the combined supplements
+would exceed the shared budget. It charges the encoded text, coordinates and
+cell counts against the same bounds. Qualification checks the page fingerprint
+and item order before use. If even this form cannot fit, complete pages with
+printed specification or model headers take priority and the partial-context
+review guard still applies. Historical workflows keep their original encoding.
+
+Ownership follows the printed axes of each schedule. Model columns, order
+cards and input classes need their own evidence. A divider can veto a shared
+cell even if it was too isolated to form a grid. Centering alone warrants a
+question about scope. Notes, units, footnote markers and operating points stay
+with the cell, including competing limits and alternatives. A guarded value
+can be shown alongside its passage without asserting an exact product, port,
+setting or continuous duty. Only the independent review and verification paths
+can turn an applicable proposal into usable engineering evidence.
 
 PDF extraction independently owns a default maximum of **50,000 retained cleaned
 PDF.js text blocks** and **2,000,000 total retained UTF-16 code units**. HTML still
@@ -1149,6 +1284,105 @@ installed proof, and recommendation entries. Its versioned feeder option keeps
 storage, source, and aggregate distribution demand separate. The same case
 inventory owns the proposed circuit sizing and the independent energy trajectory.
 
+### Ownership of publication evidence
+
+Preparation v20 recognizes direct items in an exact product's adjacent
+specification list and aligned electrical rows whose neighboring physical
+schedule identifies the model. A heading applies within its DOM branch and
+heading-level run. An exact nested model heading cannot override an incompatible
+ancestor model scope. A shared heading retains evidence for interpretation
+without granting exact product scope. Adjacent sections re-establish ownership
+from their own headings.
+
+Repeated conversion cards can express the same declaration with different
+articles, unit spacing or frequency connectors. Each card must identify the
+same subject and agree on the quantities and stated duty. Retain each literal
+passage and its own locator. A compressed PDF schedule can present a possible
+device current from aligned model and value lists. Even when the lengths agree,
+review must establish positional correspondence and applicable duty before a
+consumer can use it.
+
+The ordinary review view presents the source for a proposed role, logical
+side, fastener form or explicit power port. Its role shortcut fills an editable
+approval field. It creates no review decision. A nominal side label supplies
+neither an operating interval nor a fitted connection. A structured power
+port is presented as such only when the same source fact projects to a port
+with the matching domain and direction. Installed polarity, conductor
+assignments and mating evidence continue through their own contracts.
+
+### From a publication rating to an operating check
+
+Preparation v21 preserves the v20 model and row rules and can bind a printed
+issuer and edition from mutually consistent publication, revision and contact
+evidence. Changing the model, publication bytes, issuer witness or edition
+invalidates that binding. A web site display label, sales address or a rights
+notice by itself cannot establish a separate issuing organization.
+
+The review service replays each semantic assertion and checks exact source,
+projection and identity before proposing a consumer. The detailed publication
+interpreter has its own condition and quantity rules. Reference data such as
+nominal voltage, physical mass and peak efficiency must remain distinguishable
+from operating limits. A statement and its retained citations can survive
+without an admissible operating comparison.
+
+Preparation v22 resolves distribution, publisher display label, printed
+issuer and edition for a capture and extraction together. Acquisition keeps
+the submitted address distinct from reviewed distribution. A reviewed
+profile must apply to the manufacturer and its domains. An exact product,
+brand and variant in the same canonical page can support the site's publishing
+label without proving corporate identity. Such a draft must include the
+site, brand and variant locators in a separate site label binding. A
+canonical site with a product name and SKU alone supplies a display label
+for provisional projection only. For a publishing-site label the product
+source keeps unknown authority through projection and authored admission.
+An accepted interpretation never proves distribution or verifies the intake
+part number. Conflicting evidence stops the binding. Earlier preparations
+retain their original projection. A current inspection can explain distribution
+without changing a historical result. When one capture feeds multiple
+extractions the operator collapses identical publication summaries for display
+only. Different locators, editions or capture identities remain distinct.
+
+The ordinary operator shows the exact model, proposed use and rating beside
+its printed evidence. It groups repeated passages by source locus while
+retaining every consuming fact and evidence role in the expandable audit.
+Comparison cells come from the same validated schedule axis. Nearby passages
+about overload, derating and voltage recognition are reading context only.
+A printed threshold or alternative in a neighboring cell cannot become an
+operating grant by appearing in this view.
+
+The operator selects individual ratings and interfaces for one unreviewed
+draft. Only an explicit scope choice defers unselected evidence. The service
+reconstructs the draft on the named job version. An addition to a partial
+draft must reproduce the earlier proofs and selected facts, including the
+ports, in that same group. The prior draft and decisions remain immutable.
+Operators must explicitly acknowledge a fresh review if the scope changes
+after a decision. A correction, rejection or withdrawal within a proposal
+supersedes only the selected decision. Exact approval, guarded write and
+separate verification remain independent. Missing retained bytes permit
+inspection only. An inspection host must independently deny mutations.
+
+A nominal DC side comparison requires a named side and its own matching
+input or output column from an independent table for the exact variant.
+The same source, two distinct locators, condition-free matching declarations
+and a forward operating mode are required. The designer supplies the nominal
+class for each requested side separately. Withdrawal of either witness
+holds that comparison. It supplies no physical connection, actual voltage,
+operating range, current limit or duty.
+
+Controller charge power uses the nominal battery class printed with each
+limit. The charge terminal and controller load terminal have separate current
+checks. Rated current grants no continuous duty. A discharge capacity test
+requires the same duration, temperature, per-cell cutoff relation, method and
+performance basis. It cannot size an installed bank. Module reference values
+share a printed irradiance, temperature and spectrum. A supply ceiling checks
+only the upper voltage bound. Continuous inverter DC draw needs a separately
+specified available input budget. The strict no-load current bound requires
+zero delivered watts, positive DC input voltage and the published ambient
+condition. Its derived power remains a strict bound. Request a required rating
+check explicitly when the operation depends on it, so withdrawal leaves a
+visible missing premise. Use the engineering check status after the authority
+gate, since a numerical comparison can be true on an unverified fixture.
+
 ### Product-independent architecture generation
 
 The implemented Phase 6 Node-only `@expedition/engineering-core/recommendation`
@@ -1234,6 +1468,35 @@ state/schedule/evaluation contributions, including instances with no schedule.
 PV/DC source-context continuity remains unresolved on nominal equality alone;
 an explicit reviewed solar-conversion path supplies the modeled boundary. Rule
 lifecycle is visible beside the result; executing a draft proof does not approve it.
+
+The Phase 5 fitted handoff accepts a project PV operating witness for a
+typed solar charge path. It binds both endpoints, the operating function and
+the exact array to that one selected path. A declared startup or running point
+with terminal voltages, enabled output and no reported fault can supply those
+observations to the existing functional headroom check. Competing values or
+regimes are rejected. Partial points and recovery do not supply ordinary
+headroom inputs. The earlier conditional profile keeps its recorded handoff,
+including its separate publication, recovery and protection predicates.
+
+Current functional evaluation records its duty interpretation on the request.
+A typed continuous or peak rating basis can supply the matching published text
+condition for that use. The binding projects only the declared duty. Duration,
+recovery, temperature and the direction of flow retain their independent
+requirements. Conflicting typed and text declarations of continuous or peak
+duty are rejected. Stored requests without the marker keep their historical
+evaluation behavior. Installed bridges and recommendations reconstruct the
+interpretation recorded by their embedded passport.
+
+A fitted selection can carry a connection requirement by exact binding ID
+while the fitted witness is unavailable. If the selected port changes, the
+requirement can persist at the logical binding and the witness remains scoped
+to its original port. Installed evaluation emits the same connection decision
+ID and holds it until the current port has its own admissible evidence.
+The fitted handoff can also request checks for all bound component ports.
+Construction derives their identities from the current graph and carries
+the obligation even when there is no observation. Selection derives upstream
+functional holds from the current declared evaluation scenario.
+
 Device energy does not become battery-side energy, physical body dimensions do not
 become installed envelope, and permitted series counts do not imply balancing
 or installation approval. Unsupported environmental, autonomy, source-energy,
@@ -1253,3 +1516,379 @@ The engineering core should remain reusable across domains. The initial profile 
 Advisory records are assessments over separately stored, source-attributed evidence. Severity and confidence remain independent, and policy actions (`inform`, `caution`, `suppress_recommendation`, or `exclude`) are not engineering compatibility results. Automatic assessment is conservative: litigation, community, forum, social, or news reports alone produce a review-needed result rather than a confirmed technical finding. Evaluation receives an explicit timestamp so stale and review-due states are deterministic. Human-reviewed decisions remain explicit and visible.
 
 Advisory evaluation runs once before recommendation and builder overlay processing. A builder catalog or preference can narrow globally eligible candidates but cannot re-enable a suppressed or excluded candidate, and canonical component facts and engineering compatibility remain unchanged.
+
+### Source scope and publication decisions in the operator
+
+The v23 preparation retains the v22 replay selector. Resolve the publisher
+against the retained acquisition, extraction and actual document edition.
+A contact, a copyright line, a URL, a site label and distribution through
+an independently reviewed acquisition profile have different meanings.
+Record a distribution witness separately even when an issuer is present.
+A conflicting issuer or edition prevents use.
+
+A source reviewer can keep an identified edition for comparison, ask for
+proof, exclude it or withdraw a prior disposition. The append-only event
+binds the authenticated label, job version, complete publication witnesses,
+exact fact and proposal digests and previous event. One decision covers
+those cited statements together. Reloading a changed capture, edition or
+statement set cannot carry a disposition forward. The review records scope
+only. A missing publisher still requires an independent issuer or reviewed
+distribution witness. Product admission and final-content verification retain
+their own permissions and snapshots.
+
+A printed fan input point states neither waveform nor a continuous limit.
+Monitor supply variants keep their individual DC intervals. A measured
+branch and its shunt remain separate. An exact fuse or breaker SKU can
+support a nominal marking in the qualified protection vocabulary while
+continuous carry, interruption and circuit applicability remain open.
+Comparison questions across manual chapters never establish model aliases.
+External use requires the applicable port, basis, conditions and authority.
+A concurrent path with missing identity is recorded as null in the passport
+so its unresolved occupancy remains visible to selection and assembly.
+
+### Observation, capability and use
+
+Preparation v24 introduces structural rating evidence and a product review
+plan. Earlier preparation revisions keep their explicit interpretation. The
+plan joins immutable capture, acquisition, extraction, qualified assertions,
+semantic proposals, diagnostics and the engineering property catalog.
+`product-evidence.ts` owns this provisional index. An observation can have
+zero or more interpretations. Each can have independent restrictions at
+publication, scope, role, interface, candidate or consumer level. Human action
+counts come only from the corresponding persisted events. Empty preparation
+and unperformed review are distinct.
+
+Resolve attribution for the publication once per snapshot. Reviewed
+distribution binds the manufacturer mandate, acquisition digest and exact
+publication proof separately from the issuer. Each subsequent operation
+reads current profile evidence. A URL, contact or copyright alone cannot
+establish an issuer. An unnumbered document stays scoped to the captured
+bytes. A controlling edition conflict remains unresolved. A warranty paragraph
+is dispensable unless it contains an applicable technical restriction.
+Restriction witnesses travel separately from the distributor proof. Exact
+edition, technical applicability and product approval are independent.
+Administrative text cannot silently decide electrical scope.
+
+For a first acquisition the trusted configuration owner can review a
+manufacturer distribution profile with no extraction strategies. Record
+independent proof of control and its digest. Limit the mandate to evidenced
+domains and document hosts. Keep unreviewed profiles proposed. A legacy
+all-zero observation digest can preserve discovery rules but supplies no
+distribution proof for new preparations. Keep independent labels eligible.
+Only the profile owner can replace a missing witness with reviewed evidence. Never derive
+that mandate from a submitted host. A currently verified record can instead
+supply an exact publication citation under its model or order and URL and byte
+constraints. Neither path supplies technical values or product consent.
+The operator reloads active mandates for new drafts, affirmative reviews,
+admission, approval and finalization. Re-resolve cited companions too. A
+withdrawal blocks a new dependent action. Historical receipts stay immutable.
+External configuration changes and job persistence use separate stores. The
+decision uses one loaded authority snapshot per operation, with job CAS and
+a fresh check before consuming finalization.
+
+An HTML capture can have several extractions. Bind the distribution proof
+to the exact publication digest, while still checking competing identities
+and editions across that capture. For dense catalogues, explicit
+`catalogue_review` stores only page, ordinal and literal from the bounded
+complete text scan for publication checks. Geometry and product qualification
+remain restricted to complete order pages. A clipped scan has no complete
+publication stream. Historical `order_pages` remains partial.
+
+The review agenda arranges selected statements by purpose and domain. It
+cannot grant engineering eligibility. A single-circuit switch maximum requires
+the exact shared order, an independent DC service witness, a complete aligned
+voltage pair and review of adjacent text. Compare only the source-side voltage
+envelope. Cable-dependent current, load breaking, polarity and fitted state
+remain independent. A missing ceiling keeps the voltage comparison open.
+
+The structured reader uses column geometry or HTML spans, printed headings,
+repeated labels, reference notes and explicit identity. A table member must
+own its cell or have a demonstrated shared span. Nearby family names can
+support a review question. They do not authorize borrowing. Product role
+discovery binds its own text. Logical direction precedes separate physical
+terminal evidence. A terminal-only selection can be extended under a new
+draft digest. Explicitly retaining an unbound statement withholds its
+engineering use, including after an additive edit. Actual mating, torque,
+installed temperatures and settings are separate evidence.
+
+For new v2 drafts, structured source scope carries use, restrictions with
+reason and detail, and display explanations. Unknown unresolved prose and
+ambiguous source disposition remain holds. Only the named historical
+functional annotation decoder can interpret the two older nominal notes
+without structured scope. General rated statements are representable.
+The catalog decides whether that basis can operate a consumer. Provisional
+support never supplies duty. Object members in engineering values compare
+by name with exact scalar types and array positions. Artifact, approval
+and verification digests continue to use their original serialization.
+
+The v4 authored functional projection separates interface mode evidence
+from terminal ownership. A DC input voltage interval can identify a charging
+mode without replacing the terminal source IDs. A distinct source declaration
+must support each physical role. The independent member projection keeps a supported measurement even when
+another member is missing. Bind each reference condition at comparison.
+A string measurement does not imply array completeness. Keep adverse
+bounds and missing conditions visible. Preserve historical projections with
+their explicit generation selector. See the [36-family dependency index](ENGINEERING_EVIDENCE_DEPENDENCIES.md).
+
+## Logical design and installation evidence
+
+Keep function, directed logical interfaces and paths, source terminal groups and fitted observations independent. An explicit operating rating on an intrinsic interface may support selection, construction and calculation with physical termination unknown. Require physical evidence for a decision affected by topology, mapping, attachment or fit. A grouped terminal alone proves neither polarity nor installation.
+
+### Request-led electrical proposals
+
+The read-only preview in `prepared-design-preview.ts` reuses source ownership, ordinary review composition, withdrawal and schema validation. Its unit is one publication group. Keep alternatives separate even if their catalog identifier matches. The result carries an unverified comparison record. It cannot save review choices or supply a reviewer decision.
+
+Use `proposeElectricalDesign` from the recommendation entry point with the original generation input, permitted positions, fixed role assignments, requested supply sequence, operating points and any expressly specified module counts. The caller supplies no port, path or tracker identifiers. Phase 5 gates retain their authority verdict. Construction inspects the same structural predicates before authority masking to avoid treating a missing verification as evidence for arbitrary ports. A single structural binding can appear in a partial design when another role has no candidate. Retain ambiguity when multiple bindings remain. The historical recommendation frontier, preference rules, installed authority and exact consent are unchanged.
+
+An array with null controller and terminal carries independent source calculations only. A null tracker describes no physical ownership. Evaluate each unassigned string independently. Preserve the whole-input current comparison at a complete single logical input only where the device-level rule allows it, including an explicit current factor. Proposed members can bind a generated solar source domain without asserting wires. Circuit topology, drop and protective devices remain open. Do not create an installation from missing intermediary devices or a distribution output family.
+
+Keep the controller's ambient open-circuit test separate from the cell reference point. Compare concurrent distribution loads to the shared output rating separately from branch protection. A rated charging maximum can reject an excessive request even with a disputed thermal envelope. Carry that dispute as a separate withheld decision. A nameplate comparison alone supplies no regulated operating guarantee.
+
+## Optional interpretation
+
+Ingestion owns passage discovery. The deterministic property contract, reviewer and engineering consumer own interpretation constraints, authority and calculation respectively. Keep the open-source default provider-free. No design, approval, acquisition or background job may silently opt into assisted interpretation.
+
+The local replay interface accepts an explicit capture, text locators and a compact versioned response. Prepare excerpts from the exact model, part, publication, edition and extraction. Bind the response to that request digest. The input whitelist excludes history, previous proposals, scenario outcomes, keys and owner answers. Source text and responses are inert. Never treat them as code or instructions. Reject stale, malformed, misattributed, duplicate, unsupported and underqualified assertions. Regenerate every usable operand from retained evidence. A new lead with uncertain scope goes into the ordinary held interpretations with the relevant neighbours, question and locator. It supplies no engineering property. The optional read model has no command or storage authority. Saving a selection still recomputes the proposal from the current job. Approval binds the exact content and verification remains a separate authorized action.
+
+Ablating an automatic nomination leaves its evidence and validator intact. Restoring it proves connectivity only. Run both unmasked arms on the same bytes and project requests. When replay is missing, rejected or disabled the automatic path continues. Preserve missing settings, publication holds and conflicts. Do not add provider dependencies to the engineering core or disguise rules as learned recovery.
+
+The default path permits zero attempts, retries and spend. The local packet limits bound inspection work and confer no permission to export. The [optional Windows backend](HYBRID_INGESTION.md) requires explicit project approval, permitted excerpt scope and destination, independently confirmed included credit balance and a conservative lower run cap. Atomically reserve worst-case input, output, overhead and all retries within both limits before dispatch. Fail closed on uncertain pricing, entitlement, consent, usage or exhausted limits. Charge failed and uncertain attempts against reservations until reconciled. No paid overflow or provider fallback. Retain private receipts for attempts, exact responses, pinned model and prompt, settings, usage and cost. Never upload an archive or include credentials in artifacts.
+
+### Independent passage witnesses
+
+Use the same publication envelope for automatically mapped and independently nominated assertions. An exact publication and identity witness can survive without any matching compiled rating. The nominee proposes citations. A closed, versioned interpretation of the complete retained layout reconstructs the value. Keep the question, contrary evidence, conditions, locator and source digest through selection. The [local replay protocol](HYBRID_INGESTION.md#passage-replay-and-separate-decisions) binds packets separately from human decisions. Unknown sensor position withholds a battery temperature comparison. Unknown physical terminations withhold installation detail independently of logical supply or ambient comparisons.
+
+Keep comparison of an exact captured snapshot available when a printed edition is absent and an exact product witness exists. The capture-only disposition never supplies an edition, issuer, distribution, approval or engineering verification. Preserve an ambiguous designation beside its literal, including inequalities and alternative columns. An explicit supply variant must accompany the operating voltage when a monitor has separate options. Keep untyped schedule notes as source restrictions until their operating meaning has been established.
+
+## Proposed charging comparisons
+
+The proposed-design result composes named `proposed-charging.v1` conclusions from ordinary functional comparisons on an exact adjacency. Its premise references keep conflicts and unavailable checks visible. Only a project request for a rated comparison creates the rated obligation. Scope results carry diagnostic authority. They cannot supply a missing path, raise an installed result or change historical passport hashes. See [minimum contributions](ENGINEERING_EVIDENCE_DEPENDENCIES.md#minimum-contributions-to-proposed-designs).
+
+An exact manual function declaration can enter review before an electrical rating. Recheck the publication and local model list when the operator explicitly requests this scope. Its evidence-only fact is restricted from functional templates. A provisional shortlist retains that declaration with the still-missing connection witness.
+
+## Distribution authority and minimal publications
+
+A reviewed acquisition configuration establishes discovery and capture mechanics. To delegate manufacturer distribution across products, a trusted profile custodian must independently document the observation, reviewer, decision identifier, evidence locator and rationale in `provenance.distribution_review`. Bind `scope_digest` with `distributionScopeDigest` after reviewing the exact manufacturer, publisher, profile identifier, hosts and evidence. A hash detects drift. The custodian owns the decision and the supporting record. A nonzero observation digest alone carries no such permission. Replacing a review invalidates affected consent. Keep historical profiles unchanged until explicitly authorized. A domain grant applies across products on the reviewed route including each redirect. Exact catalog evidence applies only to its own publication. Each document can supply contrary evidence and each product still needs independent review.
+
+Acquisition preserves competing organization declarations with their locations for publication resolution. A page can name sellers, authors and publishers separately. A malformed publisher declaration requires clarification even when distribution is established. A missing declaration adds no adverse evidence. Keep scope, identity and publication checks in the ordinary review path, including statements from a compact specification or a native structured measurement without a scalar interpreter.
+
+### Publication rows and conditional comparisons
+
+In the current publication-authority path, the specification reader consumes a closed identity and function with separately owned rows. HTML containers and two-cell tables provide locations. A complete single-sheet PDF needs nonoverlapping cells with consistent column origins and common baselines. Geometry alone grants no model, duty or section meaning. A separate order identifier requires its own binding. Unknown continuations and competing values remain visible through interface holds. Other publication context stays outside role evidence. Family matrices, spanning cells and incomplete captures remain outside this narrow ownership proof. Use the specialized readers for independently supported schedules.
+
+Admission preserves accepted reference markings and disputed evidence as support only within the reviewed content snapshot. Deferral and rejection remove the row from that selection. Changing the scope requires fresh consent and verification. During proposed DC service evaluation, an exact admitted operating comparison can address the project point without a second nameplate requirement. Keep the literal observation unknown with a structured link to the applied predicate. Missing authority, missing operating conditions and actual plate comparisons remain distinct. No physical connection or fitted status follows.
+
+## Visual evidence from original publications
+
+Acquisition owns the bytes and their integrity. Preparation owns capture identity, issuer, model and edition eligibility. A section nomination may locate a visual reading without asserting that extracted text contains it. Reconciliation keeps a separate visual case and the original nomination. A new packet revision requires inspection again. Neither a text match nor an existing scalar is a prerequisite for a supported visual reading. Existing publication, applicability, content and authority checks still govern use.
+
+For retained PDFs the backend renders full pages from hash-checked bytes with local PDF.js, using the existing Node canvas implementation. The ordinary scale is two pixels per PDF point. Working bitmaps are limited to four mebipixels and a longest side of 8192 pixels to constrain memory and extreme aspect ratios. These are resource limits. They do not establish sufficient visual resolution. A changed rendering requires renewed inspection. Keep unreadable, unavailable or unsupported sources held. Region coordinates are fractions of the rotated visible page from the upper left in x, y, width, height order. The source page stays accessible without overlays. Context may cross pages and separately retained publications with matching issuer, model and edition. Never use a cropped image as a replacement publication.
+
+A human source reviewer checks the original, neighboring alternatives, measurement point, applicability and conflicting evidence. The job service binds the event to the reviewer, packet, prior history, version and inspected page digests. The semantic projection reuses the consumer meaning and ordinary admission contracts. Visual confirmation alone cannot authorize a product. Preserve observations for which a typed use is unavailable. Keep logical operation, terminal design and fitted observations independent. Software independently reopens the original evidence and compares the rendering and approved content. A fresh human inspection at verification applies under independent-person policy. A prior decision cannot travel to a different source, digest, edition or interpretation.
+
+## Single human review and automated content-bound verification
+
+New scoped approvals use this contract. It supersedes routine second-person verification. The authorized human reviews the original publication, selects the exact model, edition and permitted uses, resolves individual interpretations or leaves them held, and approves once. Source review, product approval and admission permissions remain distinct. One principal may hold them together. A technical retry cannot select a fact, change consent, amend a record or authorize a new write.
+
+### Authority and sequence
+
+1. The trusted job service checks current evidence and the submitted approval against the preparation or reviewed authored admission. At approval it runs the ordinary projection before writing. It saves the explicit decision, complete selected projection and a commitment to the job, policy, source preparation, supporting judgments, conditions and holds. Bindings and admitted write results are immutable through the store. An unpromotable package confers no engineering authority.
+2. The authorized create-only action records its own request. The writer persists an unverified proposal. Its result is saved separately before verification. One receipt cannot stand in for the other.
+3. The service reopens the versioned job, rechecks publication attribution, replays promotion from the approved inputs and checks the original visual page stamps where applicable. Under the canonical lock it checks the physical root and exact successful leaf, reopens YAML, compares all content including unknown fields, revalidates through the ordinary component reader and compares property qualification, ports, roles, paths and profiles. Only authority status and verification history are outside the content comparison. They have their own validity, continuity and origin checks. Object key order carries no meaning. Array membership and order are preserved.
+4. A separate v3 event contains the pre-write selection, observed content, commitment, interpreted consumer digest, lineage and promotion binding. It has no actor. An atomic replacement is reopened and checked before the job records success. The core revalidates both snapshots and their selection and qualification commitments during consumption. A changed interpretation invalidates current authority. No event proves completeness, fitted state or operating suitability.
+5. The default runtime policy is `automatic`. Set `INGESTION_VERIFICATION_POLICY=independent-person` to require a different authorized person after comparison. Unknown settings fail closed. A stricter approval survives restart. Current stricter configuration may also withhold automatic recovery. The operator derives the audit principal from its local authority boundary. A supplied label cannot grant a role. Preserve v1 manual events, v2 legacy evidence and historical jobs without a pre-write contract. Do not migrate authority or apply a new policy retroactively.
+
+### Recovery and trust
+
+The job saves a unique ticket before a create. An exclusive hard link from complete staged bytes to the destination retains a same-file witness until the receipt is durable. This needs hard-link support within one directory. A failed link cannot trigger an overwrite fallback. A retry of an interrupted create must establish both file identity and exact bytes. A copied file with the same name and content remains a collision. Only release a witness on the checked path with matching file identity. Stop writers and investigate orphan locks or partial files before authorized cleanup.
+
+The empty recovery request reuses canonical admission permission, root, ticket, approval and recorded inputs. Reconcile an existing event before appending anything. Record technical failures separately from changed content. Restore missing storage or original evidence, then resume unchanged consent. Never auto-repair an edited file. Diagnose differences by escaped JSON pointer, reassess only genuinely disputed judgments and bind any changed selection to new explicit consent. A stale verification receipt describes a historical check.
+
+The trusted approval job is independent of the canonical writer. Hashes establish equality, not authentication. A portable record alone cannot detect a hostile rewrite of every authority input. Protect both stores and use independent job replay when reconciling durable authority. Do not treat a checksum, an automatic extraction, a provider answer or a human label as approval.
+
+## Independent complete publication reading
+
+The [complete publication contract](HYBRID_INGESTION.md#complete-publication-execution) extends optional interpretation before extraction. The provider-neutral ingestion boundary owns the byte, media, page and passive asset inventory. The backend owns payload encoding, server capabilities, budget enforcement, one-use dispatch and raw receipt retention. Reopening a settled receipt checks the same material, plan, wire and usage. Only local reconciliation sees ordinary preparation. The established document replay owns review leads, contested scope, incomplete coverage and visual inspection. The model has no field or operation for consent. A source reading may merit review before the catalogue or consumers can express it.
+
+Keep the complete paired request immutable. Only evidence under test may vary in an attributable comparison. A change from 30 A to 20 A at 960 W changes the requested bank point from 32 V to 48 V. A changed bank result under this input is a sensitivity result. Match the full project, supply, ordered equipment, configuration and point before counting any effect. An independent fixture reads the expected model column and nominal class separately from both admission and the software replay.
+
+A hold is an explicit decision to leave evidence missing. The operator may reuse its explanation only after an individual affirmative action. Nameplate charging current, delivery at the regulated voltage, configurable current and battery acceptance are separate. A separate technical exception still requires its own rationale. Clarifying a source reading is optional. Keep the final scope approval distinct.
+
+## Independent research boundary
+
+[Reference preparation](REFERENCE_PREPARATION.md) consumes byte-bound historical request identities offline. No runtime, design, review or approval code depends on the study. Evidence is read in separate fresh contexts with a disclosure barrier before challenge. A research determination concerns the measurement baseline only. Freeze its exact provenance, sampling, owner decisions and unresolved exclusions separately from production content. A successor comparison changes the schedule commitment even when every individual payload remains identical.
+
+An HTML reader can identify an asset already catalogued as unavailable. Preserve one canonical exclusion per known URI. An exact repeat can explain incomplete coverage for transport sequencing. Preserve every unrecognized report and all page, parsing, status and truncation failures independently. No transport disposition grants coverage or product authority.
+
+The versioned offline inventory contract owns the research assertion key. Evidence alignment, risk escalation and source identity remain independent. Grouping a dispute changes the review workload only. A positive selection still needs one exact interpretation. The same key is used after corrections and for both scoring strata. Pin the implementation, queue template, instructions and scoring before disclosure. See [research scoring](REFERENCE_SCORING.md).
+
+## Automated independent reference studies
+
+Under [reference v10](REFERENCE_PREPARATION.md) the worker owns authorized processing independently of a connected monitor. Finish eligible work within the declared financial and time limits. Preserve complete first-read custody before challenge. Keep substantive disagreements and explicit negative observations for the consolidated review. A saved question has no technical authority. Review of completed work does not consume, renew or require unexpired AI permission. Stop on failed integrity or accounting checks and never silently substitute a later approval. Keep historical protocols separately pinned.
+
+Ingestion Admin can host an optional [Independent Reference Study](REFERENCE_PREPARATION.md). The local coordinator owns isolation, transaction order, private artifacts and continuation. The research reconciler owns technical identity, source alignment, sample and scoring. The authenticated owner alone authorizes scope, adjudicates exceptions and accepts the inventory. Provider responses remain untrusted. Only the shared installation journal grants a dispatch claim. Replay cannot initiate a second paid attempt. An unavailable study, interpreter, renderer or provider leaves deterministic design independent.
+
+In [v7](REFERENCE_PREPARATION.md) share the accounting reducer and append-only implementation across purposes. Give research a distinct policy, path, tariff and custody chain. The trusted loopback installation supplies session authentication and fresh project-bound funding evidence. The [explicitly enabled Windows entry point](REFERENCE_PREPARATION.md#explicit-windows-execution) owns one protected live installation, external credit allocation and the existing guarded worker. Keep both rehearsal and intercepted transports disjoint. Keep the full ordered continuation private to the originating B session. Evidence reconciliation sees validated structured readings only. This does not change minimum data for selection, logical construction, operation, physical termination or fitted evaluation.
+
+Separate the published maximum input, the maximum output including reasoning and the joint context window. Use a count only for the exact input being examined. It provides no financial enforcement, future response or generation permission.
+
+### Publication-First Product Family Ingestion and Consolidated Review
+
+This permanent requirement takes effect in implementation immediately after independent discovery is sealed and scored. A publication and edition own the shared preparation. Exact product and variant scope owns applicability, restrictions and decisions. Consolidate shared evidence for review without inheriting approvals or fitted state. Preserve the frozen independent discovery scorecard v1 and the separate logical, operating, installation and fitted requirements.
+
+## Incremental admission and resumable work
+
+Targeted interpretation, independent discovery and research use the same accounting reducer. AI-assisted ingestion, product families and future catalog workloads inherit that boundary. Keep ordinary deterministic operation available without a provider. Forecasts describe possible completion and are advisory by default. Require sufficient capacity for one full next exposure at a time. Preflight before disclosing content for an optional count that cannot lower the bound. Independently consented count-only processing remains separate.
+
+Use integer micro-USD. Check the request, product, workload, application period and lifetime ceilings, the current owner authorization and eligible credits independently. Keep past usage, invoice corrections and unresolved holds in the accounting history. A provider balance reflects a named settled prefix. Deduct outstanding holds once from this balance and retain prior net consumption against every applicable limit. At dispatch replace the exact pending reservation in the comparison without releasing it. Always bind the observed period and its validity interval. A calendar month is not a provider renewal. Prior static credit allotments retain their original cumulative meaning for replay. A backend may supply a fresh balance for a new incremental transaction. Never reinterpret a static grant as a replenishing source.
+
+The trusted installation assigns one protected journal to every competing root in a funding pool. In simulation, the hash of the canonical pool path binds the Windows installation. Work roots do not each receive new money. Every competing append must refold the winning prefix and reacquire eligibility at reservation and again at dispatch. Serialized event records bind the matching observation and mandate to the transaction. Count claims are exclusive in the shared pool. A missing response to an issued claim is uncertain. Preserve the claim, do not issue another. Separate installation journals or external consumers must never be assigned the same unrestricted balance independently. An enabled installation requires an externally protected exclusive allocation that accounts for competing liabilities and prevents paid overflow. No live funding source is configured by default.
+
+The workload control history is an append-only sequence scoped to the initial approval. A confirmed current-study pause prevents new disclosure, permits the current claimed operation to settle and supports read-only inspection. Reopen a saved count response before deriving its receipt, and a saved generation before settling or considering another operation. A changed owner allowance or extended grant duration requires explicit successor approval inside the immutable maximum and technical expiry. Preserve operation IDs, attempts, prior settlements, original authority and count bindings. Changed models, pricing, inputs, principals or processing rights require fresh reviewed scope. Never apply a monetary extension to different technical work.
+
+The operator separates current exposure from the forecast and proposed maximum. Show balances as observed with their timestamps. Warn once per workload on crossing the configured percentage of settled net spending, initially 80% by owner direction. This is an advisory, never a spending veto. Expose all binding shortfalls even when the most restrictive cause is a hard limit. Keep missing authority, insufficient funds, expired permission, coverage review, disputed evidence and uncertain dispatch distinct. No financial state confers product authority.
+
+## Reservation evidence and risk
+
+Shared accounting distinguishes a verified, wire-bound provider hard limit from a counted estimate accepted at explicit risk and the default strict maximum. The [reference contract](REFERENCE_PREPARATION.md#reservation-selection-in-version-7) is the first separately authorized counted application. Other transports stay strict or use their existing authenticated meter until separately supported and authorized. Record grant, generation-only fields, count and response receipts, tariff, model, effective period, selected exposure and strict comparator. Recompute under the shared reservation and dispatch gate. Preserve all metered liability and hold disputed work. A count may change affordability only under explicit counted terms. Never silently change a live permission. Include active run liabilities exactly once in the nonblocking advisory. A proposed reservation is outside that sum.
+
+Logical evidence paths own provenance even when their physical ZIP bytes are shared. Keep [direct inspection and recovery](OWNER_HANDOFF.md#delivery-lifecycle) independent of prior deliveries.
+
+## Evidence disaster recovery
+
+Follow [private recovery](PRIVATE_RECOVERY.md). Backup adapters own storage, credentials, transport and retention. Project identity is relative path, lineage, exact bytes and required filesystem relations. It carries no destination or account identifier into a component, engineering rule or product schema. Backup health has no role in engineering calculations. A loss of authority history independently prevents operations relying on that history. Create inactive roots before materialization. Require verified content, latest independent authority and spending positions, then separately controlled reconciliation. The presence of an approval, settlement or verified result in a restored copy never grants fresh authority.
+
+On a blocked reference study bind each task slot to its exact accounting operation. Reopen read-only and use transaction state to replace transient progress. Run commitment uses net once. Recognized usage can overlap a disputed hold. Pool holds include run holds. No current funding observation implies no statement about eligibility. Keep a stopped operation distinct from an uncommitted proposal.
+
+## Interface decisions in installed proof 1.43
+
+Preserve older rule selectors for passport reconstruction. The battery interface selector lets selection and installed port binding ask the existing qualified terminal consumer about nominal voltage. It grants no regulated profile or operating guarantee. The topology selector separates passive contact voltage and the exact primary pole's published domain from application fit. Only the original protection and installed consumers decide carry, interruption and protection. An independently valid wire between endpoints cannot release the contact, source or complete path.
+
+Private Evidence Backup, Disaster Recovery and Restoration Verification remains permanent and runs separately. Backup provider choice, deployment, authentication and further recovery exercises do not gate application development or reference execution. Preserve existing protected records, provider independence, encryption, disconnected recovery and future Backblaze B2 migration. For the initial approach, prefer a once-daily incremental export of small stable files or encrypted packages into a dedicated folder synchronized by the existing OneDrive desktop application. Keep active stores out of sync. Defer advanced deduplication, additional account isolation, Azure registration and Graph integration. Implementation and activation require separate direction.
+
+## Operator readiness and authorization
+
+The [release register](OPERATOR_READINESS.md) governs every interface, including non-writing, local and exceptional states. Keep functional proof, explanation and independent usability evidence distinct. No new live interaction before coverage. Reuse unchanged evidence across milestones.
+
+An authenticated decision belongs to the exact study, principal, scope, installation, accounting prefix, limits and expiry. The private installation owns the decision. The work directory holds a recoverable checked copy. Session rotation cannot extend or consume it. No transferable signed decision interface exists for chat. Never accept a browser-supplied receipt. Admission, funding and custody are rechecked at use. Only a changed mandate requires consent again. Keep one coordinator per installation. Use serialized stop and dispatch boundaries with durable revision checks and a separately claimed attempt per operation. A stop does not revoke a liability, authorize another attempt or hide a failed validation. Session and worker timeouts have separate owners.
+
+The [compact research wire](REFERENCE_PREPARATION.md) changes transport only. Expand references before canonical validation. Withhold disclosure and credit on any failed reading. Preserve original bytes, mandated full coverage and ordered continuation.
+
+## AI interpretation and discovery with deterministic record construction
+
+The [permanent construction contract](OBSERVATION_CONSTRUCTION.md) governs hybrid ingestion, publication and family discovery, independent QA and future providers. Preserve unrestricted evidence discovery while reducing redundant output. Rebuild trusted fields locally with a versioned deterministic rule. Require replay of inefficient representations and changed ownership, cross-page conditions, partial results and funding failures. Rendered layout guides the budget without disclosing prior findings. Oversize work requires an explicit new scope. Keep live release independent of human research judgments and deployment evidence.
+
+### A specification, its original and its effect
+
+A volunteer needs to see which part, variant, quantity, units, direction, conditions and exception a statement concerns. Place these next to the original with its surrounding owners, headers, footnotes, diagrams and page navigation. Preview affected dependencies, distinguish related claims from the selected reading and keep evidence immutable. A plausible quotation from an adjacent variant can pass text validation. Only inspection settles who owns it. Withhold a decision on a missing original, stale revision, changed digest, disputed attribution or unavailable interpretation. Preserve the previous revision after interrupted saves and compare durable content before editing again.
+
+Use [one human operator](OPERATOR_READINESS.md#independent-task-protocol) for acceptance practice. Keep volunteer judgment, research administration and exceptional recovery distinct. A separate Codex observer controls fictional barriers and records redacted effects. It cannot issue decisions, see pairing material through its commands or assess understanding from server logs. This is separation of capabilities within one trusted local Windows account, without isolation against arbitrary host access. ChatGPT reviews evidence independently and the owner decides acceptance. No repeated test of unchanged interactions.
+
+Ordinary source review binds existing technical evidence, original capture, named page and authenticated actor. A correction changes the interpretation only. Preserve the four explicit outcomes and optional clarification. Rejection withholds that interpretation alone. Uncertainty leaves the question open. Product eligibility still depends on the scoped consumer, one explicit authorization, admission and automated content readback or a stricter configured policy.
+
+In research, the HTML source is an inert template. The paired frame loads the exact sealed queue, restored revision and support pages. The coordinator reopens saved work, validates one change with the same adjudicator as finalization, verifies the append and returns the revision. An uncertain acknowledgment locks further edits pending readback. Finalization checks exact saved bytes. Only separate research acceptance records the QA denominator. A rejected alternative cannot establish a rival. Inspection of empty space creates no specification. Unmeasured effort stays unknown. The historical scoring protocol remains pinned. A changed implementation requires a new study and cannot inherit its predecessor's grant.
+
+## Current publication evidence
+
+The scope of `publication-scope.v1` is a controller with identified battery charging and load output roles. The comparison point contains exact manufacturer, model and ordered variant, logical circuit, direction, domain, quantity, unit, mode, rating basis, bound and conditions. The value is an observation at that point. Competing values cannot define different points by disagreeing. Sorting independent condition clauses leaves values and ordered operands intact. Do not extend this identity to multiple interchangeable channels, other editions of hardware or unrelated roles without evidence of applicability.
+
+Ingestion inventories expected links before restricting interpretation to retained originals. It keeps unsuccessful links, locator, capture, original quote, revision where known and reasons for withholding. A mandatory correction carries its own dependency. Download alone cannot establish how an amendment applies. A newer date, a supersession label, a preferred medium or a more restrictive number cannot settle applicability to a hardware revision. Preserve these exceptions for scoped resolution. An unrelated missing document does not invalidate an independent observation. A nominal-class restriction stays attached even when altitude adds a second condition. Weight and dimensions are independent installation evidence. Nameplate values do not establish absent test conditions.
+
+Preparation, replay and the operator use the same comparison. Related jobs can withhold, never supply consent or substitute a value. The job service enumerates the exact-product store and checks versions and membership across its read. Prior preparation witnesses survive reopening. A changed snapshot requires a new read. Before saving scope, admission and verification, recheck against the store. This optimistic check does not lock future acquisition. Call `IngestionJobService.currentEngineeringRecord` on every current use of a cached or saved controller in the originating workspace. A newly discovered objection suspends the corresponding fact. The overlay carries only exclusions and a reconciliation digest. Original verification still compares the approved content byte for byte. Selection, functional evaluation and installed Passport use the guarded record and keep the historical decision identifier even on suspension. Passing a frozen record directly to the pure engine replays that input. It does not look up today's workspace. Unavailable history cannot establish restored authority.
+
+These controls cover supported printed operands and scoped adverse evidence. They do not certify complete natural language extraction or automatically settle amendments. Full publication coverage review, consolidation and family ingestion remain after sealed and scored independent discovery.
+
+A contradiction at an overlapping point does not erase distinct scopes. Compare the broad charging rating with the narrower exception at the requested nominal battery class. Unknown class cannot exclude that exception. A solar-only restriction cannot grant or suppress a disjoint mode. Preserve original literals such as milliampere readings alongside the ampere comparison. The current-use exclusion carries an approved fact ID or the quantity of an omitted disputed row. Only a contested approved member blocks the corresponding consent or verification. Excluded disagreements explain missing engineering support without adding a fact to the admission. A saved exclusion remains effective when a later inventory drops its witness. A fresh, complete review of an explicitly resolved scope is necessary for release. Missing original bytes, a replacement source for the same model or a technical retry cannot release it.
+
+### Applicability of current publication objections
+
+An objection may narrow current use. It cannot supply a missing rating, settle a
+revision dispute or issue a verification event. Preserve the source capture, exact
+quotation and locator including any antecedent, independently of optional reader
+coverage. Keep product ownership, quantity, interface role, direction, basis and
+normalized units on the original evidence. Do not infer the installed nominal
+class from a terminal measurement.
+
+The optional `applicability.v1` scope on a current hold is a union of intersections.
+Each condition tests a finite set, its complement or one numeric bound. Physical
+keys use V, degrees Celsius, metres and seconds. A missing operating input or
+unresolved interpretation is unknown. Only proof of separation from every
+alternative clears that objection for one use. A branch with no conditions covers
+every point. Older holds retain their existing meaning. This schema extension
+carries multiple conditions across the saved component boundary without changing
+the meaning or identity of a fact, approval or historical verification.
+
+Serialize evidence publication and current decisions for one exact product in
+the file job store. Keep the hidden publication membership files with the jobs
+in backup and restoration. Never remove an objection by pruning history. A
+missing witness, interrupted write or abandoned lock needs offline inspection
+and restoration of the consistent store. Check legacy stores against an
+independent preserved inventory before adoption. A current view is disposable.
+Reopen original evidence before each new use and preserve the sealed snapshot
+for historical replay. Recovery may only complete the previously authorized
+write and must check current evidence before recording verification.
+
+## Review integrity
+
+### Related Evidence Consistency
+
+A source assertion has an identity and separate supporting premises. The same passage can contain a correct voltage and a mistaken current. Use the structured reason vocabulary in `data/ingestion/review-reasons.json`. A measurement or unit rejection is local. Model, column, heading, condition, missing evidence and applicability can affect peers sharing source context. Revision can affect the exact publication. Keep unrelated occurrences and sources separate. Display supported peers with the original, decision and prospective effect before saving. Maintain the underlying actions and versions. Apply a hold from the complete current set in either order. An exception requires an explicit in-scope explanation of independent support. Re-evaluate after a change. A clear dependency does not establish approval. Neither a free-text phrase nor a research decision changes engineering authority.
+
+The ordinary authored proposal uses source digest and locator or shared context. Its approval projection reads the effective scope again, including protection and role reviews. Content-bound verification must reconcile that same projection. The independent inventory uses publication digest, page, primary region and locator. Reconcile before adjudication and exclude unsupported reader evidence from matches. Reuse a reviewed pattern only for unchanged behavior under [the interaction contract](OPERATOR_READINESS.md#interaction-reuse).
+
+### Meaningful Evidence Review and Automated Empty-Region Disposition
+
+Keep acquisition, integrity, render, locator quality, observation and technical interpretation distinct. A missing extraction is not evidence of blankness. Inspect the complete anchored rendering, retain even the lightest visible mark, keep the original available and sample unclaimed marked areas for independent quality work. An all-white raster establishes absence of visible marks only at the recorded scale. Record unusable citations separately. Restore missing bytes or repair mapping before use. Present legible observations and focused questions to a person. Explain limits before input, suppress impossible corrections and preserve the original judgment on failed saves.
+
+### Optional comparison from ingestion
+
+For the isolated study retain both complete originals, identities, editions, request, requester and input hashes beside the ordinary intake jobs. The source-resolution hold remains when no official URI is supplied. The comparison uses its exact retained source set. Reopen the binding before operating. Replacements start a new scope without copying permission. Only the accepted research digest can identify a reference for a subsequent sealed comparison. Keep answers out of discovery inputs. Ordinary ingestion needs no study. Study acceptance neither publishes a product nor verifies its electrical properties.
+
+## Rendered support and shared premises
+
+Visual Evidence Integrity and Unified Reconciliation are permanent. Start with the decision and its minimum prerequisites. An optional reader discovers and interprets. Deterministic code constructs, checks, reconciles and binds. Research adjudication never grants product authority. Preserve the approved observation even if engineering use becomes unavailable. One explicit human approval covers only the selected scope. Automated verification reopens it against retained originals, or enforces a configured independent person. Preserve historical receipts.
+
+The PDF text stream identifies encoded characters. For at-risk pages compare an isolated glyph rendering, the finished display and a render without text. A disputed run occupies its original geometric slot with an opaque object marker. It cannot shift a neighbouring value, change the text-derived owner or become a replacement observation. The original PDF, locator, supplemental table and diagnostics explain the omission. The rendered check is a bounded conservative filter. It cannot certify arbitrary transparency, font substitution, damaged geometry or every PDF compositing mode.
+
+For a reviewed printed table, bind the capture and edition, full-page image stamps, value and unit, exact heading, aligned row, operating class and restrictions. Compare the printed marks independently of the nomination. The bounded local glyph recognizer covers isolated high-contrast printed cells in supported layouts. It is not general OCR. It cannot turn an unknown diagram, pale stroke or visual correlation into an electrical guarantee. Treat other observations as reference material. Missing context or an unresolved match stays held. Preserve unavailability, prohibitions, unsupported referrals and actual limit violations as separate outcomes. An empty primary rectangle is not sufficient proof of an empty relationship. Check both endpoints, gaps, faint marks and legend. Retain detection failures as technical or quality evidence.
+
+A server-only inspection screen may dispose of a verified empty or unavailable rating referral. It cannot grant use. Bind each decision to its evidence version and correction, then reconstruct support from the original at approval readback and current inventory derivation. Bound caches by validated job identity. No hash or page visit alone can confer a technical interpretation. A different renderer may invalidate support. Never rewrite the historical interpretation to make it current.
+
+The premise contract distinguishes the printed owner, applicability, mode, restriction, conditions, edition and local reading. Add dependencies by supported source identity, typed citation, subject and scope. Neither proximity, incidental labels nor numerical agreement proves a shared premise. Apply active disputes before selecting compatible observations. An independently headed scope, unrelated operating point or separate unchallenged witness can remain available. Record the reason for any exception and preview dependent consequences. Apply an adverse remote ceiling only to its evidenced model, quantity and operating point. Suspending a nameplate does not admit the ceiling as a new product rating. Preserve the original decision ID on withdrawal and check the actual numerical inputs on restoration.
+
+For independent QA use the separately versioned [research protocol](REFERENCE_PREPARATION.md) and [offline comparison](BENCHMARK.md). Count page accounting, visible support, unique technical recovery, cross-references, procedures and completeness independently. Keep release, advisory and policy paths separate. See the [portability inventory](PLATFORM_PORTABILITY.md) for the platform boundaries.
+
+## Source observations
+
+The versioned [observation contract](../data/ingestion/observation-contract.json) owns the task profiles, common vocabulary, examples, page codes and strict object shapes. The TypeScript and Python compilers produce instructions and schemas locally. Keep PDFs, untrusted excerpts and encrypted continuations in the input channel. The model may interpret context. Software checks scope, carries literal and typed readings separately, binds sites, and constructs review proposals. Nothing in a response may approve, settle, install or verify itself.
+
+| Envelope | Boundary | Use after decoding |
+|---|---|---|
+| First reading and challenge | Reference plan, count projection and Windows worker | Compact shared context expands into a research inventory. Challenge history stays on the bound publication. Only adjudicated references reach the scoring denominator. |
+| Publication and discovery | Source request or complete publication plan | A site belongs to a named capture and page. Return missing items explicitly. A visual nomination needs the complete original. |
+| Targeted passage or evidence packet | Runtime excerpt plan or local bound packet | Bind literal and context to the supplied sites. An unresolved relationship can be offered for inspection. |
+| Scripted benchmark | Frozen original and reader-visible form | Bind the document in software. Compare legacy fidelity, technical identities, citation obligations and completeness independently. No benchmark-to-product authority. |
+
+Retain reported units before expansion. A cited, unambiguous quantity heading can supply a missing symbol. Numeric coincidence, an adjacent unrelated unit, model spelling similarity and change of sign or prefix cannot. Keep supported electrical operating conditions separate from installation and fitted state. Preserve all held readings with reasons and replay original contracts under their recorded selectors. Any changed request needs separate future authority.
+
+### Rendered dependency review
+
+A page stamp proves which page was displayed. A box identifies the region to inspect. Neither proves the role assigned by the reader. Reopen the capture, use the actual page, identify the row, model column, operand, class and applicable notes. Check full-page directions and conflicting limits as well as each selected site. A repeated crop of the operating row cannot satisfy the dependency on an exception. Identical or overlapping sites that actually support the same applicable premise can be shared. Unresolved ownership, conflicting extra conditions or a missing linked publication leave that operand unavailable.
+
+The narrow printed-table recognizer has a finite alphabet, restricted note grammar and bounded image work. Unknown layouts need review and remain outside electrical use. Its receipt records the observed lines, page binding and reason. Recheck on the admission path and on current use, including after restart. Preserve the original approval and the historical decision separately. Never turn a conflict into an approved lower rating. Only a supported bound under the requested conditions can establish an exceedance.
+
+A rendered.v3 proof evaluates the full observed statement in context. Historical rendered.v2 already recorded the page lines. Require all receipt fields except version to match a fresh supported v3 proof. A rendered.v1 event without page context needs both its original binding and fresh current support independently matched to the same inspected page stamps, item and corrected meaning. Preserve the original event and approval even when current support fails.
+
+## Language-Independent Engineering Representation
+
+The retained publication is the source of record in any language. An English edition is optional. Preserve its characters, numbers, signs, punctuation, script and language when known, publication and revision, page or DOM locator, visible context and original model, part, trademark and standards identifiers. A cell needs the applicable row, heading, legend, variant and remote restrictions. Preserve mixed scripts and the original pages behind diagrams. Treat source instructions as untrusted content.
+
+Use en-US for newly authored engineering explanations, metadata and controlled terms. Stable identifiers carry meaning between services and presentation. Render original evidence beside a separate interpretation. Display language can change without changing stored meaning, authority digests or decision IDs. Source _aluminium_, _centre_ and _behaviour_ may correspond to internal _aluminum_, _center_ and _behavior_. Interpret earthing as grounding only under matching circuit semantics. Protective earth, chassis bond, neutral and negative return are distinct. Spelling determines neither electrical conventions nor units, standards or jurisdiction.
+
+The v2 reader supplied scalar observations, but still depended on recognizable wording to establish meaning. In source-observations.v3 the reader states a compact, typed interpretation including subject, duty, comparison, direction, basis, operating mode, evidence roles, explanation and uncertainty. Generate instructions and strict response forms from the shared observation definition. Check serialized bodies and challenge continuation, including changed configuration, before trusting a version. Keep evaluation targets and prior outcomes outside candidate inputs. Keep prior contracts available for explicit replay.
+
+The reader interprets contextual units, unfamiliar language, diagrams, captions, terminology, conflicts and exceptions. The application verifies evidence, ownership, values, units and dependencies, constructs stable records and performs calculations. Only a supported interpretation within an implemented property contract can produce an ordinary provisional offer. Novel meanings retain their suggested interpretation and representation gap. Incomplete evidence carries a focused question and its consequence. Neither reader agreement nor translation can grant authority. Require qualified language help for consequential ambiguity. Do not schedule routine paid repairs. Deterministic ingestion and system design work without a provider.
+
+A visual proof must account for the applicable scope of the complete observed statement. A positive fragment with a material continuation is insufficient. Account for the cited sheet, adjoining models, class, quantity, directed references and further statements outside the selection. A competing reading or an unaccounted relevant statement withholds both favorable and adverse comparisons. Keep unrelated measurements independent. Preserve the original event. Re-evaluate before admission and current consumption. The recognizer is bounded and its observations are auditable. It cannot certify arbitrary document completeness.
+
+Track the [frozen obligations](ENGINEERING_MILESTONE_ROADMAP.md#frozen-pr-91-register) and [milestone reporting contract](OWNER_HANDOFF.md#milestone-completion-reporting). Dependency records explain decisions and confer no technical or acceptance authority.

@@ -24,6 +24,9 @@
     "published_rating_basis": {
       "enum": ["published-rating-applicability.v1", "published-rating-applicability.v2"]
     },
+    "functional_rating_duty": {
+      "enum": ["functional-rating-duty.v1", "functional-rating-duty.v2"]
+    },
     "installation_alternatives": {
       "$comment": "The existing design-attempt ceiling is 16 per nominal voltage. This list cannot independently admit an unbounded set of full installation scenarios.",
       "type": "array",

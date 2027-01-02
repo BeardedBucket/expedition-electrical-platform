@@ -89,6 +89,13 @@ export function composeBatteryInterface(
     : [{ id: 'storage.battery', type: 'energy_storage', port_ids: ['battery'] }];
 }
 
+/** Recover just the range witnesses used by a proven port composition.
+ * Reuse the original member parser. In particular never treat nominal
+ * class, a high cutoff, or a charge-specific window as an operating range. */
+export function batteryVoltageMembers(facts: readonly QualifiedFactArtifact[], owned: OwnedRow) {
+  return facts.filter((f) => member(f, owned)?.kind === 'voltage');
+}
+
 export function batteryInterfaceEvidence(
   facts: readonly QualifiedFactArtifact[],
   allowOwnedRow: OwnedRow,

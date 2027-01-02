@@ -33,6 +33,7 @@ import { evaluateInstalledPowerTopology } from './installed-power-evaluation.js'
 import {
   currentFunctionalRatingContext,
   evaluateFunctionalEngineeringEvidence,
+  type FunctionalDutyAdmission,
 } from './functional-engineering-evaluation.js';
 import {
   currentConsumptionRatingInput,
@@ -47,9 +48,17 @@ export {
 export function currentPublishedRatingInput(
   input: WholeSystemEvaluationInput,
   catalog: readonly ComponentLibraryRecord[],
+  currentRatingDuty: FunctionalDutyAdmission = true,
 ) {
   const functional = input.requirements.functional_engineering;
-  const current = functional ? currentFunctionalRatingContext(functional) : undefined;
+  const current = functional
+    ? currentFunctionalRatingContext(
+        functional,
+        currentRatingDuty,
+        input.requirements.operating_point ? true : undefined,
+        catalog,
+      )
+    : undefined;
   const rated =
     functional && current !== functional
       ? {
@@ -72,6 +81,7 @@ export const evaluateInstalledSystem = (
   evaluationContext?: EngineeringEvaluationContext,
   projectPolicyAuthority?: ProjectPolicyAuthority,
   currentTerminalRatings = true,
+  currentRatingDuty: FunctionalDutyAdmission = true,
 ): EngineeringPassport => {
   assertPortableValue(input);
   const topology = input.architecture.power_topology;
@@ -86,14 +96,52 @@ export const evaluateInstalledSystem = (
       catalog,
     ),
     catalog,
+    currentRatingDuty,
   );
   return evaluateInstalledSnapshot(
-    currentTerminalRatings ? currentTerminalRatingInput(rated, catalog) : rated,
+    currentDomainEvidenceInput(rated, catalog, currentTerminalRatings, currentRatingDuty),
     catalog,
     evaluationContext,
     projectPolicyAuthority,
   );
 };
+
+/** A selected option and its direct installation must admit the same
+ * evidence. Keep this at fresh evaluation boundaries. Archived snapshots
+ * already carry their selectors and must not acquire current semantics. */
+export function currentDomainEvidenceInput(
+  rated: WholeSystemEvaluationInput,
+  catalog: readonly ComponentLibraryRecord[],
+  currentTerminalRatings: boolean,
+  currentRatingDuty: FunctionalDutyAdmission,
+): WholeSystemEvaluationInput {
+  const installed = currentTerminalRatings ? currentTerminalRatingInput(rated, catalog) : rated;
+  const power = installed.architecture.power_topology;
+  const separate =
+    currentTerminalRatings &&
+    (currentRatingDuty === true || currentRatingDuty === 'independent-interfaces.v1') &&
+    !power.published_domain_basis &&
+    power.edges.some(
+      (edge) =>
+        edge.kind === 'conductive' &&
+        (edge.contact_operating_point ||
+          power.installed_circuits?.some((c) => c.protective_edge_id === edge.id)),
+    ) &&
+    catalog.some(
+      (record) =>
+        record.conditional_engineering?.kind === 'contact_carry' ||
+        record.engineering_profile?.source_specification?.product.role_proposal?.protection,
+    );
+  return separate
+    ? {
+        ...installed,
+        architecture: {
+          ...installed.architecture,
+          power_topology: { ...power, published_domain_basis: 'logical-domain-evidence.v1' },
+        },
+      }
+    : installed;
+}
 
 /** Internal exact evaluation. The caller owns either current admission or
  * verified artifact reconstruction. Nested operational points use the same snapshot. */

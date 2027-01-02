@@ -5,6 +5,115 @@
   "type": "object",
   "required": ["id", "manufacturer", "model", "verification_status"],
   "properties": {
+    "evidence_reconciliation": {
+      "$comment": "Current-use exclusion overlay only. This is not admissible technical content.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "digest", "holds"],
+      "properties": {
+        "version": { "const": "publication-scope.v1" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "holds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reasons"],
+            "oneOf": [
+              { "required": ["fact_id"], "properties": { "fact_id": {} } },
+              { "required": ["withheld_quantity"], "properties": { "withheld_quantity": {} } }
+            ],
+            "properties": {
+              "withheld_quantity": {
+                "enum": ["charge_power_limit", "rated_charge_current", "rated_discharge_current"]
+              },
+              "nominal_v": { "type": "number", "exclusiveMinimum": 0 },
+              "solar_only": { "const": true },
+              "scope": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["version", "any", "unresolved"],
+                "properties": {
+                  "version": { "const": "applicability.v1" },
+                  "any": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "array",
+
+                      "items": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["axis", "op", "values"],
+                            "properties": {
+                              "axis": {
+                                "enum": [
+                                  "battery_voltage_v",
+                                  "ambient_temperature_c",
+                                  "altitude_m",
+                                  "duration_s",
+                                  "mode",
+                                  "duty",
+                                  "hardware_revision",
+                                  "firmware_revision",
+                                  "part",
+                                  "interface",
+                                  "circuit",
+                                  "direction",
+                                  "quantity",
+                                  "basis",
+                                  "unit",
+                                  "model",
+                                  "manufacturer",
+                                  "domain"
+                                ]
+                              },
+                              "op": { "enum": ["in", "except"] },
+                              "values": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": { "anyOf": [{ "type": "number" }, { "type": "string" }] }
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["axis", "op", "value"],
+                            "properties": {
+                              "axis": {
+                                "enum": [
+                                  "battery_voltage_v",
+                                  "ambient_temperature_c",
+                                  "altitude_m",
+                                  "duration_s"
+                                ]
+                              },
+                              "op": { "enum": ["ge", "gt", "le", "lt"] },
+                              "value": { "type": "number" }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "unresolved": { "type": "array", "items": { "type": "string" } }
+                }
+              },
+              "fact_id": { "type": "string", "minLength": 1 },
+              "reasons": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      }
+    },
     "installation_requirements": {
       "$comment": "Bounds limit reviewed data expansion during installed and portable replay. They are not product limits.",
       "type": "object",
@@ -2476,7 +2585,7 @@
       "items": {
         "$ref": "#/$defs/engineeringVerificationEvent"
       },
-      "description": "Append-only explicit human verification events. Operator labels are unauthenticated trusted-local labels. Hashes bind exact content and origin, not authenticated identity; changed content requires a new explicit action."
+      "description": "Append-only content-bound receipts. Version 3 records software comparison to the separately approved scope without an operator identity. Preserve explicit operator and legacy events."
     },
     "integral_source_protection": {
       "type": "array",
@@ -2543,13 +2652,7 @@
             "locator",
             "model",
             "relationship_id",
-            "continuous_a",
-            "wire_awg",
-            "conductors_per_terminal",
-            "torque_nm",
-            "terminal_stack",
-            "mounting",
-            "timed_publication"
+            "continuous_a"
           ],
           "properties": {
             "kind": {
@@ -2661,20 +2764,7 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "kind",
-            "source_ref_id",
-            "locator",
-            "model",
-            "dc_class_v",
-            "continuous_discharge_a",
-            "peak_discharge_a",
-            "peak_duration_s",
-            "recommended_charge_a",
-            "max_series",
-            "max_parallel",
-            "observations"
-          ],
+          "required": ["kind", "source_ref_id", "locator", "model", "dc_class_v"],
           "properties": {
             "kind": {
               "const": "battery_bank"
@@ -8857,6 +8947,89 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "publication_pending": {
+                    "const": true
+                  },
+                  "distribution_binding": {
+                    "type": "object",
+                    "properties": {
+                      "manufacturer": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "distributor": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "acquisition_digest": {
+                        "type": "string",
+                        "pattern": "^sha256:[a-f0-9]{64}$"
+                      },
+                      "publication_digest": {
+                        "type": "string",
+                        "pattern": "^sha256:[a-f0-9]{64}$"
+                      }
+                    },
+                    "required": [
+                      "manufacturer",
+                      "distributor",
+                      "acquisition_digest",
+                      "publication_digest"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "issuer_binding": {
+                    "type": "object",
+                    "properties": {
+                      "manufacturer": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "fact_digest": {
+                        "type": "string",
+                        "pattern": "^sha256:[a-f0-9]{64}$"
+                      },
+                      "publisher_locator": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": ["manufacturer", "fact_digest", "publisher_locator"],
+                    "additionalProperties": false
+                  },
+                  "site_label_binding": {
+                    "type": "object",
+                    "properties": {
+                      "manufacturer": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "fact_digest": {
+                        "type": "string",
+                        "pattern": "^sha256:[a-f0-9]{64}$"
+                      },
+                      "publisher_locator": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "brand_locator": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "sku_locator": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "manufacturer",
+                      "fact_digest",
+                      "publisher_locator",
+                      "brand_locator",
+                      "sku_locator"
+                    ],
+                    "additionalProperties": false
+                  },
                   "retrieved_at": {
                     "type": "string",
                     "minLength": 1
@@ -8915,6 +9088,7 @@
                   "basis": {
                     "enum": [
                       "nominal",
+                      "rated",
                       "absolute",
                       "operating",
                       "continuous",
@@ -9115,6 +9289,59 @@
                       "minLength": 1
                     }
                   },
+                  "scope": {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "const": "source-scope.v1"
+                      },
+                      "use": {
+                        "enum": ["declared", "nominal_reference", "nominal_clipping_power"]
+                      },
+                      "electrical_interface": {
+                        "enum": [
+                          "charge_controller.input",
+                          "charge_controller.battery",
+                          "distribution.input",
+                          "inverter.input"
+                        ]
+                      },
+                      "explanations": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "restrictions": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "model_conflict",
+                                "source_conflict",
+                                "missing_condition",
+                                "unresolved_duty",
+                                "marking_only",
+                                "unsupported_use",
+                                "ambiguous_scope"
+                              ]
+                            },
+                            "detail": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": ["reason", "detail"],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": ["version", "use", "explanations", "restrictions"],
+                    "additionalProperties": false
+                  },
                   "disposition": {
                     "enum": ["typed_consumer", "retained_source_fact", "evidence_ambiguity"]
                   },
@@ -9258,6 +9485,20 @@
                       "required": ["role_proposal"]
                     }
                   },
+                  "sources": {
+                    "items": {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": ["distribution_binding"]
+                          },
+                          {
+                            "required": ["publication_pending"]
+                          }
+                        ]
+                      }
+                    }
+                  },
                   "ports": {
                     "items": {
                       "required": ["voltage_v"]
@@ -9265,7 +9506,15 @@
                   },
                   "facts": {
                     "items": {
+                      "not": {
+                        "required": ["scope"]
+                      },
                       "properties": {
+                        "basis": {
+                          "not": {
+                            "const": "rated"
+                          }
+                        },
                         "original": {
                           "not": {
                             "required": ["source_literal"]
@@ -10092,7 +10341,8 @@
                                 "supply",
                                 "contact_a",
                                 "contact_b",
-                                "branches"
+                                "branches",
+                                "load"
                               ]
                             },
                             "port_id": {
@@ -10117,6 +10367,15 @@
                             "source_mode": {
                               "type": "string",
                               "minLength": 1
+                            },
+                            "mode_fact_ids": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "minItems": 1,
+                              "uniqueItems": true
                             },
                             "physical_terminal_group_id": {
                               "type": "string",
@@ -10869,10 +11128,12 @@
             "target": {
               "enum": [
                 "electrical.output_current_a",
+                "electrical.continuous_current_a",
                 "electrical.input_current_a",
                 "electrical.charge_current_a",
                 "electrical.discharge_current_a",
                 "electrical.output_voltage_v",
+                "electrical.connected_battery_voltage_range_v",
                 "electrical.input_voltage_v",
                 "electrical.operating_power_w",
                 "electrical.output_power_w",
@@ -11016,6 +11277,8 @@
                       "enum": [
                         "electrical.input_voltage_v",
                         "electrical.output_voltage_v",
+                        "electrical.connected_battery_voltage_range_v",
+                        "electrical.frequency_hz",
                         "battery.charging_voltage_range_v",
                         "battery.float_voltage_range_v"
                       ]
@@ -11044,6 +11307,9 @@
         },
         {
           "$ref": "#/$defs/engineeringVerificationLegacyEvent"
+        },
+        {
+          "$ref": "#/$defs/engineeringVerificationAutomatedEvent"
         }
       ]
     },
@@ -11202,6 +11468,78 @@
             "approval_digest": {
               "type": "string",
               "pattern": "^sha256:[a-f0-9]{64}$"
+            }
+          }
+        }
+      }
+    },
+    "engineeringVerificationAutomatedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "revision",
+        "policy_version",
+        "authority_boundary",
+        "recorded_at",
+        "component_id",
+        "content_digest",
+        "content_snapshot",
+        "lineage_digest",
+        "promotion_binding",
+        "approved_content",
+        "interpretation"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/id"
+        },
+        "revision": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/revision"
+        },
+        "policy_version": {
+          "const": "canonical-engineering-verification.v3"
+        },
+        "authority_boundary": {
+          "const": "approved_content_replay"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/recorded_at"
+        },
+        "component_id": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/component_id"
+        },
+        "content_digest": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_digest"
+        },
+        "content_snapshot": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_snapshot"
+        },
+        "lineage_digest": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/lineage_digest"
+        },
+        "approved_content": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_snapshot"
+        },
+        "promotion_binding": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/promotion_binding"
+        },
+        "interpretation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["approved_digest", "consumer_digest", "selection_digest", "scope_digest"],
+          "properties": {
+            "selection_digest": {
+              "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_digest"
+            },
+            "approved_digest": {
+              "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_digest"
+            },
+            "consumer_digest": {
+              "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_digest"
+            },
+            "scope_digest": {
+              "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_digest"
             }
           }
         }

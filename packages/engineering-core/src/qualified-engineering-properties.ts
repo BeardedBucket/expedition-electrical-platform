@@ -3,6 +3,7 @@ import type {
   SourceGroundedDraft,
   SourceGroundedFact,
 } from './source-grounded-draft.js';
+import { sameEngineeringValue } from './engineering-value.js';
 
 import {
   qualifiedEngineeringProperties,
@@ -22,6 +23,55 @@ export const sourcePropertyContract = (quantity: string, unit?: string) => {
   // units cannot silently select the first catalog entry in an ambiguous case.
   return exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : undefined;
 };
+// A time rating alone does not establish a discharge test. Both the reviewed
+// publication and the project comparison must name the same protocol. Keep
+// the strict per-cell endpoint separate from a pack cutoff or a BMS setting.
+export function capacityTestProtocolErrors(conditions: SourceGroundedFact['conditions']) {
+  const positive = (value: DraftValue) =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0;
+  const protocol: [string, string, (value: DraftValue) => boolean][] = [
+    ['capacity_test_hours', 'h', positive],
+    [
+      'capacity_test_temperature_c',
+      'degC',
+      (value) => typeof value === 'number' && Number.isFinite(value) && value > -273.15,
+    ], // Absolute zero.
+    ['capacity_test_voltage_above_v_per_cell', 'V/cell', positive],
+    ['capacity_test_method', 'text', (value) => value === 'constant_rate'],
+    ['capacity_test_performance', 'text', (value) => value === 'peak'],
+  ];
+  const errors: string[] = [];
+  for (const [key, unit, valid] of protocol) {
+    const matches = conditions.filter((c) => c.key === key);
+    if (matches.length !== 1 || matches[0]!.unit !== unit || !valid(matches[0]!.value))
+      errors.push('Missing or unsupported ' + key + ' (' + unit + ')');
+  }
+  for (const condition of conditions)
+    if (!protocol.some(([key]) => key === condition.key))
+      errors.push('Additional test condition requires interpretation: ' + condition.key);
+  return errors;
+}
+
+export const isInverterNoLoadMeasurement = (fact: SourceGroundedFact) =>
+  fact.quantity === 'no_load_current_less_than' &&
+  fact.mode === 'inversion' &&
+  fact.conditions.some((c) => c.key === 'output_power_w');
+
+// Compatibility decoder for the two historical annotations that were filed
+// as unresolved_conditions. A terminal full stop is editorial. Never interpret
+// arbitrary prose or use this fallback on a structured record.
+function historicalScopeNotes(fact: SourceGroundedFact, guard?: string) {
+  const legacy =
+    guard === 'nominal_reference'
+      ? 'Nominal transfer is not independently sourced measurement maximum, circuit ampacity or battery limit'
+      : guard === 'nominal_clipping_power'
+        ? 'Controller limits input power above nominal; not an absolute array power prohibition'
+        : undefined;
+  return legacy
+    ? fact.unresolved_conditions.filter((text) => text === legacy || text === legacy + '.')
+    : [];
+}
+
 export function qualifyEngineeringProperty(
   fact: SourceGroundedFact,
   policy: 'legacy-v1' | 'functional-v1' = 'legacy-v1',
@@ -31,24 +81,22 @@ export function qualifyEngineeringProperty(
   // inventory. Protection publication bindings are an explicit authored opt-in.
   const contract =
     definition?.protection_observation && policy === 'legacy-v1' ? undefined : definition;
-  // These exact historical author annotations describe non-equivalence, not an
-  // unknown source value. Only the explicitly versioned functional consumer may
-  // use that narrower nominal meaning. Every other source/model/duty hold stays
-  // mandatory; legacy comparisons and replay retain their original abstention.
-  const scopeNotes =
-    policy === 'functional-v1'
-      ? fact.unresolved_conditions.filter(
-          (c) =>
-            (contract?.functional_scope_guard === 'nominal_reference' &&
-              c ===
-                'Nominal transfer is not independently sourced measurement maximum, circuit ampacity or battery limit') ||
-            (contract?.functional_scope_guard === 'nominal_clipping_power' &&
-              c ===
-                'Controller limits input power above nominal; not an absolute array power prohibition'),
-        )
+  const legacyNotes =
+    policy === 'functional-v1' && !fact.scope
+      ? historicalScopeNotes(fact, contract?.functional_scope_guard)
       : [];
-  const unresolved = fact.unresolved_conditions.filter((c) => !scopeNotes.includes(c));
+  const scopeNotes = fact.scope?.explanations ?? legacyNotes;
+  const unresolved = [
+    ...fact.unresolved_conditions.filter((c) => !legacyNotes.includes(c)),
+    ...(fact.scope?.restrictions.map((r) => r.reason + ': ' + r.detail) ?? []),
+  ];
   const missing = [...unresolved];
+  if (
+    fact.scope &&
+    fact.scope.use !== 'declared' &&
+    (policy !== 'functional-v1' || contract?.functional_scope_guard !== fact.scope.use)
+  )
+    missing.push('Scope does not authorize this property use');
   if (!contract)
     return {
       contract: null,
@@ -68,6 +116,77 @@ export function qualifyEngineeringProperty(
   if (fact.normalized.unit !== contract.unit)
     missing.push('Exact contract unit not provided; no implicit conversion');
   if (shape !== contract.shape) missing.push('Source value shape differs from target');
+  const scoped = (keys: string[], mode: string) => {
+    if (
+      fact.mode !== mode ||
+      fact.conditions.length !== keys.length ||
+      keys.some((key) => !fact.conditions.some((c) => c.key === key))
+    )
+      missing.push('Exact instruction mode and condition set required');
+  };
+  const condition = (key: string, unit: string) =>
+    fact.conditions.find((c) => c.key === key && c.unit === unit)?.value;
+  switch (fact.quantity) {
+    case 'cycle_reference_capacity':
+      scoped([], 'charge');
+      if (typeof value !== 'number' || !(value > 0))
+        missing.push('Positive charge-specific capacity required');
+      break;
+    case 'initial_charge_current_lt_c_over':
+    case 'cycle_charge_voltage_window': {
+      scoped(['reference_temperature_c', 'monobloc_class_v'], 'charge');
+      const pack = condition('monobloc_class_v', 'V');
+      if (typeof pack !== 'number' || pack <= 0) missing.push('Positive monobloc class required');
+      if (
+        typeof condition('reference_temperature_c', 'degC') !== 'number' ||
+        (typeof value === 'number'
+          ? value <= 0
+          : typeof value !== 'object' ||
+            !('min' in value) ||
+            value.min <= 0 ||
+            value.max < value.min)
+      )
+        missing.push('Valid reference temperature and positive charge limit required');
+      break;
+    }
+    case 'charger_start_voltage':
+    case 'charger_stop_voltage': {
+      const start = fact.quantity === 'charger_start_voltage';
+      scoped(
+        ['alternator_type', 'ign_required', ...(start ? ['minimum_duration_s'] : [])],
+        'charging',
+      );
+      const dwell = condition('minimum_duration_s', 's');
+      if (
+        !['conventional', 'smart'].includes(String(condition('alternator_type', 'text'))) ||
+        typeof condition('ign_required', 'boolean') !== 'boolean' ||
+        typeof value !== 'number' ||
+        value <= 0 ||
+        (start && !(typeof dwell === 'number' && dwell > 0))
+      )
+        missing.push(
+          'Explicit alternator class, ignition dependency and trigger conditions required',
+        );
+      break;
+    }
+    case 'starter_battery_type':
+      scoped([], 'charging');
+      if (typeof value !== 'string' || !/^[a-z][a-z0-9-]*$/.test(value))
+        missing.push('A single explicitly supported starter type is required');
+      break;
+    case 'charge_program_by_jumper':
+      scoped(
+        ['jumper_state', ...(value === 'flooded' ? ['includes_equalization'] : [])],
+        'charging',
+      );
+      if (
+        !['installed', 'removed'].includes(String(condition('jumper_state', 'text'))) ||
+        !['sealed', 'flooded'].includes(String(value)) ||
+        (value === 'flooded' && condition('includes_equalization', 'boolean') !== true)
+      )
+        missing.push('Jumper state and complete published program restrictions required');
+      break;
+  }
   if (contract.protection_observation && typeof value === 'number' && value <= 0)
     missing.push('Protection rating must be positive');
   if (
@@ -76,6 +195,70 @@ export function qualifyEngineeringProperty(
   )
     missing.push('Permission count must be a positive safe integer');
   if (!contract.bases.includes(fact.basis)) missing.push('Source rating basis differs from target');
+  if (
+    ['charge_power_limit', 'rated_charge_current', 'rated_discharge_current'].includes(
+      fact.quantity,
+    )
+  ) {
+    const load = fact.quantity === 'rated_discharge_current';
+    if (
+      !(load ? fact.mode === 'load_output' : ['charging', 'solar_charging'].includes(fact.mode)) ||
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      value <= 0 ||
+      fact.conditions.some(
+        (c) => c.key === 'function_scope' && (c.unit !== 'text' || c.value !== 'charge_controller'),
+      )
+    )
+      missing.push('A positive controller output rating requires its exact charging or load mode');
+    const voltage = fact.conditions.find((c) => c.key === 'battery_voltage_v');
+    if (
+      (fact.quantity === 'charge_power_limit' || voltage !== undefined) &&
+      (voltage?.unit !== 'V' ||
+        typeof voltage.value !== 'number' ||
+        !Number.isFinite(voltage.value) ||
+        voltage.value <= 0)
+    )
+      missing.push('The controller rating requires one positive nominal battery class in V');
+  }
+  if (fact.quantity === 'continuous_dc_draw' || fact.quantity === 'supply_voltage_ceiling') {
+    const supply = fact.quantity === 'supply_voltage_ceiling';
+    const scopes = supply ? ['distribution'] : ['inverter', 'inverter_charger'];
+    if (
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      value <= 0 ||
+      fact.mode !== (supply ? 'all' : 'inversion') ||
+      fact.conditions.some(
+        (c) =>
+          c.key === 'function_scope' &&
+          (c.unit !== 'text' || typeof c.value !== 'string' || !scopes.includes(c.value)),
+      )
+    )
+      missing.push('A positive DC input publication requires its exact function and mode');
+  }
+  // A conditional inverter measurement opts in via the explicit output point.
+  // Existing state-only current publications keep their historical contract.
+  if (
+    isInverterNoLoadMeasurement(fact) &&
+    (fact.electrical_domain !== 'dc' ||
+      fact.direction !== 'input' ||
+      fact.basis !== 'measurement' ||
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      value <= 0 ||
+      !fact.conditions.some((c) => c.key === 'output_power_w' && c.unit === 'W' && c.value === 0) ||
+      !fact.conditions.some(
+        (c) =>
+          c.key === 'ambient_temperature_c' &&
+          c.unit === 'degC' &&
+          typeof c.value === 'number' &&
+          Number.isFinite(c.value),
+      ))
+  )
+    missing.push(
+      'The measured inverter no-load bound needs zero output watts and its explicit ambient temperature',
+    );
   if (contract.specialized_consumer === 'batteryFunctionalCeiling') {
     const modes: Record<string, string> = {
       continuous_charge_current_ceiling: 'charge',
@@ -120,11 +303,44 @@ export function qualifyEngineeringProperty(
   // Representation and qualification are separate. A typed binding may retain
   // a source hold; the consumer cannot treat that binding as an applicable YES.
   const representation_errors = missing.slice(unresolved.length);
+  if (fact.quantity === 'dc_load_draw') {
+    const speed = fact.conditions.filter((c) => c.key === 'speed');
+    const voltage = fact.conditions.filter((c) => c.key === 'input_voltage_v');
+    if (
+      typeof value !== 'number' ||
+      value <= 0 ||
+      !Number.isFinite(value) ||
+      speed.length !== 1 ||
+      speed[0]!.unit !== 'text' ||
+      typeof speed[0]!.value !== 'string' ||
+      !speed[0]!.value.trim() ||
+      voltage.length !== 1 ||
+      voltage[0]!.unit !== 'V' ||
+      typeof voltage[0]!.value !== 'number' ||
+      voltage[0]!.value <= 0
+    )
+      missing.push(
+        'A draw comparison requires a positive input current, supply voltage and named speed',
+      );
+  }
+  if (contract.specialized_consumer === 'batteryTestedCapacity') {
+    if (fact.mode !== 'discharge' || fact.disposition !== 'typed_consumer')
+      missing.push('An explicit discharge test interpretation is required');
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)
+      missing.push('Tested capacity must be positive in Ah');
+    missing.push(
+      ...capacityTestProtocolErrors(
+        fact.conditions.filter(
+          (c) => !(c.key === 'function_scope' && c.unit === 'text' && c.value === 'battery'),
+        ),
+      ),
+    );
+  }
   if (fact.engineering_use === 'source_support_only')
     missing.push('Reviewed as supporting evidence only; engineering use was not selected');
   if (
     fact.disposition === 'evidence_ambiguity' &&
-    !(scopeNotes.length > 0 && unresolved.length === 0)
+    !(legacyNotes.length > 0 && unresolved.length === 0)
   )
     missing.push('Source disposition is ambiguous');
   // A negative signed observation is not a modeled demand-magnitude ceiling or
@@ -253,11 +469,10 @@ export interface EngineeringPropertyRequirement {
   predicate: PropertyPredicate;
   conditions: SourceGroundedFact['conditions'];
 }
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const applies = (source: DraftValue, value: DraftValue) =>
   typeof source === 'object' && 'min' in source
     ? typeof value === 'number' && value >= source.min && value <= source.max
-    : same(source, value);
+    : sameEngineeringValue(source, value);
 
 /** Additive backend consumer for condition-qualified canonical properties.
  * A comparison can prove a bounded NO; a successful provisional comparison
@@ -351,7 +566,9 @@ export function compareEngineeringProperty(
           'Within the outer ceiling; an applicable operating rating is still required',
         );
   }
-  if (new Set(matched.map((f) => JSON.stringify(f.normalized))).size !== 1)
+  // Preserve every applicable source ID, including corroborating statements.
+  // The scope and predicate filters above must run before comparing values.
+  if (!matched.every((f) => sameEngineeringValue(f.normalized, matched[0]!.normalized)))
     return output('UNRESOLVED', 'Competing applicable ratings require human reconciliation');
   const value = matched[0]!.normalized.value;
   const okay =

@@ -1,0 +1,170 @@
+[
+  {
+    "id": "navigate",
+    "contract": {
+      "decision": "Return to the same saved request and study",
+      "interaction": "Follow queue, request and study links",
+      "consequence": "Saved work remains available",
+      "recovery": "Reconnect to the same study",
+      "authority": "No consent change"
+    },
+    "accepted": {
+      "contract": {
+        "decision": "Return to the same saved request and study",
+        "interaction": "Follow queue, request and study links",
+        "consequence": "Saved work remains available",
+        "recovery": "Reconnect to the same study",
+        "authority": "No consent change"
+      },
+      "source": "Owner closure of offline exercise, cc2a9d0e. Workflow usability only."
+    },
+    "automation": "scripts/reference-browser.mjs"
+  },
+  {
+    "id": "help",
+    "contract": {
+      "decision": "Inspect why the requested variant is locked",
+      "interaction": "Open and dismiss contextual help",
+      "consequence": "Evidence and entries unchanged",
+      "recovery": "Dismiss without saving",
+      "authority": "No authorization"
+    },
+    "accepted": {
+      "contract": {
+        "decision": "Inspect why the requested variant is locked",
+        "interaction": "Open and dismiss contextual help",
+        "consequence": "Evidence and entries unchanged",
+        "recovery": "Dismiss without saving",
+        "authority": "No authorization"
+      },
+      "source": "Owner closure of offline exercise, cc2a9d0e. Workflow usability only."
+    },
+    "automation": "scripts/reference-browser.mjs"
+  },
+  {
+    "id": "inspect",
+    "contract": {
+      "decision": "Check a finding against the publication",
+      "interaction": "Open a highlighted passage or corroboration",
+      "consequence": "Display evidence only",
+      "recovery": "Return to the same finding",
+      "authority": "Read only"
+    },
+    "accepted": {
+      "contract": {
+        "decision": "Check a finding against the publication",
+        "interaction": "Open a highlighted passage or corroboration",
+        "consequence": "Display evidence only",
+        "recovery": "Return to the same finding",
+        "authority": "Read only"
+      },
+      "source": "Owner closure of offline exercise, cc2a9d0e. Workflow usability only."
+    },
+    "automation": "scripts/reference-browser.mjs"
+  },
+  {
+    "id": "submit",
+    "contract": {
+      "decision": "Confirm or correct one supported reading",
+      "interaction": "Review and submit the exact selection",
+      "consequence": "Save one revision and advance after readback",
+      "recovery": "Read current save before revising",
+      "authority": "Fictional research only"
+    },
+    "accepted": {
+      "contract": {
+        "decision": "Confirm or correct one supported reading",
+        "interaction": "Review and submit the exact selection",
+        "consequence": "Save one revision and advance after readback",
+        "recovery": "Read current save before revising",
+        "authority": "Fictional research only"
+      },
+      "source": "Owner closure of offline exercise, cc2a9d0e. Workflow usability only."
+    },
+    "automation": "scripts/reference-browser.mjs"
+  },
+  {
+    "id": "dispute",
+    "contract": {
+      "decision": "Choose a structured reason and affected readings",
+      "interaction": "Check shared premise, exceptions and scope",
+      "consequence": "Suspend dependent credit and retain prior judgments",
+      "recovery": "Revisit the dispute or document separate evidence",
+      "authority": "Research and product judgments remain separate"
+    },
+    "accepted": null,
+    "automation": "scripts/test_reference_review.py"
+  },
+  {
+    "id": "entry",
+    "contract": {
+      "decision": "Send a request for independent comparison",
+      "interaction": "Select the complete retained versions",
+      "consequence": "Create product intakes and a linked research request",
+      "recovery": "Reopen exact jobs or replace under a fresh request",
+      "authority": "No reader starts"
+    },
+    "accepted": null,
+    "automation": "apps/ingestion-admin/tests/ingestion-research.test.ts"
+  },
+  {
+    "id": "return",
+    "contract": {
+      "decision": "Use an accepted inventory in a comparison",
+      "interaction": "Inspect linked scope and held results",
+      "consequence": "Only the exact sealed reference can score discovery",
+      "recovery": "Reconcile a changed revision separately",
+      "authority": "No product or spending permission"
+    },
+    "accepted": null,
+    "automation": "scripts/reference-browser.mjs"
+  },
+  {
+    "id": "interruption",
+    "contract": {
+      "decision": "Choose recovery after a blocked or uncertain dispatch",
+      "interaction": "Check financial state before acting",
+      "consequence": "Uncertain charges stay reserved",
+      "recovery": "Only resume if eligible",
+      "authority": "Existing exact scope only"
+    },
+    "accepted": null,
+    "automation": "scripts/reference-browser.mjs"
+  },
+  {
+    "id": "spend",
+    "contract": {
+      "decision": "Authorize limited real processing",
+      "interaction": "Inspect actual document rights, term and money",
+      "consequence": "Actual disclosure and possible spend",
+      "recovery": "Reconcile before retry",
+      "authority": "No live approval from practice"
+    },
+    "accepted": null,
+    "automation": "packages/ingestion-runtime/tests/reference-study.test.ts"
+  },
+  {
+    "id": "benchmark",
+    "contract": {
+      "decision": "Inspect the proposed benchmark and its limits",
+      "interaction": "Inspect calibration, pending readings, precision bounds, output sensitivity and disclosure of simulation",
+      "consequence": "No provider requests or usage accounting",
+      "recovery": "Reopen the sealed offline run",
+      "authority": "Rehearsal grants no spending or product authority"
+    },
+    "accepted": null,
+    "automation": "scripts/benchmark-browser.mjs"
+  },
+  {
+    "id": "visual-premises",
+    "contract": {
+      "decision": "Inspect a visual rating with a missing premise",
+      "interaction": "Inspect related pages and read the scope of a hold before judgment",
+      "consequence": "A confirmed observation still needs its own supporting evidence",
+      "recovery": "Reopen the linked publication and review a new binding if the context changes",
+      "authority": "No electrical or installation approval from a screen"
+    },
+    "accepted": null,
+    "automation": "apps/ingestion-admin/src/VisualEvidence.test.tsx"
+  }
+]

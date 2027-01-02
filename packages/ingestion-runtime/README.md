@@ -56,3 +56,7 @@ Operations are serialized per job within one service instance. The file lock pro
 Before invoking the finalizer, the job persists `finalization_request` with `requested_at`, the exact `write_request` (including write authorization and destination), and `catalog_context` when supplied. This attempt remains present in `finalizing`, `finalized`, and `finalization_failed` records as evidence for later operator reconciliation. Non-serializable attempt data is rejected before changing state or invoking the finalizer.
 
 The per-job lock has no expiry or automatic stealing. A crash can leave its lock file behind; an operator must verify that all writers for the job store are stopped before manually removing that exact orphan lock. Never clear it to force a live or uncertain writer to proceed, and never edit the durable job JSON to reset a lifecycle state. See the [ingestion-admin runbook](../../apps/ingestion-admin/README.md#maintaineroperator-runbook).
+
+## Optional interpretation
+
+Follow [the local backend contract](../../docs/HYBRID_INGESTION.md). The default has no provider or credential dependency. Excerpt planning and the file-status diagnostic have no API side effects. Only a separate, explicit backend invocation may request a paid-capable operation. Keep grant construction and accounting outside HTTP clients and browser storage.

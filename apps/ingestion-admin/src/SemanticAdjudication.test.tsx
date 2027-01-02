@@ -162,6 +162,52 @@ function automaticOnlyJob() {
 }
 
 describe('semantic adjudication operator workflow', () => {
+  it('shows the exact passage beside a provisional rating and saves an explicit question without mapping', async () => {
+    const current = structuredClone(job());
+    const item = current.semantic_review!.work.required[0];
+    item.evidence[0].locators![0].text = '150 A at 25 °C';
+    const { client } = setup(current);
+    expect(screen.getByText('Exact supporting passage')).toBeInTheDocument();
+    expect(screen.getByText('150 A at 25 °C', { selector: 'blockquote' })).toBeInTheDocument();
+    expect(screen.getByText('Meaning not established')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Ask a specific source question' }));
+    expect(screen.getByRole('button', { name: 'Save decision' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Specific source question (required)'), {
+      target: { value: 'Does the source also require a particular cooling state?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save decision' }));
+    await waitFor(() =>
+      expect(client.semanticDecision).toHaveBeenCalledWith(
+        'job-1',
+        expect.objectContaining({
+          outcome: 'unresolved',
+          rationale: 'Does the source also require a particular cooling state?',
+        }),
+      ),
+    );
+    expect(client.semanticPreview).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['empty_extraction', /no readable passage/i],
+    ['no_qualified_evidence', /no source statement qualified/i],
+  ])('does not treat %s as completed human review', (state, message) => {
+    const current = job();
+    current.semantic_review!.complete = true;
+    current.semantic_review!.required_dispositions = [];
+    current.semantic_review!.work = { required: [], automatic: [], reviewed: [], derived: [] };
+    setup({
+      ...current,
+      review_coverage: {
+        state,
+        automatic_observations: 0,
+        manually_added_observations: 0,
+        semantic_decisions_recorded: 0,
+      },
+    } as OperatorJobDetail);
+    expect(screen.getByRole('status')).toHaveTextContent(/No human specification decisions/i);
+    expect(screen.getByText(message)).toBeInTheDocument();
+  });
   it('offers one correction entry on an automatic mapping and protects noneditable products', async () => {
     const current = automaticOnlyJob();
     current.human_adjudication = {
@@ -516,7 +562,9 @@ describe('semantic adjudication operator workflow', () => {
   it('offers optional correction for automatic mappings without opening an editor or changing completion', async () => {
     const { client } = setup(automaticOnlyJob());
     const automaticCard = screen.getByText(/Proposal proposal\.automatic/).closest('article');
-    expect(screen.getByRole('status')).toHaveTextContent(/Required review decisions recorded/i);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /No human specification decisions have been recorded/i,
+    );
     expect(automaticCard).toHaveTextContent('electrical.continuous_current_a');
     expect(automaticCard).toHaveTextContent('Normalized / converted canonical value: 150 A');
     expect(automaticCard).toHaveTextContent('150 A');
@@ -537,7 +585,9 @@ describe('semantic adjudication operator workflow', () => {
         'Leave unresolved',
       ]),
     );
-    expect(screen.getByRole('status')).toHaveTextContent(/Required review decisions recorded/i);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /No human specification decisions have been recorded/i,
+    );
     expect(client.semanticDecision).not.toHaveBeenCalled();
     expect(
       within(automaticCard!).getByRole('button', { name: 'Review / correct automatic mapping' }),
@@ -930,7 +980,9 @@ describe('semantic adjudication operator workflow', () => {
   it('shows server completion state and leaves automatically mapped proposals outside the required queue', () => {
     const current = automaticOnlyJob();
     setup(current);
-    expect(screen.getByRole('status')).toHaveTextContent(/Required review decisions recorded/i);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /No human specification decisions have been recorded/i,
+    );
     expect(screen.getByRole('heading', { name: 'AUTOMATICALLY MAPPED' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Review decision')).not.toBeInTheDocument();
     expect(
@@ -1052,10 +1104,51 @@ describe('Slice A source-first review', () => {
     );
     expect(JSON.stringify(current)).toBe(before);
   });
+  it('shows the bound note and locator even without separate temperature or duration fields', () => {
+    const evidence = {
+      ...fact,
+      unit: undefined,
+      locators: [
+        {
+          role: 'value',
+          text: '150 A',
+          locator: { kind: 'pdf', page: 3, path: '/pdf/page/3/text/9' },
+        },
+        {
+          role: 'qualifier',
+          text: 'Tested at 18 °C for less than 2 seconds.',
+          locator: { kind: 'pdf', page: 3, path: '/pdf/page/3/text/18' },
+        },
+      ],
+    };
+    setup(
+      job({
+        semantic_review: {
+          ...job().semantic_review,
+          work: {
+            required: [{ ...requiredItem, evidence: [evidence] }],
+            reviewed: [],
+            automatic: [],
+            derived: [],
+          },
+        },
+      }),
+    );
+    const panel = within(screen.getByRole('complementary', { name: 'Manufacturer evidence' }));
+    expect(panel.getByText(/Check the source qualifiers/)).toBeInTheDocument();
+    expect(panel.getByText(/No separate unit field/)).toBeInTheDocument();
+    expect(panel.getByText(/See the exact supporting passage/)).toBeInTheDocument();
+    expect(panel.getByText('Source qualifier').parentElement).toHaveTextContent(
+      'Tested at 18 °C for less than 2 seconds./pdf/page/3/text/18',
+    );
+    expect(panel.queryByText(/Unknown \/ not retained/i)).not.toBeInTheDocument();
+    expect(panel.getAllByText('not recorded separately')).toHaveLength(3);
+  });
   it('labels missing evidence context explicitly instead of presenting an unconditional rating', () => {
     setup();
     const panel = within(screen.getByRole('complementary', { name: 'Manufacturer evidence' }));
     expect(panel.getByText('Exact wording not available')).toBeInTheDocument();
+    expect(panel.getByText('Operating conditions remain unknown.')).toBeInTheDocument();
     expect(panel.getByText(/does not establish an unconditional rating/)).toBeInTheDocument();
     expect(
       panel.getByText(/do not independently confirm manufacturer table boundaries/),

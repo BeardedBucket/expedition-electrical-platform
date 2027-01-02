@@ -202,6 +202,15 @@ describe('greenfield production source-to-candidate path', () => {
       publisher: 'Independent Publication',
       publisher_label_scope: 'publishing_site_display_name',
     });
+    expect(result.bridge.sources[0]).toMatchObject({ source_type: 'other', authority: 'unknown' });
+    const [page] = result.bridge.publications ?? [];
+    expect(page?.distribution).toBe('submitted_source');
+    expect(page?.issuer).toBeUndefined();
+    expect(page?.evidence.some((e) => e.role === 'page_subject_only')).toBe(true);
+    const wrong = await prepare(source.replace('EX-42', 'OTHER-43'));
+    if (wrong.status !== 'review_ready') throw Error('unexpected failure');
+    expect(wrong.bridge.projected_proposal_ids).toEqual([]);
+    expect(wrong.bridge.publications?.[0].publisher).toBeUndefined();
     const negative = await prepare(
       source.replace(
         'content="https://example.test/products/device"',

@@ -26,7 +26,7 @@ describe('explicit engineering verification UI', () => {
     });
     expect(button).toBeDisabled();
     expect(client.verify).not.toHaveBeenCalled();
-    expect(screen.getByText(/operator-supplied and unauthenticated/)).toBeInTheDocument();
+    expect(screen.getByText(/typed label alone grants no authority/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Verifier operator label'), {
       target: { value: 'Local label' },
     });

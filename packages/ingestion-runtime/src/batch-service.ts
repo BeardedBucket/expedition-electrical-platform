@@ -290,17 +290,23 @@ export class IngestionBatchService {
     return this.dependencies.jobService.engineeringVerificationPreview(id, canonicalRoot);
   }
 
+  recoverAdmission(id: string, canonicalRoot: string) {
+    return this.dependencies.jobService.recoverAdmission(id, canonicalRoot);
+  }
+
   verifyEngineering(
     id: string,
     canonicalRoot: string,
     expectedSnapshot: string,
     operatorLabel: string,
+    inspected?: string[],
   ) {
     return this.dependencies.jobService.verifyEngineering(
       id,
       canonicalRoot,
       expectedSnapshot,
       operatorLabel,
+      ...(inspected ? ([inspected] as const) : ([] as const)),
     );
   }
 

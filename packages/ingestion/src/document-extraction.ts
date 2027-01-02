@@ -1,5 +1,7 @@
+import { pdfPrintOptions } from './pdf-print.js';
 import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
+import { hiddenRuns } from './rendered-text.js';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { DefaultTreeAdapterTypes } from 'parse5';
 import {
@@ -8,6 +10,7 @@ import {
 } from './pdf-positioned-specifications.js';
 import { pdfVectorStructure } from './pdf-vector-structure.js';
 import { pdfSourceLayout, type PdfLayoutItem } from './pdf-layout-structure.js';
+import { referencePageText, REDACTED_PDF_RUN } from './pdf-geometry-encoding.js';
 import type {
   CapturedSource,
   DiagnosticCode,
@@ -61,6 +64,13 @@ export interface PdfDocumentExtractionLimits extends DocumentExtractionLimits {
   readonly max_total_text_code_units?: number;
   /** Production replay opts in by preparation revision. */
   readonly retain_partial_structure?: boolean;
+  /** Current preparation only. Prioritize complete pages with a literal
+   * model axis, including numbered specifications chapters in long manuals. */
+  readonly prioritize_rating_tables?: boolean;
+  /** Explicit catalogue mode. Retain only complete pages with this exact
+   * order cell. The scan has a separate work bound from retained blocks. */
+  readonly order_page_key?: string;
+  readonly retain_publication_text?: boolean;
 }
 
 export const DEFAULT_DOCUMENT_EXTRACTION_LIMITS: Required<DocumentExtractionLimits> = {
@@ -107,6 +117,7 @@ function boundedPdfSupplements(
   tables: readonly ExtractedBlock[],
   raw: readonly ExtractedBlock[],
   available: { items: number; cells: number; text: number },
+  prioritizeRatings = false,
 ) {
   const pages = new Map<number, ExtractedBlock[]>();
   for (const table of tables) {
@@ -118,9 +129,25 @@ function boundedPdfSupplements(
   const specificationPages = new Set(
     raw.filter((block) => specificationHeading.test(block.text)).map((block) => block.locator.page),
   );
+  // Read order often puts the specification matrix after installation
+  // chapters. A heading only changes which whole supplements fit. It never
+  // establishes ownership and cannot clear the partial-context guard.
+  const axes = new Set(
+    prioritizeRatings
+      ? raw
+          .filter((block) =>
+            /^(?:models?(?: no\.?| number)?|versions?)\s*:?$|^(?:section|chapter)\s+\d+(?:\.\d+)*\s*[|:\u2013-]\s*(?:technical )?specifications?$/i.test(
+              block.text,
+            ),
+          )
+          .map((block) => block.locator.page)
+      : [],
+  );
   const byPriority = [...pages].sort(
     ([left], [right]) =>
-      Number(specificationPages.has(right)) - Number(specificationPages.has(left)) || left - right,
+      Number(axes.has(right)) - Number(axes.has(left)) ||
+      Number(specificationPages.has(right)) - Number(specificationPages.has(left)) ||
+      left - right,
   );
   const retained = new Set<ExtractedBlock>();
   for (const [, group] of byPriority) {
@@ -182,6 +209,18 @@ export const extractPdfDocument = async (
       useWorkerFetch: false,
       verbosity: 0,
     });
+    // Preserve the original text geometry and replay selectors. Resolving a
+    // substitute font changes PDF.js ascent/descent and can regroup the table.
+    // Load a second view only for pages needing visible-ink verification.
+    let painted: ReturnType<typeof pdfjs.getDocument> | undefined;
+    const rendering = async (number: number) => {
+      painted ??= pdfjs.getDocument({
+        data: new Uint8Array(source.body.bytes),
+        ...pdfPrintOptions,
+      });
+      const pdf = await painted.promise;
+      return { pdf, page: await pdf.getPage(number) };
+    };
     try {
       const pdf = await loadingTask.promise;
       const diagnostics: ExtractionDiagnostic[] = [
@@ -207,7 +246,18 @@ export const extractPdfDocument = async (
       let textLimitReached = false;
       let totalTextLimitReached = false;
       let retainedTextCodeUnits = 0;
+      const target = limits.order_page_key?.trim();
+      // Reuse the bounded scan. Keep just the locator tuple and text for
+      // attribution. Other pages never enter order or layout qualification.
+      const imprint: [number, number, string][] | undefined =
+        target && limits.retain_publication_text ? [] : undefined;
+      let scanned = 0;
+      // Permit the same text scan as the opt-in dense catalogue budget, but
+      // never double retained items or decode graphics for discarded pages.
+      // Charge all scanned text (including omitted pages) to the text cap.
+      const scanLimit = Math.min(limits.max_items * 2, DEFAULT_PDF_EXTRACTION_MAX_ITEMS * 2);
       for (let pageNumber = 1; pageNumber <= pageLimit; pageNumber += 1) {
+        const start = blocks.length;
         const positionedItems: PositionedPdfItem[] = [];
         const layoutItems: PdfLayoutItem[] = [];
         const fontStyles: Record<string, { ascent: number; descent: number }> = {};
@@ -235,7 +285,7 @@ export const extractPdfDocument = async (
                 if (!('str' in item)) continue;
                 const text = clean(item.str);
                 if (!text) continue;
-                if (blocks.length >= limits.max_items) {
+                if (blocks.length >= limits.max_items || (target && ++scanned > scanLimit)) {
                   itemLimitReached = true;
                   break;
                 }
@@ -249,6 +299,7 @@ export const extractPdfDocument = async (
                 }
                 if (boundedText.length !== text.length) textLimitReached = true;
                 retainedTextCodeUnits += boundedText.length;
+                imprint?.push([pageNumber, ordinal, boundedText]);
                 const locator = {
                   kind: 'pdf' as const,
                   fragment: `pdf-page-${pageNumber}-item-${ordinal}`,
@@ -314,7 +365,10 @@ export const extractPdfDocument = async (
               reader.releaseLock();
             }
           }
-          if (
+          if (target && (!complete || !blocks.slice(start).some((b) => b.text === target))) {
+            blocks.length = start;
+            positionedItems.length = 0;
+          } else if (
             geometryComplete &&
             complete &&
             !textLimitReached &&
@@ -325,6 +379,41 @@ export const extractPdfDocument = async (
             // retained geometry and source item links, never a fresh PDF parse.
             try {
               const operators = await page.getOperatorList();
+              const hidden = await hiddenRuns(
+                () => rendering(pageNumber),
+                operators.fnArray,
+                positionedItems,
+              );
+              if (hidden.size) {
+                // Preserve the source locator, ordinal and geometric slot.
+                // Dropping a cell would shift a neighbour into its column.
+                // The original text stays recoverable in the immutable PDF.
+                const paths = new Set([...hidden].map((item) => item.location.path));
+                const marker = REDACTED_PDF_RUN;
+                for (let i = start; i < blocks.length; i++) {
+                  const block = blocks[i]!;
+                  if (!paths.has(block.locator.path)) continue;
+                  blocks[i] = { ...block, text: marker.slice(0, block.text.length) };
+                  if (imprint) imprint[imprint.length - blocks.length + i]![2] = blocks[i]!.text;
+                }
+                for (const list of [positionedItems, layoutItems]) {
+                  for (const item of list)
+                    if (paths.has(item.location.path))
+                      Object.assign(item, { text: marker.slice(0, item.text.length) });
+                }
+                diagnostics.push(
+                  toDiagnostic(
+                    'unverified_rendering',
+                    'Visible support unresolved for ' +
+                      hidden.size +
+                      ' runs on page ' +
+                      pageNumber +
+                      ' including ' +
+                      [...paths].slice(0, 8).join(', ') +
+                      '. Inspect the original for clipping, coverage or rendering failure.',
+                  ),
+                );
+              }
               const structure = pdfVectorStructure(
                 positionedItems,
                 operators,
@@ -358,6 +447,23 @@ export const extractPdfDocument = async (
         if (!geometryComplete) positionedItems.length = 0;
         if (itemLimitReached || totalTextLimitReached) break;
       }
+      if (target)
+        diagnostics.push(
+          toDiagnostic(
+            'partial_table_extraction',
+            'Order-page scan omits tables on unselected pages.',
+          ),
+          toDiagnostic(
+            'order_pages_only',
+            (imprint
+              ? 'Technical rows limited to matching pages. Publication text scan: '
+              : 'Exact order page selection. Only matching pages retained. Scanned ') +
+              scanned +
+              (imprint
+                ? ' nonempty items.'
+                : ' nonempty items. Other pages and their tables are outside this extraction.'),
+          ),
+        );
       if (itemLimitReached)
         diagnostics.push(
           toDiagnostic(
@@ -412,22 +518,36 @@ export const extractPdfDocument = async (
               'General PDF layouts remain unsupported; retained vector grids, source-layout hypotheses and positioned rows require separate ownership qualification. Unassigned text and ambiguous layouts remain unqualified.',
             );
         } else if (tables.length) {
+          const supplements = limits.prioritize_rating_tables
+            ? tables.map(referencePageText)
+            : tables;
           const retained = limits.retain_partial_structure
-            ? boundedPdfSupplements(tables, blocks, {
-                items: limits.max_items - blocks.length,
-                cells: limits.max_table_cells,
-                text: limits.max_total_text_code_units - retainedTextCodeUnits,
-              })
+            ? boundedPdfSupplements(
+                supplements,
+                blocks,
+                {
+                  items: limits.max_items - blocks.length,
+                  cells: limits.max_table_cells,
+                  text: limits.max_total_text_code_units - retainedTextCodeUnits,
+                },
+                limits.prioritize_rating_tables,
+              )
             : [];
           blocks.push(...retained);
-          diagnostics.push(
-            toDiagnostic(
-              'partial_table_extraction',
-              retained.length
-                ? `PDF structure exceeded shared output budgets. Retained ${retained.length} supplements on ${new Set(retained.map((block) => block.locator.page)).size} pages; restriction and table context across the publication requires review.`
-                : 'Positioned PDF specification structure exceeded shared output budgets; no supplemental tables retained.',
-            ),
-          );
+          if (retained.length && limits.prioritize_rating_tables)
+            diagnostics[0] = toDiagnostic(
+              'table_extraction_unsupported',
+              'Retained PDF geometry references the original text. Only independently qualified schedules may assign cells to models.',
+            );
+          if (retained.length !== tables.length)
+            diagnostics.push(
+              toDiagnostic(
+                'partial_table_extraction',
+                retained.length
+                  ? `PDF structure exceeded shared output budgets. Retained ${retained.length} supplements on ${new Set(retained.map((block) => block.locator.page)).size} pages; restriction and table context across the publication requires review.`
+                  : 'Positioned PDF specification structure exceeded shared output budgets; no supplemental tables retained.',
+              ),
+            );
         }
       }
       const status = diagnostics.some((diagnostic) =>
@@ -437,6 +557,7 @@ export const extractPdfDocument = async (
           'text_limit_reached',
           'total_text_limit_reached',
           'partial_table_extraction',
+          'order_pages_only',
         ].includes(diagnostic.code),
       )
         ? 'partially_extracted'
@@ -458,13 +579,25 @@ export const extractPdfDocument = async (
         remediation_state: deriveRemediationState(status, diagnostics),
         blocks,
         page_count: pdf.numPages,
+        ...(imprint?.length &&
+        pageLimit === pdf.numPages &&
+        scanned === imprint.length &&
+        !textLimitReached &&
+        !totalTextLimitReached &&
+        !itemLimitReached
+          ? { publication_text: imprint }
+          : {}),
         warnings: diagnostics.map(toWarning),
         diagnostics,
         extractor: 'pdfjs',
         extractor_version: '5.4.149',
       };
     } finally {
-      await loadingTask.destroy();
+      try {
+        await painted?.destroy();
+      } finally {
+        await loadingTask.destroy();
+      }
     }
   } catch (error) {
     const diagnostic = toDiagnostic(

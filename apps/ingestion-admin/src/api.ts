@@ -1,8 +1,12 @@
 import type { OperatorJobDetail, OperatorJobSummary } from '../server/operator-views.js';
 import type { IntakeSuggestions } from '../server/suggestions.js';
-import type { JsonValue, ProductionPromotionDecisions } from '@expedition/ingestion';
+import type {
+  ConsumerDraftRequest,
+  JsonValue,
+  ProductionPromotionDecisions,
+} from '@expedition/ingestion';
 import type { HumanAdjudicationIntent } from '@expedition/ingestion';
-import type { IngestionJobService } from '@expedition/ingestion-runtime';
+import type { IngestionJobService, PublicationIntent } from '@expedition/ingestion-runtime';
 export type HumanEvidencePage = Awaited<ReturnType<IngestionJobService['humanEvidence']>>;
 export type HumanPreview = Awaited<ReturnType<IngestionJobService['previewHumanAdjudication']>>;
 export interface HumanReviewRequest {
@@ -135,25 +139,92 @@ const intakeRecord = (input: IntakeInput) => ({
     ? { official_product_uri: input.official_product_uri }
     : {}),
 });
+export const visualApi = {
+  page: (id: string, capture: string, page: number, verify: boolean) =>
+    request<import('@expedition/ingestion').VisualPage>(
+      '/' +
+        encodeURIComponent(id) +
+        '/visual-page/' +
+        (verify ? 'verify' : 'review') +
+        '/' +
+        capture +
+        '/' +
+        page,
+    ),
+  decide: (id: string, intent: import('@expedition/ingestion').VisualDecision) =>
+    request<OperatorJobDetail>('/' + encodeURIComponent(id) + '/visual-review', 'POST', intent),
+};
 export interface EngineeringVerificationPreview {
+  visuals?: import('@expedition/ingestion').VisualCase[];
   record: Record<string, unknown>;
   snapshot: string;
   content_digest: string;
   current: boolean;
 }
-// Kept separate from intake/review commands: neither finalization nor an ordinary
-// job refresh can request this authority transition.
+// Manual verification is reserved for stricter deployments and historical jobs.
+type Selection = import('@expedition/ingestion').AuthoredAdmissionRequest;
+type Approval = import('@expedition/ingestion').ProductionApproval;
+type ScopePreview = Awaited<ReturnType<IngestionJobService['previewAuthoredProductAdmission']>>;
+export interface ReviewedSelection {
+  assignment: Pick<
+    Approval,
+    'id' | 'reviewer_id' | 'review_package' | 'review_package_snapshot' | 'semantic_snapshot'
+  >;
+  fields: ProductionPromotionDecisions['approved_fields'];
+  role: ProductionPromotionDecisions['product_role'];
+  category: ProductionPromotionDecisions['category'];
+  topology: ProductionPromotionDecisions['topology_evidence'];
+  rows: NonNullable<ScopePreview['engineeringScope']>['rows'];
+  pending: string[];
+  checks: string[];
+  target: string;
+  digest: string | null;
+  proposal?: unknown;
+  issues: unknown[];
+  existing: boolean;
+}
+export const scopeReview = {
+  preview: (id: string, input: Selection) =>
+    request<ReviewedSelection>(
+      '/' + encodeURIComponent(id) + '/authored-admission-preview/selection',
+      'POST',
+      input,
+    ),
+  approve: (id: string, authored_admission: Selection, approval: Approval) =>
+    request<OperatorJobDetail>('/' + encodeURIComponent(id) + '/review/approve', 'POST', {
+      authored_admission,
+      approval,
+    }),
+};
+export const recoverAdmission = (id: string) =>
+  request<OperatorJobDetail>('/' + encodeURIComponent(id) + '/recover-admission', 'POST', {});
 export const verificationApi = {
   preview: (id: string) =>
     request<EngineeringVerificationPreview>(`/${encodeURIComponent(id)}/engineering-verification`),
-  verify: (id: string, expected_snapshot: string, operator_label: string) =>
+  verify: (id: string, expected_snapshot: string, operator_label: string, inspected?: string[]) =>
     request<EngineeringVerificationPreview>(
       `/${encodeURIComponent(id)}/engineering-verification`,
       'POST',
-      { expected_snapshot, operator_label },
+      { expected_snapshot, operator_label, ...(inspected ? { inspected } : {}) },
     ),
 };
 export const api = {
+  accounting: async (): Promise<import('@expedition/ingestion-runtime').AccountingReport> => {
+    const response = await fetch('/api/ingestion/accounting', { cache: 'no-store' });
+    if (!response.ok) throw Error('Local accounting unavailable.');
+    return response.json();
+  },
+  reviewPublication: (id: string, input: PublicationIntent) =>
+    request<OperatorJobDetail>('/' + encodeURIComponent(id) + '/publication-review', 'POST', input),
+  prepareConsumerDraft: (
+    id: string,
+    input: ConsumerDraftRequest | { expected_job_version: string; protection_revision: string },
+  ) =>
+    request<OperatorJobDetail>(
+      '/' + encodeURIComponent(id) + '/prepared-consumer-draft',
+      'POST',
+      input,
+    ),
   authoredFactReview: (
     id: string,
     input: Parameters<IngestionJobService['reviewAuthoredFacts']>[1],
@@ -264,4 +335,4 @@ export const api = {
   get: (id: string) => request<OperatorJobDetail>(`/${encodeURIComponent(id)}`),
   list: () => request<{ jobs: OperatorJobSummary[] }>(''),
 };
-export type OperatorApi = typeof api;
+export type OperatorApi = Omit<typeof api, 'accounting'> & Partial<Pick<typeof api, 'accounting'>>;

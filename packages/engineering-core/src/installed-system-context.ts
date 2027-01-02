@@ -31,6 +31,11 @@ import { validateReferenceSystem } from './reference-system.js';
 import baselineRuleData from '../../../data/rules/installed-system-proof.json' with { type: 'json' };
 import { assertPortableValue } from './portable-json.js';
 import {
+  functionalDecisionBasis,
+  referencePowerDecisionBasis,
+  separatePowerDecisionBasis,
+} from './engineering-functions.js';
+import {
   assertPassportSchema,
   passportDigest,
   serializePassportValue,
@@ -443,6 +448,14 @@ function usesPublishedPvBasis(
   );
 }
 
+function usesIndependentInterfaces(input: WholeSystemEvaluationInput) {
+  return (
+    input.requirements.functional_engineering?.battery_interface_basis ===
+      'battery-interface-voltage.v1' ||
+    input.architecture.power_topology.published_domain_basis === 'logical-domain-evidence.v1'
+  );
+}
+
 export function installedProofRevision(
   input: WholeSystemEvaluationInput,
   records: Iterable<ComponentLibraryRecord>,
@@ -450,6 +463,14 @@ export function installedProofRevision(
   // Callers use Map.values(). Revision selection and the fallback protection
   // rule must both see the complete record set.
   const snapshot = Array.from(records);
+  if (usesActiveInterfaceProof(input)) return 'installed-system-proof/1.44.0';
+  if (usesIndependentInterfaces(input)) return 'installed-system-proof/1.43.0';
+  if (input.requirements.functional_engineering?.decision_basis === referencePowerDecisionBasis)
+    return 'installed-system-proof/1.42.0';
+  if (input.requirements.functional_engineering?.decision_basis === separatePowerDecisionBasis)
+    return 'installed-system-proof/1.41.0';
+  if (input.requirements.functional_engineering?.decision_basis === functionalDecisionBasis)
+    return 'installed-system-proof/1.40.0';
   if (input.architecture.power_topology.terminal_rating_basis === terminalRatingBasis)
     return 'installed-system-proof/1.39.0';
   if (
@@ -546,16 +567,78 @@ export function installedProofRuleData(
           ],
         }
       : protectionRules;
-  return input.architecture.power_topology.terminal_rating_basis === terminalRatingBasis
+  const terminalRules =
+    input.architecture.power_topology.terminal_rating_basis === terminalRatingBasis
+      ? {
+          ...applicableRules,
+          version: '1.39.0',
+          assumptions: [
+            ...('assumptions' in applicableRules ? applicableRules.assumptions : []),
+            'Terminal assertions apply at the fitted point within their verified individual and shared conditions. Missing or out-of-scope duty supplies no rating credit.',
+          ],
+        }
+      : applicableRules;
+  const referencePower =
+    input.requirements.functional_engineering?.decision_basis === referencePowerDecisionBasis;
+  const separatePower =
+    referencePower ||
+    input.requirements.functional_engineering?.decision_basis === separatePowerDecisionBasis;
+  const inherited =
+    separatePower ||
+    input.requirements.functional_engineering?.decision_basis === functionalDecisionBasis
+      ? {
+          ...terminalRules,
+          version: referencePower ? '1.42.0' : separatePower ? '1.41.0' : '1.40.0',
+          assumptions: [
+            ...('assumptions' in terminalRules ? terminalRules.assumptions : []),
+            'Declared tracker membership and selected operating roles retain exact obligations when individual comparison premises are missing.',
+            ...(referencePower
+              ? [
+                  'A complete series MPP on a single solar charging path is a reference power budget only. Tracker, cold, current and fitted conditions remain independent.',
+                ]
+              : []),
+            ...(separatePower
+              ? [
+                  'Delivered DC conversion demand requires a loss premise independently of the voltage needed to derive input current.',
+                ]
+              : []),
+          ],
+        }
+      : terminalRules;
+  const interfaces = usesIndependentInterfaces(input)
     ? {
-        ...applicableRules,
-        version: '1.39.0',
+        ...inherited,
+        version: '1.43.0',
         assumptions: [
-          ...('assumptions' in applicableRules ? applicableRules.assumptions : []),
-          'Terminal assertions apply at the fitted point within their verified individual and shared conditions. Missing or out-of-scope duty supplies no rating credit.',
+          ...('assumptions' in inherited ? inherited.assumptions : []),
+          'Nominal battery and switch voltage and published protection domain are independent of regulation, carry, fault interruption and fitted connections.',
         ],
       }
-    : applicableRules;
+    : inherited;
+  return usesActiveInterfaceProof(input)
+    ? {
+        ...interfaces,
+        version: '1.44.0',
+        assumptions: [
+          ...('assumptions' in interfaces ? interfaces.assumptions : []),
+          ...(input.requirements.functional_engineering?.battery_point_basis
+            ? [
+                'One native battery with one bidirectional DC interface needs only the declared active-side voltage. Competing voltages remain adverse.',
+              ]
+            : []),
+          ...(input.requirements.functional_engineering?.solar_path_basis
+            ? [
+                'A separately sourced single solar input, battery output and selected path can establish a reference comparison independently of tracker ownership.',
+              ]
+            : []),
+        ],
+      }
+    : interfaces;
+}
+
+function usesActiveInterfaceProof(input: WholeSystemEvaluationInput) {
+  const functional = input.requirements.functional_engineering;
+  return !!(functional?.battery_point_basis || functional?.solar_path_basis);
 }
 
 function usesSourceAcRatingEnvironment(

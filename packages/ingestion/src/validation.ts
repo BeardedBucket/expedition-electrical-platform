@@ -30,6 +30,7 @@ import {
 } from './production-native-profile.js';
 import {
   composeComponentStructure,
+  INDEPENDENT_CONDITIONAL_REVISION,
   AC_RATING_ENVIRONMENT_REVISION,
   AC_CONTACT_SCOPE_REVISION,
   DC_OPERATING_SCOPE_REVISION,
@@ -787,6 +788,9 @@ export const validateProductCandidate = (
               support.every(
                 (fact) =>
                   fact?.normalization?.method_version === BATTERY_INTERFACE_COMPOSITION_REVISION,
+              ),
+              support.every(
+                (f) => f?.normalization?.method_version === INDEPENDENT_CONDITIONAL_REVISION,
               ),
             )
           : undefined;

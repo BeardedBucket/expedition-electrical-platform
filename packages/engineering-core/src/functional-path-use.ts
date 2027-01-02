@@ -11,6 +11,9 @@ export function functionalUseSupportsPath(
   const modeFunction = record.engineering_profile?.functional_model?.functions.find(
     (f) => f.id === u.function_id,
   );
+  // A reviewed controller load output can support a nameplate comparison
+  // without a declaration of any internal path feeding it.
+  if (modeFunction?.kind === 'charge_controller' && u.mode === 'load_output') return false;
   if (modeFunction && 'operating_modes' in modeFunction && modeFunction.operating_modes?.length)
     return modeFunction.operating_modes.some(
       (m) => m.path_id === pathId && m.id === u.mode && m.direction === u.direction,
@@ -49,7 +52,13 @@ export function functionalUsesForPath<T extends FunctionalEngineeringUse>(
 ): T[] {
   return uses.filter(
     (u) =>
-      u.power_path_id === undefined ||
+      (u.power_path_id === undefined &&
+        !(
+          u.mode === 'load_output' &&
+          record.engineering_profile?.functional_model?.functions.some(
+            (f) => f.id === u.function_id && f.kind === 'charge_controller',
+          )
+        )) ||
       (u.power_path_id === pathId && functionalUseSupportsPath(u, record, pathId)),
   );
 }

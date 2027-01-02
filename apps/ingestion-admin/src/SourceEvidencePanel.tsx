@@ -54,7 +54,7 @@ export function sourceScopeWarning(
   if (
     !['exact_mpn_or_sku', 'exact_product'].includes(scope?.kind ?? '') ||
     !scope?.value ||
-    fact.qualification !== 'exact'
+    !['exact', 'structurally_supported'].includes(fact.qualification ?? '')
   )
     return 'Exact requested-model applicability is not established. A family or uncertain table column cannot establish this component’s rating.';
   return undefined;
@@ -137,9 +137,14 @@ export function SourceEvidencePanel({
               <ReviewValue value={fact.raw_value} />
             </dd>
             <dt>Source-stated units</dt>
-            <dd>{fact.unit ?? 'Unknown / not separately retained'}</dd>
+            <dd>{fact.unit ?? 'No separate unit field. Check the original value and label.'}</dd>
             <dt>Original wording</dt>
-            <dd>{fact.source_context?.wording ?? 'Exact wording not available'}</dd>
+            <dd>
+              {fact.source_context?.wording ??
+                (fact.locators?.some((entry) => entry.role === 'value' && entry.text)
+                  ? 'See the exact supporting passage below.'
+                  : 'Exact wording not available')}
+            </dd>
             <dt>
               Model / part-number applicability{' '}
               <ReviewHelp topic="Exact model applicability">
@@ -152,7 +157,9 @@ export function SourceEvidencePanel({
               {applicabilityLabel(fact.applicability)} ·{' '}
               {fact.qualification === 'exact'
                 ? 'Exact source scope claimed'
-                : 'Scope requires review'}
+                : fact.qualification === 'structurally_supported' && !sourceScopeWarning(fact, job)
+                  ? 'Printed model scope bound for review'
+                  : 'Scope requires review'}
             </dd>
             <dt>
               Operating conditions{' '}
@@ -163,24 +170,46 @@ export function SourceEvidencePanel({
               </ReviewHelp>
             </dt>
             <dd>
+              {/* A bound footnote can carry a condition even when no scalar context
+                  was extracted. Show its wording without reinterpreting it here. */}
               {fact.source_context?.conditions?.length ? (
                 <ReviewValue value={fact.source_context.conditions} />
+              ) : fact.locators?.some((entry) => entry.role === 'qualifier' && entry.text) ? (
+                'Check the source qualifiers below for operating conditions.'
               ) : (
-                'Other operating conditions: unknown / not retained'
+                'Operating conditions remain unknown.'
               )}
             </dd>
-            <dt>Duration / temperature / revision</dt>
+            <dt>Separate duration, temperature and revision fields</dt>
             <dd>
-              Duration: <span>{fact.source_context?.duration ?? 'Unknown / not retained'}</span>;
-              temperature:{' '}
-              <span>{fact.source_context?.temperature ?? 'Unknown / not retained'}</span>; revision:{' '}
-              <span>{fact.source_context?.revision ?? 'Unknown / not retained'}</span>
+              Duration <span>{fact.source_context?.duration ?? 'not recorded separately'}</span> ·
+              Temperature{' '}
+              <span>{fact.source_context?.temperature ?? 'not recorded separately'}</span> ·
+              Revision <span>{fact.source_context?.revision ?? 'not recorded separately'}</span>
             </dd>
             <dt>Source</dt>
             <dd>
               {fact.document ?? 'Title unavailable'} <SourceLink uri={fact.source_uri} />
             </dd>
           </dl>
+          {!!fact.locators?.some((entry) => entry.role === 'value' && entry.text) && (
+            <div className="source-context">
+              <strong>Exact supporting passage</strong>
+              {fact.locators
+                .filter((entry) => entry.role === 'value' && entry.text)
+                .map((entry, index) => (
+                  <div key={index}>
+                    <blockquote>{entry.text}</blockquote>
+                    <p>
+                      {entry.locator?.path ??
+                        (entry.locator?.page
+                          ? `Page ${entry.locator.page}`
+                          : 'Source location unavailable')}
+                    </p>
+                  </div>
+                ))}
+            </div>
+          )}
           {fact.locators
             ?.filter((entry) => entry.role !== 'value')
             .map((entry, index) => (
@@ -188,9 +217,12 @@ export function SourceEvidencePanel({
                 <strong>
                   {entry.role === 'context'
                     ? 'Retained page context · association requires review'
-                    : 'Bound source context'}
+                    : entry.role === 'qualifier'
+                      ? 'Source qualifier'
+                      : 'Bound source context'}
                 </strong>
                 {entry.text !== undefined && <p>{entry.text}</p>}
+                {entry.role === 'qualifier' && entry.locator?.path && <p>{entry.locator.path}</p>}
                 {'note' in entry && entry.note !== undefined && <p>{entry.note}</p>}
                 {entry.context && <ReviewValue value={entry.context} />}
               </div>

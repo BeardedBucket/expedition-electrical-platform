@@ -39,3 +39,18 @@ describe('configurator app', () => {
     expect(screen.queryByText(/recommended \/ eligible/i)).not.toBeInTheDocument();
   });
 });
+
+it('withdraws an old evaluation immediately on voltage or load edits', () => {
+  render(<App />);
+  const submit = () =>
+    fireEvent.click(screen.getByRole('button', { name: /evaluate configuration/i }));
+  fireEvent.click(screen.getByLabelText('24 V'));
+  submit();
+  expect(screen.getByText(/Selected voltage 24 V/)).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('12 V'));
+  expect(screen.queryByText(/Evaluated at/)).not.toBeInTheDocument();
+  submit();
+  expect(screen.getByText(/Selected voltage 12 V/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /add load/i }));
+  expect(screen.queryByText(/Evaluated at/)).not.toBeInTheDocument();
+});

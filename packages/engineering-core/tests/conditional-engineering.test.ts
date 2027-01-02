@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { recordProof } from '../../../scripts/architecture-proof.js';
 import {
   admitTestProduct,
   prepareHtmlProduct,
@@ -349,6 +350,32 @@ function fittedContact(
   return { findings: [edge.status, limit], passport: result };
 }
 describe('conditioned passive contact in Phase 3', () => {
+  it('keeps nominal contact ends separate from loss of fitted carry and application overvoltage [contact]', ({
+    task,
+  }) => {
+    const trials = [
+      fittedContact('closed', 300, 48, 'torque'),
+      fittedContact('closed', 300, 49),
+      fittedContact('closed', 300, 48),
+    ];
+    recordProof(
+      task,
+      'contact',
+      trials.flatMap(({ passport }, i) =>
+        passport.decisions
+          .filter((d) => ['binding:s1', 'binding:s2', 'edge:sw'].includes(d.id))
+          .map((d) => ({
+            id: d.id,
+            result: d.status,
+            scenario: ['missing', 'exceeded', 'restored'][i]!,
+            evidence: [d.code, passport.passport_digest],
+          })),
+      ),
+    );
+    expect(phase3Contact('closed', 300, 48, 'torque')[0]).toBe('unresolved');
+    expect(phase3Contact('closed', 300, 49)[0]).toBe('blocked');
+    expect(phase3Contact('closed', 300, 48)[0]).toBe('satisfied');
+  });
   it('uses a verified ordinary contact publication for the fitted carry and conductor count', async () => {
     const rows = [
       ['DC bidirectional power port p1', '12 to 48 VDC'],
@@ -380,6 +407,41 @@ describe('conditioned passive contact in Phase 3', () => {
       'metadata',
       'engineering-ingestion-contract.v4',
     );
+    // Keep the v4 full composition and its authority as an independent control.
+    const partial = await prepareHtmlProduct(
+      'Marsh Rotary Isolator',
+      'MC-300',
+      rows.filter(([label]) => !label.endsWith('torque')),
+      'Fictional Marsh Controls',
+    );
+    const preview = partial.bridge.candidate?.component_data.conditional_engineering;
+    expect(preview).toMatchObject({ kind: 'contact_carry', continuous_a: 300 });
+    expect(preview).not.toHaveProperty('torque_nm');
+    const partialRoot = await mkdtemp(join(tmpdir(), 'partial-contact-source-'));
+    try {
+      const records = await admitTestProduct(partial, partialRoot, {
+        approved_fields: [
+          'ports',
+          'connection_points',
+          'physical_connection_model',
+          'conductive_relationships',
+          'switching',
+          'conditional_engineering',
+        ],
+        category: 'switch',
+        product_role: 'disconnect',
+      });
+      expect(fittedContact('closed', 300, 48, undefined, records.verified).findings).toEqual([
+        'unresolved',
+        null,
+      ]);
+      expect(fittedContact('closed', 301, 48, undefined, records.verified).findings).toEqual([
+        'blocked',
+        null,
+      ]);
+    } finally {
+      await rm(partialRoot, { recursive: true });
+    }
     const root = await mkdtemp(join(tmpdir(), 'fitted-contact-source-'));
     try {
       const { verified, unverified, review } = await admitTestProduct(prepared, root, {
@@ -467,6 +529,45 @@ describe('battery publication and fitted basis', () => {
         ...basis,
         members: [basis.members[0]!, { ...basis.members[1]!, age_group: 'other' }],
       }),
+    ).toBe('unresolved');
+  });
+  it('requires the requested axis and duty only and retains adverse ceilings', () => {
+    const limited = {
+      ...bank,
+      max_series: undefined,
+      recommended_charge_a: undefined,
+      peak_duration_s: undefined,
+    };
+    expect(batteryAssemblyBasis(limited, 'fixture.battery', 'bank', 1, 1)).toBe('satisfied');
+    expect(batteryAssemblyBasis(limited, 'fixture.battery', 'bank', 1, 2, basis)).toBe('satisfied');
+    expect(batteryAssemblyBasis(limited, 'fixture.battery', 'bank', 2, 1, basis)).toBe(
+      'unresolved',
+    );
+    expect(batteryAssemblyBasis(limited, 'fixture.battery', 'bank', 2, 5)).toBe('blocked');
+    const at = (discharge_a: number, pattern: 'continuous' | 'single_peak') => ({
+      ...basis,
+      members: [basis.members[0]!],
+      duty: { discharge_a, pattern, duration_s: 1, operating_envelope: 'established' as const },
+    });
+    expect(batteryDischargeBasis(limited, 'fixture.battery', 'bank', at(120, 'continuous'))).toBe(
+      'satisfied',
+    );
+    expect(batteryDischargeBasis(limited, 'fixture.battery', 'bank', at(121, 'continuous'))).toBe(
+      'blocked',
+    );
+    expect(batteryDischargeBasis(limited, 'fixture.battery', 'bank', at(123, 'single_peak'))).toBe(
+      'unresolved',
+    );
+    expect(batteryDischargeBasis(limited, 'fixture.battery', 'bank', at(201, 'single_peak'))).toBe(
+      'blocked',
+    );
+    expect(
+      batteryDischargeBasis(
+        { ...limited, continuous_discharge_a: undefined },
+        'fixture.battery',
+        'bank',
+        at(1, 'continuous'),
+      ),
     ).toBe('unresolved');
   });
   it('does not use timed peak as continuous or repetitive authorization', () => {
