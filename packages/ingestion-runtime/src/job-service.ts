@@ -24,6 +24,7 @@ import {
   extendsDiscovery,
   visualPage,
   corroborateTable,
+  matchesRenderedSupport,
   validateVisualDecision,
   visualFactLocators,
   type VisualCase,
@@ -597,12 +598,7 @@ async function checkVisualPages(
     if (!item.locator) continue;
     const event = item.history.at(-1)!;
     const support = await corroborateTable(p, item, event.correction);
-    if (
-      support &&
-      (support.state !== 'supported' ||
-        !event.support ||
-        artifactDigest(support) !== artifactDigest(event.support))
-    )
+    if (support && !matchesRenderedSupport(item, event, support))
       throw Error('Rendered table support has changed. Check the original and current reading.');
   }
 }

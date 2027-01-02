@@ -51,6 +51,7 @@ export async function studyBuild(repository: string) {
     'packages/ingestion-runtime/dist',
     'packages/ingestion/dist',
     'packages/engineering-core/dist',
+    'data/ingestion/observation-contract.json',
     'packages/ingestion-runtime/windows/Invoke-IngestionResponses.ps1',
   ])
     await visit(path);

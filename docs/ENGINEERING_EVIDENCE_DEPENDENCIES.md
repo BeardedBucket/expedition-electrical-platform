@@ -296,6 +296,8 @@ other regression tests exercise them.
 | @maintainer | pv.dispatch-and-clipping, conversion.dc-duty | packages/ingestion-runtime/src/reference-coordinator.ts#referenceDraftChange | packages/ingestion-runtime/src/reference-coordinator.ts#createStudy | apps/ingestion-admin/tests/reference-observer.test.ts |
 | @applicability | pv.dispatch-and-clipping | packages/engineering-core/src/applicability.ts#covers | packages/ingestion/src/evidence-reconciliation.ts#reconcilePublications | packages/ingestion/tests/evidence-reconciliation.test.ts |
 | @companion | pv.dispatch-and-clipping | packages/ingestion/src/evidence-reconciliation.ts#publicationInventory | packages/ingestion/src/prepared-consumer-review.ts#productReviewPlan | packages/ingestion/tests/evidence-reconciliation.test.ts |
+| @observations | pv.dispatch-and-clipping, pv.reference-module-temperature | packages/ingestion/src/observation-contract.ts#observationForm | packages/ingestion-runtime/src/reference-plan.ts#referenceWire | packages/ingestion-runtime/tests/observation-contract.test.ts |
+| @dependency | pv.dispatch-and-clipping | packages/ingestion/src/rendered-dependencies.ts#restrictionFailure | packages/ingestion/src/visual-evidence.ts#corroborateTable | packages/ingestion/tests/visual-evidence.test.ts |
 | @renderedsupport | pv.dispatch-and-clipping, pv.reference-module-temperature | packages/ingestion/src/rendered-text.ts#hiddenRuns | packages/ingestion/src/visual-evidence.ts#corroborateTable | packages/ingestion/tests/visual-evidence.test.ts |
 | @visual-premise-reconciliation | pv.dispatch-and-clipping | packages/ingestion/src/evidence-reconciliation.ts#publicationInventory | packages/ingestion/src/prepared-consumer-review.ts#productReviewPlan | packages/ingestion/tests/evidence-premises.test.ts |
 | @scopeproof | pv.reference-module-temperature, pv.dispatch-and-clipping | packages/ingestion/src/battery-class-scope.ts#deterministicRestrictions | packages/ingestion/src/prepared-consumer-review.ts#productReviewPlan | packages/ingestion/tests/independent-observations.test.ts |
@@ -442,3 +444,9 @@ same standard-font schedules, genuine raster, wrong column and blank cells
 on Windows and hosted Linux. Repeat with system font loading disabled. Record
 text visibility, preparation and rendered support separately. A passing
 platform cannot certify another host's fallback behavior.
+
+### Required page and observation proofs
+
+The dependency proof exercises the complete displayed source, model, row, operand, referred note, further conditions and conflicting ownership. The affected decision is `functional:charger.rated_charging_power` at the specified nominal class. A positive technical rating can supply a rated comparison only. Voltage classes, current, project settings, continuous duty and fitted terminals are separate premises. Full-page instructions can require a remote restriction. Repeated, tightly cropped and overlapping regions neither grant nor deny support on geometry alone. Check actual use after withdrawal, restart and restoration.
+
+The observations proof reads the generated research, challenge, publication and targeted request envelopes and verifies literal and unit interpretation. It covers the shared evidence boundary across all 36 families. No new engineering consumer is authorized by the protocol. Compare the complete unmasked preparation, crop-based referral and public-schema replay on isolated records. Preserve wrong-owner and clipped PV adversaries alongside positive module current and voltage checks. Recheck the proof index, negative controls, matched decisions and the inert financial journal whenever representation changes.

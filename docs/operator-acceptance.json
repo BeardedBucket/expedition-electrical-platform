@@ -147,12 +147,24 @@
     "id": "benchmark",
     "contract": {
       "decision": "Inspect the proposed benchmark and its limits",
-      "interaction": "Compare document coverage and read offline results",
+      "interaction": "Inspect calibration, pending readings, precision bounds, output sensitivity and disclosure of simulation",
       "consequence": "No provider requests or usage accounting",
       "recovery": "Reopen the sealed offline run",
       "authority": "Rehearsal grants no spending or product authority"
     },
     "accepted": null,
     "automation": "scripts/benchmark-browser.mjs"
+  },
+  {
+    "id": "visual-premises",
+    "contract": {
+      "decision": "Inspect a visual rating with a missing premise",
+      "interaction": "Inspect related pages and read the scope of a hold before judgment",
+      "consequence": "A confirmed observation still needs its own supporting evidence",
+      "recovery": "Reopen the linked publication and review a new binding if the context changes",
+      "authority": "No electrical or installation approval from a screen"
+    },
+    "accepted": null,
+    "automation": "apps/ingestion-admin/src/VisualEvidence.test.tsx"
   }
 ]

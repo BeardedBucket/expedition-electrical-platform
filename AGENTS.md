@@ -245,3 +245,9 @@ Apply the [rendered support contract](docs/ARCHITECTURE.md#rendered-support-and-
 Use the [offline benchmark](docs/BENCHMARK.md) for exposed rehearsal. Freeze requests and scoring separately, seal responses before evaluation, preserve unmeasured quantities and protect the independent research and blind arms. No model ranking or spending permission follows from a simulation.
 
 Every worker must [deliver one transfer](docs/OWNER_HANDOFF.md#one-transfer-per-assignment) for each recipient and assignment. Verify and retain incoming dependencies inside the private project archive. Keep the two-file private handoff and confirm a uniquely named standalone transfer from an empty location. Never require the owner to archive, rename or match predecessor downloads.
+
+## Observation boundaries and visual dependencies
+
+Use [source observations](docs/ARCHITECTURE.md#source-observations) for every optional reader, challenge, discovery, nomination and benchmark change. Keep the versioned definition, generated instructions and strict forms, examples, vocabulary, validator and scoring mappings together. Inspect the serialized wire body in tests. Keep targets, reference materials and repository instructions out of candidate input. Treat every publication and prior observation as untrusted evidence. Preserve novel or unsupported findings outside technical use.
+
+Require the original, exact model, operating point and every applicable supporting premise. Check remote instructions on the original sheet and contradictions outside the chosen crop. Shared evidence is valid only for the meanings it proves. Preserve exact historical receipts and recheck current use independently. Compare literal, technical, citation, coverage and ordinary engineering outcomes separately. Add equivalent, adverse, withheld, duplicate and restoration proofs before changing a contract or its scoring. A matching benchmark response gives no authority.

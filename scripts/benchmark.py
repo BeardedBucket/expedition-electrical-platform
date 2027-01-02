@@ -12,6 +12,9 @@ import time
 
 import benchmark_plan as plan
 import benchmark_scoring as scoring
+import benchmark_calibration as calibration
+from observation_contract import (VERSION as OBSERVATIONS, decode_observations,
+                                  encode_observations, expand_claim)
 from benchmark_admin import render
 from benchmark_scoring import (Reference, fields, items, parse, primary, string, unresolved,
                                valid_answer, valid_claim)
@@ -103,6 +106,8 @@ def sources(run):
     files = ['scripts/'+name for name in ('benchmark.py', 'benchmark_scoring.py', 'benchmark_plan.py',
              'benchmark_admin.py', 'benchmark-budget.mjs', 'reference_regions.py', 'reference_study.py',
              'reference-page.mjs')]
+    files += ['scripts/benchmark_calibration.py', 'scripts/observation_contract.py',
+              'data/ingestion/observation-contract.json']
     files += ['packages/ingestion-runtime/dist/'+name+'.js' for name in (
               'accounting', 'incremental-budget', 'reference-policy')]
     code = {name: asset(read(plan.HERE.parent/name)) for name in files}
@@ -113,19 +118,34 @@ def sources(run):
     return ref, assets, inventory, locations, cases, oracle, vectors, parse(tariff)
 
 
-def simulated(complete, doc):
+def simulated(complete, doc, metrics=None):
     """Intercepted output, built only after freezing the reader-visible request.
 
     Rehearse the response schema without sending the document ID or labelled
     targets into the body. Only the scoring side knows the exposed inventory.
     """
     tags = {v:k for k,v in plan.TAGS.items()}
-    pages = [dict(page=int(i),kind=tags[kind]) for i,kind in complete['pages'][doc].items()]
+    pages = sorted([dict(page=int(i),kind=tags[kind]) for i,kind in complete['pages'][doc].items()],
+                   key=lambda row:row['page'])
     claims = [{k:v for k,v in row.items() if k != 'doc'} for row in complete['claims'] if row['doc']==doc]
+    for row in claims:
+        # Find actual positioned strings, including disagreement, blanks and
+        # neighboring content. Never assert that older labels are quotes.
+        # Public unit fixtures without PDF assets supply their own literals.
+        literal = row['value']
+        if metrics is None:
+            literal = (literal+' '+row['unit']).strip()
+            sites = [dict(s, quote=literal if s['role']=='primary' else s['role']) for s in row['sites']]
+        else:
+            trace = calibration.quote_trace(doc, [dict(s,quote='') for s in row['sites']], metrics)
+            sites = [dict(r['site'], quote=r['text']) for r in trace]
+            literal = calibration.cited_literal(row, sites)
+        row.update(sites=sites, literal=literal, context_ids=[], ambiguity='', basis='',
+                   direction='', mode='', domain='', comparator='')
     unknowns = [dict(page=p,topic=t,basis=b,box=box)
                 for d,p,t,b,box in complete['unknowns'].values() if d == doc]
     shared = any(s['role']=='procedure' for c in claims for s in c['sites'])
-    return encode(dict(finished=complete['finished'], pages=pages, claims=claims,
+    return encode_observations(dict(finished=complete['finished'], pages=pages, claims=claims, contexts=[],
                        uncertainties=unknowns, questions=[],
                        procedures=[complete['procedure']] if shared else []))
 
@@ -134,13 +154,12 @@ def reconstruct(ref, by_doc):
     """Bind model output to the enclosing task. Never trust a supplied label."""
     require(by_doc.keys()==ref.docs.keys(), 'Incomplete reply set')
     answer = dict(finished=True, claims=[], pages={}, held=[], unknowns={})
-    questions, procedures, lineage = [], {}, []
+    questions, procedures, lineage, typed = [], {}, [], []
+    unrepresented = []
     basis = {tuple(row[:3]):key for key,row in ref.gold['unknowns'].items()}
     require(len(basis)==len(ref.gold['unknowns']), 'Ambiguous uncertainty')
     for doc, raw in sorted(by_doc.items()):
-        candidate = parse(raw)
-        fields(candidate, 'finished pages claims procedures uncertainties questions')
-        require(type(candidate['finished']) is bool, 'Invalid completion flag')
+        candidate = decode_observations(raw)
         answer['finished'] &= candidate['finished']
         pages = answer['pages'][doc] = {}
         for page in items(candidate['pages']):
@@ -150,12 +169,19 @@ def reconstruct(ref, by_doc):
                     and string(page['kind']) in plan.TAGS, 'Repeated or invalid page')
             pages[str(i)] = plan.TAGS[page['kind']]
         for i,claim in enumerate(items(candidate['claims'],4096)):
-            fields(claim,'model quantity value unit conditions restrictions sites')
-            row = dict(claim, doc=doc)
-            valid_claim(row, ref.docs)
+            expanded = dict(expand_claim(claim,candidate['contexts']), doc=doc)
+            row = calibration.legacy_row(expanded)
+            try:
+                valid_claim(row, ref.docs)
+            except ValueError as issue:
+                unrepresented.append(dict(document=doc,index=i,reason=str(issue),expanded=expanded))
+                continue
+            typed.append(expanded)
             answer['claims'].append(row)
             lineage.append(dict(document=doc, index=i, raw=digest(encode(claim)),
-                           bound=digest(encode(row)), added=['doc'], changed_technical_fields=[]))
+                           bound=digest(encode(row)), added=['doc'], changed_technical_fields=['unit'] if '_reported_unit' in expanded else [],
+                           expanded=expanded, legacy_omits=sorted(expanded.keys()-row.keys()),
+                           legacy_sites_omit='quote'))
         for name in ('uncertainties','questions'):
             for item in items(candidate[name]):
                 fields(item,'page topic basis box')
@@ -172,12 +198,14 @@ def reconstruct(ref, by_doc):
     owners = {r['doc'] for r in ref.rows.values() for s in r['sites'] if s['role']=='procedure'}
     if len(owners)==1 and owners == procedures.keys():
         steps, = procedures.values()
-        if len(steps)==1:
-            answer['procedure'] = steps[0]
+        answer['procedure'] = ' '.join(steps)
     valid_answer(answer, ref.gold)
     result = ref.score(encode(answer))
+    current = calibration.dimensions(ref,encode(answer),typed)
     return dict(reconstructed=answer, lineage=lineage, questions=questions, procedures=procedures,
-                clean=not questions and result['counts']['eligible'], comparison=result)
+                unrepresented=unrepresented, contract=OBSERVATIONS,
+                clean=not (questions or unrepresented) and current['complete'],
+                comparison=result, calibrated=current)
 
 
 def reversed_observations(raw, ref):
@@ -251,7 +279,8 @@ def paired(ref, proposal, answers):
         tasks = [r for r in proposal['tasks'] if r['model']==model]
         by_doc = {r['doc']:answers[r['key']] for r in tasks}
         result = reconstruct(ref, by_doc)
-        require(result['clean'], 'Scripted complete interchange failed')
+        require(result['comparison']['counts']['eligible'] and not result['unrepresented'],
+                'Scripted legacy interchange failed')
         per_doc = {}
         for doc, raw in by_doc.items():
             hits = [r for r in result['comparison']['audit']['ordered']
@@ -286,7 +315,14 @@ def receipt(run, step):
         retain(folder/name, data, step != phase)
         return asset(data)
 
-    pins = {'sources.json':stage('sources.json', encode(inventory),'prepare')}
+    independent = read(run/'independent.json')
+    package = parse(independent)
+    require(package['version']=='independent-source-challenges.1' and len(package['responses'])==28
+            and package['fixtures']=={doc:digest(assets[doc]) for doc in package['fixtures']}
+            and set(package['fixtures'])=={r['document'] for r in package['responses']},
+            'Independent challenge scope changed')
+    pins = {'sources.json':stage('sources.json', encode(inventory),'prepare'),
+            'independent.json':stage('independent.json',independent,'prepare')}
     metrics = {}
     for doc in sorted(assets):
         name = doc + '.json'
@@ -314,7 +350,8 @@ def receipt(run, step):
         return meta
 
     freeze = dict(preparation=pins, requests=collection('requests',requests,'prepare'),
-                  comparison=scoring.VERSION, protocol=plan.VERSION, live_authority=0, script='intercepted')
+                  comparison=scoring.VERSION, calibration=calibration.VERSION, observations=OBSERVATIONS,
+                  protocol=plan.VERSION, live_authority=0, script='intercepted')
     frozen = stage('freeze.json', encode(freeze), 'prepare')
     summary = dict(step=step, freeze=frozen, tasks=len(requests), authority=0)
     if step=='prepare':
@@ -322,17 +359,22 @@ def receipt(run, step):
     # The scripted, reader-shaped interchange first appears after the request
     # freeze. Reopen every sealed raw output before any comparison or edits.
     complete = parse(raw['complete'])
-    bodies = {t['key']:simulated(complete,t['doc']) for t in proposal['tasks']}
-    seal = dict(frozen=frozen, replies=collection('replies', bodies, 'rehearse'), scripted=True)
+    bodies = {t['key']:simulated(complete,t['doc'],metrics) for t in proposal['tasks']}
+    controls = calibration.amendments(ref,complete)
+    seal = dict(frozen=frozen, replies=collection('replies', bodies, 'rehearse'), scripted=True,
+                controls=stage('controls.json',encode(controls),'rehearse'))
     sealed = stage('seal.json', encode(seal),'rehearse')
     replies = {key:read(folder/'replies'/(key+'.json')) for key in seal['replies']}
     require({k:asset(v) for k,v in replies.items()}==seal['replies'], 'Drift after seal')
     results = paired(ref, proposal, replies)
     vectors = compare_vectors(ref, raw, cases, oracle)
     alternatives = variants(ref,complete)
+    audit = calibration.calibrate(ref, parse(read(folder/'independent.json')), metrics, proposal,
+                                  raw, parse(read(folder/'controls.json')), replies)
     outputs = {'paired.json':encode(results),'challenges.json':encode(vectors),
                'citations.json':encode(alternatives),
-               'admin.html':render(proposal,metrics,vectors,alternatives)}
+               'calibration.json':encode(audit),
+               'admin.html':render(proposal,metrics,vectors,alternatives,audit,results)}
     results_pin = {k:stage(k,v,'rehearse') for k,v in outputs.items()}
     # Local elapsed time belongs to the first complete rehearsal, never
     # fabricated per-arm usage, volunteer time or provider latency.
@@ -345,7 +387,8 @@ def receipt(run, step):
     scored = stage('result.json', encode(dict(seal=sealed, timing=asset(timing), outputs=results_pin)), 'rehearse')
     return dict(summary, seal=sealed, result=scored, challenges=vectors['challenges'],
                 named_counters=vectors['named_counters'], reversals=vectors['reversals'],
-                paired_documents=len(results['pairs']), discrepancies=vectors['differences'])
+                paired_documents=len(results['pairs']), discrepancies=vectors['differences'],
+                independent=len(audit['independent']), controls=len(audit['exposed_controls']))
 
 
 if __name__=='__main__':

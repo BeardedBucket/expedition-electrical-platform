@@ -22,7 +22,52 @@ def card(title, number, note):
     return f'<div class="metric">{escape(title)}<b>{escape(str(number))}</b><small>{escape(note)}</small></div>'
 
 
-def render(proposal, metrics, vectors=None, citations=None):
+def calibration_tables(audit, paired):
+    def precision(record):
+        p = record['precision']
+        return f"{p['lower']:.2%} – {p['upper']:.2%}" if p['denominator'] else 'No assertions'
+
+    text = """<h3>Independent calibration</h3>
+    <p>Partial responses were written from original pages and frozen before comparison.
+    Each was replayed against all four plans. A match to the first reading tests consistency.
+    It cannot establish that the reading is true. Full source and assessment remain in
+    <code>calibration.json</code>.</p>"""
+    text += table(['Trial','Contract','First reading','Same technical claim','Same location',
+                   'Same procedure','Plans'],
+        [(key,row['compliant'],row['anchor'],r['same_technical'] and r['same_uncertainty'],
+          r['same_sites'] and r['uncertainty_site'],r['procedure_preserved'],len(row['plan_replays']))
+         for key,row in audit['independent'].items() for r in [row['relative']]])
+    text += """<h3>Changes to a known complete answer</h3>
+    <p>These controls test scoring only. Precision counts unique grounded assertions once.
+    Its bounds treat pending items as all wrong or all right. The original single estimate
+    can exclude unclassified claims. Missing required links remain open even when another
+    printing supports the meaning.</p>"""
+    text += table(['Change','Prior exact supports','Technical groups','Required supports',
+                   'Questions located','Procedure','Pending','Precision bounds','Complete'],
+        [(key,row['legacy']['counts']['occurrences'],v['technical']['specs'],v['citations']['required'],
+          sum(q['supported'] for q in v['coverage']['uncertainties'].values()),
+          v['coverage']['procedure'],v['precision']['pending'],precision(v),v['complete'])
+         for key,row in audit['exposed_controls'].items() for v in [row['calibrated']]])
+    text += """<h3>Reconstructed scripted replies</h3>
+    <p>Exact replay can still lose support when historical labels lack literal evidence.
+    Inspect holds and original quotations in <code>paired.json</code>. No engineering
+    decisions, provider tokens, human time or usable yield were measured here.</p>"""
+    text += table(['Plan','Legacy exact','Grounded groups','Pending','Precision bounds','Complete'],
+        [(model,r['comparison']['counts']['occurrences'],v['citations']['supported_specs'],
+          v['precision']['pending'],precision(v),r['clean'])
+         for model,r in paired['arms'].items() for v in [r['calibrated']]])
+    text += """<h3>Output sensitivity</h3>
+    <p>Each plan used identical scripted replies. One token per three serialized bytes
+    estimates visible demand. The illustrative margin includes the reasoning scenario.
+    It cannot guarantee completion.</p>"""
+    by_doc = {item['document']:item for item in audit['capacity'].values()}
+    text += table(['Document','Scripted bytes','Estimated visible','With reasoning','Shared cap','Margin'],
+        [(doc,r['reply_bytes'],r['visible_proxy'],r['proxy_plus_reasoning'],r['limit'],r['proxy_margin'])
+         for doc,r in by_doc.items()])
+    return text
+
+
+def render(proposal, metrics, vectors=None, citations=None, audit=None, paired=None):
     summary = proposal['summary']
     priced = summary['priced_subset']
     plan = table(['Model','Reasoning','Expected','Maximum write rate¹','Peak per request'],
@@ -59,6 +104,8 @@ def render(proposal, metrics, vectors=None, citations=None):
              for key,row in citations.items()
              for site,score in [('equivalent',row['alternate_score']),('unsupported',row['unsupported_score'])]])
         results += '<p>A valid alternate printing preserves meaning. The explicitly referenced page still counts separately.</p>'
+        if audit:
+            results += calibration_tables(audit,paired)
         results += '<details><summary>See original failures and challenge outcomes</summary>'
         results += table(['Challenge','Supports','Groups','Wrong','Bad sites','Withheld','Eligible'],
             [(k,s['occurrences'],s['specs'],s['wrong'],s['bad_sites'],s['withheld'],s['eligible'])
@@ -90,13 +137,14 @@ summary{{cursor:pointer;padding:.65rem 0}}details{{border-top:1px solid var(--li
 {card('Proposed ceiling','$10','Shared included credits only')}{card('Spending authority','$0','No live counts or retries')}
 {card('Combined estimate',money((summary['all_priced'] or {}).get('expected')),'Current terms unverified')}</div>
 <section id="plan"><h2>Funding and limits</h2>
-<p>{summary['priced']} of {summary['tasks']} requests have historical rates. Their modeled subtotal is
+<p>{summary['priced']} of {summary['tasks']} requests have rate snapshots. Their modeled subtotal is
 <strong>{money(priced['expected'])}</strong>. A low expected cost does not guarantee that even one request can be reserved.</p>
 {plan}<p>¹ Same modeled usage billed at the maximum supplied input write price.
 The peak uses full output and the highest input compatible with the independent token limits.</p>
 <p>{escape(proposal['prices']['observed'])} {escape(summary['live_eligibility'])}</p>
+<p>{escape(str(proposal['prices'].get('notes','')))}</p>
 <details><summary>Inspect cost assumptions and missing prices</summary>
-<p>These comparisons apply one historical alternative to every unpriced arm. They cannot establish actual eligibility or price.</p>
+<p>These comparisons apply one supplied alternative to every unpriced arm. They cannot establish actual eligibility or price.</p>
 {arms}{pricing}</details>
 <details><summary>Inspect all proposed requests</summary>{tasks}</details>
 <details><summary>See simulated stops, reservations and recovery</summary>

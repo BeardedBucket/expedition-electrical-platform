@@ -1,5 +1,10 @@
 import { capacity, type Layout } from './reference-capacity.js';
 import {
+  observationForm,
+  observationInstructions,
+  observationCategories,
+} from '@expedition/ingestion';
+import {
   observationName,
   observationGuide,
   observationSchema,
@@ -31,7 +36,7 @@ import { uniqueResponse, type ProviderPlan } from './interpretation-provider.js'
 const legacyLimits = { batch: 613824, product: 306912, request: 306912, lifetime: 1000000 };
 export const researchModel = 'gpt-5.4-nano-2026-03-17';
 export type Terms = {
-  inventory?: 'compact.v1' | 'observations.v1';
+  inventory?: 'compact.v1' | 'observations.v1' | 'observations.v2';
   project: string;
   expires: string;
   pin: string;
@@ -121,6 +126,9 @@ const schema = {
 };
 const observations = observationSchema(report, absenceList, challengeChecks);
 const construct = observationCodec(observations);
+const activeName = 'publication_observations_v2';
+const shared = { original: observationForm('original'), challenge: observationForm('challenge') };
+const constructShared = observationCodec(shared, true);
 const compact = compactSchema(report, absenceList, challengeChecks);
 const unpack = compactCodec(compact);
 const ajv = new Ajv2020({ strict: true });
@@ -171,13 +179,14 @@ export function referenceWire(
   const item = source.items[key],
     challenge = side === 'C';
   const current = model !== researchModel;
-  const observed = inventory === 'observations.v1';
+  const active = inventory === 'observations.v2';
+  const observed = inventory === 'observations.v1' || active;
   const budget = (follow: boolean) =>
     observed ? capacity(item.pages, item.layout, follow) : sizing(item.pages, follow, packed);
   const packed = inventory === 'compact.v1';
   if (inventory !== undefined && ((!packed && !observed) || !current))
     throw Error('Unknown inventory wire');
-  const forms = observed ? observations : packed ? compact : schema;
+  const forms = active ? shared : observed ? observations : packed ? compact : schema;
   const caps = current ? capability(model) : null;
   if (current && !(caps!.efforts as readonly string[]).includes(effort ?? ''))
     throw Error('Unsupported research effort');
@@ -206,11 +215,20 @@ export function referenceWire(
         : 12288;
   if (observed && output > 128000)
     throw Error('Full-publication pass requires a separate partition protocol');
-  const original = wrap(item);
+  const { manufacturer, model: productModel, part } = item.identity;
+  const original = wrap(
+    active ? { ...item, identity: { manufacturer, model: productModel, part } } : item,
+  );
   const input: unknown[] = [original];
   const format = (f: unknown) => ({
     type: 'json_schema',
-    name: observed ? observationName : packed ? compactName : 'publication_inventory',
+    name: active
+      ? activeName
+      : observed
+        ? observationName
+        : packed
+          ? compactName
+          : 'publication_inventory',
     strict: true,
     schema: f,
   });
@@ -241,8 +259,8 @@ export function referenceWire(
         role: 'user',
         content: prior
           ? JSON.stringify({
-              challenge: prior.brief.instructions,
-              categories: prior.brief.categories,
+              challenge: active ? 'Review the sealed readings.' : prior.brief.instructions,
+              categories: active ? observationCategories : prior.brief.categories,
               sealed_pair: prior.brief.sealed_pair,
               other_reading: prior.A.answer,
             })
@@ -280,15 +298,23 @@ export function referenceWire(
           prompt_cache_options: { mode: 'implicit', ttl: '30m' },
         }
       : { reasoning: { effort: 'none' } }),
-    instructions: observed
-      ? source.instructions + observationGuide
-      : instructions(source.instructions) + (packed ? compactGuide : ''),
+    instructions: active
+      ? observationInstructions('research')
+      : observed
+        ? source.instructions + observationGuide
+        : instructions(source.instructions) + (packed ? compactGuide : ''),
     input,
     max_output_tokens: output,
     text: {
       format: {
         type: 'json_schema',
-        name: observed ? observationName : packed ? compactName : 'publication_inventory',
+        name: active
+          ? activeName
+          : observed
+            ? observationName
+            : packed
+              ? compactName
+              : 'publication_inventory',
         strict: true,
         schema: form,
       },
@@ -408,7 +434,7 @@ export function referenceSchedule(source: Materials, t: Terms) {
         effort: terms.models.efforts?.[side] ?? 'none',
         count: current && side !== 'C' ? countProjection(plan).binding : null,
         allowance:
-          terms.inventory === 'observations.v1'
+          terms.inventory === 'observations.v1' || terms.inventory === 'observations.v2'
             ? capacity(item.pages, item.layout, side === 'C')
             : current
               ? sizing(item.pages, side === 'C', !!terms.inventory)
@@ -433,13 +459,15 @@ export function referenceSchedule(source: Materials, t: Terms) {
   const scope = {
     advisoryPercent: threshold(terms.advisoryPercent ?? defaultAdvisory),
     version:
-      terms.inventory === 'observations.v1'
-        ? 'reference.responses.v9'
-        : terms.inventory
-          ? 'reference.responses.v8'
-          : current
-            ? 'reference.responses.v7'
-            : 'reference.simulation.v3',
+      terms.inventory === 'observations.v2'
+        ? 'reference.responses.v10'
+        : terms.inventory === 'observations.v1'
+          ? 'reference.responses.v9'
+          : terms.inventory
+            ? 'reference.responses.v8'
+            : current
+              ? 'reference.responses.v7'
+              : 'reference.simulation.v3',
     tariff: current
       ? { version: referencePolicy, capabilities, threshold: longThreshold, cache: 'implicit 30m' }
       : null,
@@ -591,7 +619,17 @@ export function readStudyOutput(raw: string, pages: number, side: Side, wire?: P
     throw Error('Untrusted output');
   const messageBody = uniqueResponse(part.text);
   const request = wire ? uniqueResponse(wire.payload) : null;
-  const observed = request?.text.format.name === observationName;
+  const active = request?.text.format.name === activeName;
+  const observed = active || request?.text.format.name === observationName;
+  if (
+    active &&
+    (request.instructions !== observationInstructions('research') ||
+      hash(request.text.format.schema) !== hash(shared.original) ||
+      (side === 'C' &&
+        (request.input.at(-2)?.text?.format?.name !== activeName ||
+          hash(request.input.at(-2).text.format.schema) !== hash(shared.challenge))))
+  )
+    throw Error('Changed observation protocol');
   const pair =
     observed && side === 'C' ? uniqueResponse(request.input.at(-1).content).sealed_pair : undefined;
   if (
@@ -602,7 +640,12 @@ export function readStudyOutput(raw: string, pages: number, side: Side, wire?: P
   )
     throw Error('Changed observation turn');
   const parsed = observed
-    ? construct(messageBody, uniqueResponse(request.input[0].content[0].text).model, pages, pair)
+    ? (active ? constructShared : construct)(
+        messageBody,
+        uniqueResponse(request.input[0].content[0].text).model,
+        pages,
+        pair,
+      )
     : request?.text.format.name === compactName
       ? unpack(messageBody, side === 'C' ? 'challenge' : 'original')
       : messageBody;

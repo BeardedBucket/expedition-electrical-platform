@@ -498,6 +498,36 @@ export const obligations = {
   publication,
   automatic,
   visual,
+  observations: {
+    envelopes: {
+      original: 'publication_observations_v2',
+      challenge: 'publication_observations_v2',
+      discovery: 'publication_inventory_v2',
+      excerpt: 'source_nominations_v2',
+      heading: ['25', '°C', ''],
+      missing: ['25', '°C', 'missing unit heading'],
+      prefix: ['43', 'mA', 'unit differs from literal'],
+    },
+  },
+  dependency: {
+    linked: {
+      exact: 'unresolved',
+      shift: 'unresolved',
+      other: 'unresolved',
+      extra: 'unresolved',
+      borrow: 'unresolved',
+      mixed: 'unresolved',
+      repeated: 'supported',
+      overlap: 'supported',
+      unrelated: 'unresolved',
+      heading: 'supported',
+      remote: 'unresolved',
+      cropped: 'unresolved',
+      omitted: 'unresolved',
+      restored: 'supported',
+      condition: 'unresolved',
+    },
+  },
   renderedsupport: {
     schedule: { plain: true, covered: false, clipped: false, invisible: false },
     raster: {

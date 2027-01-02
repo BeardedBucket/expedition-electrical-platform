@@ -19,7 +19,9 @@ a supervised exercise.
 Use the already verified private inputs from the consolidated transfer. The run
 contains `02-replay/unpacked/MANIFEST.json`, the corresponding `evidence/kit`,
 `evidence/results/crosswalk.json`, originals in `evidence/fixtures`, the raw
-comparison exports in `vectors` and the separate local `tariff.json` snapshot.
+comparison exports in `vectors`, a frozen `independent.json` with the partial
+calibration responses, predictions and source identities, and a separate
+local `tariff.json` snapshot.
 The archive and original receipt checks precede extraction. Reuse the verified
 raw exports. The application never imports or runs a kit helper. The portable
 public tests use unrelated invented data and require none of those private files.
@@ -96,7 +98,7 @@ Reject malformed or incomplete transport. Keep unfinished structured work
 visible. Bind each publication from the request. The candidate cannot choose
 its own publication, scoring IDs or product authority.
 
-The independent scorer compares exact model, quantity without case changes
+The original comparison uses exact model, quantity without case changes
 affecting its meaning, decimal magnitude with defined scale equivalents,
 units, conditions and restrictions. A range retains its order. Opposite
 inequalities and differing scope remain different. Every citation requires
@@ -121,13 +123,67 @@ omitted pages, unknown bases and false agreement separately. Compare
 reversed claims and sites without changing procedure order or treating a
 malformed transport as a list.
 
-Conditional precision uses recovered supports divided by recovered supports
+Historical conditional precision uses recovered supports divided by recovered supports
 plus wrong readings and site errors. It is undefined at a zero denominator.
 Pending additions and omissions remain explicit. Unsupported wording outside
 this closed interchange needs separate adjudication. A raw correction never
 changes the first score. Hold new candidates for adjudication and re-pin every
 arm before changing a reference denominator. Clean-vector eligibility has no
 authority outside this rehearsal.
+
+## Calibration and the observation contract
+
+Plan v2 builds each request from the shared observation instructions and
+strict schema. Its only user input is a neutral, complete PDF. Reopen every
+saved reply using the contract before deriving a comparison view. Keep
+the raw reply, expanded contexts, quoted passages, typed fields, unresolved
+questions and reasons in the audit, including observations the old format
+cannot express. An explicitly unfinished response may account for only part
+of a document. Require ordered pages and measure full coverage separately.
+
+The scripted full interchange binds the old values and sites to positioned
+text in the retained survey. Preserve a directly printed amount with its
+unit or a cell value under a separately quoted unit. A missing text layer,
+blank supporting region, normalized diagram reading or unsupported literal
+can prevent a grounded match even with perfect legacy replay. Inspect those
+cases in `paired.json`. Text centered inside a region can corroborate a
+transcription. The visual source remains authoritative.
+
+Keep the 31 historical exports and their 558 named comparisons frozen.
+`calibration.json` adds an assessment of each historical export, the exposed
+changes sealed in `controls.json`, and 28 partial responses authored against
+original pages before opening the scoring key. Reopen each independent
+response against all four request identities for its publication and require
+identical scores. Compare wording and adverse changes to the first response
+of that type for that document. The prediction has no input to the score.
+That comparison tests consistency only. The complete inventory remains a
+separate test even when the first reading was incomplete or inaccurate.
+
+Report these dimensions separately.
+
+- **Contract.** Check strict shape, field types, page and context references
+  and locations. Preserve typed conflicts and missing proof separately from
+  transport failure. A legacy projection drops fields and cannot establish
+  conformance to the current contract.
+- **Meaning.** Use the shared condition, quantity, role, domain, unit and
+  ordered procedure vocabulary. An explicit domain can agree with a printed
+  condition. An opposite or unsupported domain changes the assertion.
+  Preserve variant, direction, comparison, basis, restrictions and signs.
+  Step order, negation and omitted actions remain consequential.
+- **Citations.** Preserve one-to-one required sites and separate repeated
+  evidence. Apply the same location tolerances to scoped uncertainties after
+  checking subject and reason. A small displacement can preserve a question.
+  A different page or unrelated region remains open.
+- **Coverage.** Count unique supported specifications separately from page
+  occurrences, unresolved questions and mandatory links. Deduplicate the same
+  technical assertion across supported publications. Retain bad
+  attributions separately. Include pending assertions once in both precision
+  denominators. The lower bound counts only supported assertions in the
+  numerator and the upper bound includes every pending assertion. Zero
+  denominator stays undefined. Repetition cannot erase a missed citation.
+- **Engineering.** A calibration result confers zero authority. Keep
+  incremental consumption, decision changes, blocked errors, action counts,
+  yield and cost in separate paired engineering receipts.
 
 ## Financial sensitivities and stops
 
@@ -138,8 +194,9 @@ ceiling, historical $0.267460 usage-derived debit and $24.732540 remaining
 capacity. That capacity is unrelated to the proposed benchmark. Do not reuse
 a key, balance observation or grant from discovery or research.
 
-Use the retained [reference tariff and independent token limits](REFERENCE_PREPARATION.md)
-for historical sensitivity. The local snapshot records an observation basis
+Preserve the [reference tariff and independent token limits](REFERENCE_PREPARATION.md)
+for historical sensitivity. Re-pin public rates and window evidence for each
+new plan. The local snapshot records an observation basis
 and four model entries. Each includes an ID, reasoning effort, source, short
 and long ordinary input, maximum write and output rates in USD per million,
 a long-input threshold, maximum input, maximum output and total context. A
@@ -162,6 +219,15 @@ limits constrain every peak. The peak scenario deliberately stresses the
 highest supplied cache-write rate, including a higher retention class even
 though the proposed body specifies only implicit 30-minute writes. Do not
 describe that stress case as the actual charge or current eligibility.
+
+Use 922,000 input, 128,000 output and 1,050,000 total in this sensitivity.
+For Luna and Terra the input figure is a planning limit derived by reserving
+the full output allowance inside the context. Sol and Astra have a separate
+documented input limit. The visible output scenario doubles the earlier
+allowance to account for added quotations and typed fields. Compare it with
+the measured serialized reply bytes and the estimated margin including
+reasoning in `calibration.json`. The provider token count, hidden reasoning
+use, successful completion and access to those models remain unmeasured.
 
 The offline sequence uses the shared financial admission function with
 fictional funds and a synthetic clock. Simulate one outstanding reservation,

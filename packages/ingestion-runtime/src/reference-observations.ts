@@ -1,4 +1,5 @@
 import { Ajv2020 } from 'ajv/dist/2020.js';
+import { observationKinds, observeScalar } from '@expedition/ingestion';
 
 export const observationName = 'publication_observations_v1';
 export const observationGuide = `
@@ -102,7 +103,13 @@ function declaredSubjects(target: string, groups: Group[]) {
   }
   return labels;
 }
-function expand(g: Group, target: string, pages: number, labels: ReadonlySet<string>) {
+function expand(
+  g: Group,
+  target: string,
+  pages: number,
+  labels: ReadonlySet<string>,
+  shared: boolean,
+) {
   const subject = g.s === null ? target : g.s;
   valid(
     (present(subject) || g.s === '') && g.rows.length && g.c.every(present) && g.r.every(present),
@@ -128,9 +135,24 @@ function expand(g: Group, target: string, pages: number, labels: ReadonlySet<str
         if (printedOwner) valid(printedOwner[1] === owner);
       }
       const suffix = kind === 'rating' ? scalar.exec(literal)?.[1] : undefined;
-      const unit = printed ?? suffix ?? '';
-      if (suffix) valid(unit === suffix);
-      if (unit) valid(suffix === unit || all.some((a) => anchored(a.passage, unit)));
+      const reading =
+        shared && kind === 'rating'
+          ? observeScalar(
+              literal,
+              concept,
+              printed,
+              all
+                .filter((a) => /\b(?:header|heading|unit|axis|legend)\b/iu.test(a.locator))
+                .map((a) => a.passage),
+              local.map((a) => a.passage),
+            )
+          : undefined;
+      const issue = reading?.issue ?? '';
+      const unit = issue ? (suffix ?? '') : (reading?.unit ?? printed ?? suffix ?? '');
+      if (!reading) {
+        if (suffix) valid(unit === suffix);
+        if (unit) valid(suffix === unit || all.some((a) => anchored(a.passage, unit)));
+      }
       if (kind === 'rating') {
         // Reject a different scalar embedded in the cited number (5 A in 45 A),
         // including a dropped comparison sign. Qualifiers cannot supply the value.
@@ -175,14 +197,20 @@ function expand(g: Group, target: string, pages: number, labels: ReadonlySet<str
         scope,
         conditions: [...extra, ...g.c],
         restrictions: [...g.r],
-        uncertainty,
-        kind,
+        uncertainty: [
+          uncertainty,
+          issue,
+          shared && !observationKinds.includes(kind) ? 'Unknown kind ' + kind : '',
+        ]
+          .filter(Boolean)
+          .join('. '),
+        ...(shared && !observationKinds.includes(kind) ? { kind: 'description' } : { kind }),
         evidence: all,
       };
     });
   });
 }
-export function observationCodec(forms: ReturnType<typeof observationSchema>) {
+export function observationCodec(forms: ReturnType<typeof observationSchema>, shared = false) {
   const ajv = new Ajv2020({ strict: true });
   const first = ajv.compile(forms.original),
     follow = ajv.compile(forms.challenge);
@@ -202,7 +230,7 @@ export function observationCodec(forms: ReturnType<typeof observationSchema>) {
           sealed_pair: pair,
           checks,
           findings: findings.map((f) => {
-            const proposed = f.proposal && expand(f.proposal, target, pages, labels);
+            const proposed = f.proposal && expand(f.proposal, target, pages, labels, shared);
             valid(!proposed || proposed.length === 1);
             return { ...f, proposal: proposed?.[0] ?? null };
           }),
@@ -214,7 +242,7 @@ export function observationCodec(forms: ReturnType<typeof observationSchema>) {
       inspection,
       answer: {
         rendered_pages: inspection.map((p) => p.page),
-        claims: groups.flatMap((g) => expand(g, target, pages, labels)),
+        claims: groups.flatMap((g) => expand(g, target, pages, labels, shared)),
         absences,
       },
     };

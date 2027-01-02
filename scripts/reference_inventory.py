@@ -5,10 +5,10 @@ import json
 import re
 
 from owner_review import digest, require
+from observation_contract import CONTRACT, canonical_condition
 
-ISSUES = ('omission', 'quantity', 'sibling', 'restriction', 'conflict', 'scope', 'diagram', 'assumption')
-KINDS = ('rating', 'restriction', 'relationship', 'instruction', 'warning', 'option',
-         'description', 'identification', 'unavailable')
+ISSUES = tuple(CONTRACT['forms']['checks'])
+KINDS = tuple(CONTRACT['kinds'])
 # Version the human decision independently of the frozen technical identity,
 # workload sampler and scoring strata. Old sealed reviews keep their earlier
 # action set and mandatory explanation rules when replayed.
@@ -205,8 +205,12 @@ def technical(row):
     # Natural-language residuals require adjudication. A scope noun is
     # redundant only when the same rating basis is established independently.
     result = {k: v for k,v in row.items() if k != 'evidence'}
-    for key in ('conditions', 'restrictions'):
-        result[key] = sorted(set(row[key]))
+    # Fold only complete standalone thermal conditions in the research
+    # identity. Preserve prose restrictions and opaque model labels verbatim.
+    result['restrictions'] = sorted(set(row['restrictions']))
+    result['conditions'] = sorted(set(
+        canonical_condition(s) if re.fullmatch(r'[−+-]?\d+(?:\.\d+)?\s*(?:°\s*C|Celsius|deg C)',s)
+        else s for s in row['conditions']))
     result['concept'] = descriptor(row['concept'])
     quantity = scalar(row)
     if quantity:

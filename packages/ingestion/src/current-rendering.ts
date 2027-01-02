@@ -3,7 +3,7 @@ import type { ProductionIngestWorkflowResult as Preparation } from './production
 import { extractPdfDocument } from './document-extraction.js';
 import { REDACTED_PDF_RUN } from './pdf-geometry-encoding.js';
 import { premiseVersion } from './evidence-premises.js';
-import { corroborateTable, retainedPdf } from './visual-evidence.js';
+import { corroborateTable, matchesRenderedSupport, retainedPdf } from './visual-evidence.js';
 import { reconciledEngineeringEvidence } from './production-engineering-ratings.js';
 
 // Current-use overlay only. A versioned historical interpretation stays
@@ -23,8 +23,7 @@ export async function currentPublicationInventory(
       const event = item?.history.at(-1);
       if (!item || !event?.support) continue;
       const fresh = await corroborateTable(p, item, event.correction);
-      if (fresh?.state === 'supported' && artifactDigest(fresh) === artifactDigest(event.support))
-        current.push(row);
+      if (fresh && matchesRenderedSupport(item, event, fresh)) current.push(row);
     }
     inventory.visual_support = current;
   }

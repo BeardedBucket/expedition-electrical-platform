@@ -11,6 +11,7 @@ from zipfile import ZipFile, ZipInfo
 
 from owner_review import digest, json_bytes, ordinary_file, parse_json, require
 from reference_regions import display_image, screen_regions
+from observation_contract import observer_instructions
 from reference_inventory import shared_premises, REASONS, REASON_FILE
 from reference_inventory import (DECISION_CONTRACT, ISSUES, SAMPLING, assessment, compact, decisions, fields,
                                  hash_of, measure, reconcile, text, validate_challenge,
@@ -19,6 +20,7 @@ from reference_inventory import (DECISION_CONTRACT, ISSUES, SAMPLING, assessment
 
 HERE = Path(__file__).resolve().parent
 READER = HERE / 'reference_reader.md'
+ACTIVE_READER = observer_instructions('research').encode('utf8')
 RUBRIC = HERE.parent / 'docs/REFERENCE_SCORING.md'
 VIEW = HERE / 'reference_queue.html'
 
@@ -50,7 +52,7 @@ def pack(identity, original):
     stream = BytesIO()
     with ZipFile(stream, 'w') as z:
         for label, data in [('identity.json', json_bytes(identity)),
-                            ('publication.pdf', original), ('instructions.md', read(READER))]:
+                            ('publication.pdf', original), ('instructions.md', ACTIVE_READER)]:
             z.writestr(ZipInfo(label), data)
     return stream.getvalue()
 
@@ -84,6 +86,9 @@ def protocol():
              HERE.parent/'packages/ingestion-runtime/src/reference-plan.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-compact.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-observations.ts',
+             HERE.parent/'packages/ingestion/src/observation-contract.ts',
+             HERE.parent/'data/ingestion/observation-contract.json',
+             HERE/'observation_contract.py',
              HERE.parent/'packages/ingestion-runtime/src/reference-capacity.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-release.ts',
              HERE.parent/'apps/ingestion-admin/src/study-terms.ts',
@@ -131,17 +136,17 @@ def initialize(root, parent, schedule, selected):
         items[key] = dict(identity=identity, pages=pages, sha256=digest(source),
                           package=digest(body), plan=row['hash'])
     require(items, 'Empty study')
-    study = dict(version='reference.v12', implementation=protocol(), prior=schedule, sampling=SAMPLING,
-                 protocol=digest(read(RUBRIC)), instructions=digest(read(READER)), items=items)
+    study = dict(version='reference.v13', implementation=protocol(), prior=schedule, sampling=SAMPLING,
+                 protocol=digest(read(RUBRIC)), instructions=digest(ACTIVE_READER), items=items)
     write_json(root / 'study.json', study)
     return hash_of(study)
 
 
 def reopen(root, expected):
     study = get(root / 'study.json')
-    require(study.get('version') == 'reference.v12' and study.get('implementation') == protocol()
+    require(study.get('version') == 'reference.v13' and study.get('implementation') == protocol()
             and expected == hash_of(study) and study['protocol'] == digest(read(RUBRIC))
-            and study['sampling'] == SAMPLING and study['instructions'] == digest(read(READER)),
+            and study['sampling'] == SAMPLING and study['instructions'] == digest(ACTIVE_READER),
             'Stale study or changed sampling')
     sources = {}
     for key, item in study['items'].items():

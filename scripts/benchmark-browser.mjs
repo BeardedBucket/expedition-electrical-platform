@@ -182,9 +182,20 @@ try {
     '31 challenges',
     '558 named',
     '0 differences',
+    'Independent calibration',
+    'Precision bounds',
+    'Reconstructed scripted replies',
+    'Output sensitivity',
     'no model ranking',
   ])
     assert(base.text.replace(/\s+/g, ' ').includes(term), term);
+  const calibrationRows = await js(
+    `[...document.querySelectorAll('#results h3')].filter(h=>['Independent calibration','Changes to a known complete answer','Reconstructed scripted replies','Output sensitivity'].includes(h.textContent)).map(h=>{let e=h.nextElementSibling;while(e&&!e.querySelector('table'))e=e.nextElementSibling;return [h.textContent,e.querySelector('tbody').rows.length]})`,
+  );
+  assert.deepEqual(
+    calibrationRows.map(([, count]) => count),
+    [28, 18, 4, 5],
+  );
   const desktopPixels = await capture();
   const visited = await js(`(async()=>{
     const visits=[];
@@ -239,6 +250,7 @@ try {
     offline: true,
     externalRequests: 0,
     networkEvents: requests.length,
+    calibrationRows,
     visibleDisclosures: base.disclosures,
     visited,
     tables,

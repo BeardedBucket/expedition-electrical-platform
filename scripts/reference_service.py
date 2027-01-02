@@ -12,7 +12,7 @@ import tempfile
 from reference_inventory import decisions
 from reference_study import (archive, reopen, read, get, digest, hash_of, json_bytes, require,
                              parse_json, first_pair, receipt, coverage, disclosure_check, challenge_brief,
-                             compile_queue, present, checked_queue, adjudicated, READER,
+                             compile_queue, present, checked_queue, adjudicated, ACTIVE_READER,
                              source_survey, verify_renderer)
 
 
@@ -89,7 +89,7 @@ def execute(root, pin, command, payload):
     if command=='preflight':
         return hash_of(study)
     if command=='open':
-        return dict(instructions=read(READER).decode(),items={
+        return dict(instructions=ACTIVE_READER.decode(),items={
             k:publication(raw,study['items'][k]) for k,raw in sources.items()})
     if command=='seal':
         key,side=payload['key'],payload['side']

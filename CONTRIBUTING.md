@@ -174,3 +174,7 @@ Exercise both orders of a shared dispute, a local transcription problem, a separ
 ## Visual and benchmark changes
 
 Follow [rendered support and shared premises](docs/ARCHITECTURE.md#rendered-support-and-shared-premises). Run the visual evidence, premise, prepared module, lifecycle and research tests with independent positive, adverse and retraction witnesses. The ordinary archive discovery command includes the portable [offline benchmark](docs/BENCHMARK.md) tests. Preserve scoped verification, installed inputs and the authority at each stage. Check the administration view using only offline fixtures. Use [one transfer per assignment](docs/OWNER_HANDOFF.md#one-transfer-per-assignment), verified without producer directories. No prior download may be required for inspection.
+
+### Portable evidence and observation contracts
+
+Use the ordinary full suite plus the registered dependency, observations and rendered-support tests. Exercise the same PDF layout, authority and operator paths with system font loading disabled in an isolated test process. Keep the lockfile, operator inventory and shared definitions synchronized. Run the Python observation and benchmark tests through owner-review discovery. Inspect the actual inert outbound envelopes and the built application with intercepted local fixtures. Preserve the negative controls and compare original and current receipts in the same handoff. No provider access is needed for these checks.

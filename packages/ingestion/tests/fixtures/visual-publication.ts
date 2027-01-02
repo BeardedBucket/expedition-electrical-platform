@@ -6,7 +6,10 @@ import type { DiscoveryFinding, VisualRegion, VisualProposal } from '../../src/i
 
 // Independent artwork. Only the compressed RGB samples enter the PDF.
 // No text layer, image metadata, file name, legend alt text or hidden OCR.
-export function artwork(page: number) {
+export function artwork(
+  page: number,
+  options: { direct: boolean; cap: boolean } = { direct: false, cap: false },
+) {
   registerPrintFace();
   const canvas = createCanvas(1200, 900),
     g = canvas.getContext('2d');
@@ -44,7 +47,13 @@ export function artwork(page: number) {
     label(75, 594, '48 V    example load');
     label(615, 594, '810 W');
     label(914, 594, '920 W');
-    label(55, 765, 'Use Table A with the temperature limits in Fig C.');
+    label(
+      55,
+      765,
+      options.direct
+        ? 'Apply restrictions on page 4.'
+        : 'Use Table A with the temperature limits in Fig C.',
+    );
     label(55, 821, 'Only marked model columns apply. See final notes.', '#395973', 30);
   } else if (page === 3) {
     label(48, 80, 'CONT-412    |    Fig B and Fig C', 'white', 44);
@@ -82,7 +91,13 @@ export function artwork(page: number) {
     label(48, 80, 'CONT-412    |    Final notes', 'white', 44);
     label(56, 240, '48 V rated class is independent of ambient.');
     label(56, 322, 'Check Fig C separately for thermal operation.');
-    label(56, 435, 'Do not use the 48 V example for CONT-413.');
+    label(
+      56,
+      435,
+      options.cap
+        ? 'CONT-412 48 V charging power limit 700 W'
+        : 'Do not use the 48 V example for CONT-413.',
+    );
     label(56, 562, 'Temporary 60 V option withdrawn for this edition.');
     label(56, 682, 'A connection illustration is not an as-fitted record.', '#214566', 32);
   }

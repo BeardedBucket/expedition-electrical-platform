@@ -6,10 +6,12 @@ import {
   type Observation,
 } from '../../../scripts/architecture-proof.js';
 import { beforeAll, it, expect } from 'vitest';
-import { visualManual, visualNominations } from './fixtures/visual-publication.js';
+import { artwork, visualManual, visualNominations } from './fixtures/visual-publication.js';
 import {
   artifactDigest,
   corroborateTable,
+  matchesRenderedSupport,
+  currentPublicationInventory,
   prepareProductionIngestReview,
   expectedPublications,
   documentReplay,
@@ -60,8 +62,12 @@ beforeAll(async () => {
   p = await prepare();
   cap = expectedPublications(p)[0]!.binding.source;
 });
-function testView(rows: DiscoveryFinding[], prep: ProductionIngestWorkflowResult = p) {
-  const plan = expectedPublications(prep).find((x) => x.binding.source === cap)!;
+function testView(
+  rows: DiscoveryFinding[],
+  prep: ProductionIngestWorkflowResult = p,
+  capture = cap,
+) {
+  const plan = expectedPublications(prep).find((x) => x.binding.source === capture)!;
   const reply: DiscoveryPacket = {
     id: plan.sections[0]!.id,
     coverage: 'complete',
@@ -203,6 +209,37 @@ it('withholds a late conflict and invalidates consent for a changed nomination',
   const checked = await supported(event, items[0]!);
   const active = productReviewPlan(p, { replay: { ...input, visual_reviews: [checked] } });
   expect(active.interpretation!.incremental).toHaveLength(1);
+  const observations = checked.support!.observations.filter((x) => !x.includes(' page context '));
+  const legacyProof = {
+    ...checked.support!,
+    version: 'rendered.v1' as const,
+    observations,
+    binding: artifactDigest({
+      id: items[0]!.id,
+      literal: f.literal,
+      unit: f.unit,
+      conditions: f.conditions,
+      pages: [...checked.inspected!].sort(),
+      observations,
+      state: 'supported',
+    }),
+  };
+  const { digest: currentDigest, ...entry } = checked;
+  expect(currentDigest).toBe(artifactDigest(entry));
+  const legacy = {
+    ...entry,
+    support: legacyProof,
+    digest: artifactDigest({ ...entry, support: legacyProof }),
+  };
+  const reopened = await currentPublicationInventory(p, { ...input, visual_reviews: [legacy] });
+  expect(reopened.visual_support).toHaveLength(1);
+  const matches = (event: VisualEvent, proof = checked.support!) =>
+    matchesRenderedSupport(items[0]!, event, proof);
+  expect(matches(legacy)).toBe(true);
+  expect(matches({ ...legacy, inspected: ['changed'] })).toBe(false);
+  expect(matches(legacy, { ...checked.support!, state: 'unresolved' })).toBe(false);
+  expect(matches(legacy, { ...checked.support!, binding: 'changed' })).toBe(false);
+  expect(matches({ ...legacy, support: { ...legacyProof, observations: [] } })).toBe(false);
   const conflict = structuredClone(f);
   conflict.kind = 'restriction';
   conflict.literal = 'Withdrawn';
@@ -352,4 +389,78 @@ it('checks actual page contributions and exact reviewed readings [renderedsuppor
     ),
   ).toThrow();
   recordProof(task, 'renderedsupport', rows);
+}, 30000);
+
+// The expected disposition is independent of the geometry used to cite a note.
+// Keep the original source and region receipts for each of these interventions.
+it('reconstructs all linked premises instead of voting on region labels [dependency]', async ({
+  task,
+}) => {
+  const rows: Observation[] = [];
+  for (const id of [
+    'exact',
+    'shift',
+    'other',
+    'extra',
+    'borrow',
+    'mixed',
+    'repeated',
+    'overlap',
+    'unrelated',
+    'heading',
+    'remote',
+    'cropped',
+    'omitted',
+    'restored',
+    'condition',
+  ]) {
+    const f = visualNominations(cap)[0]!;
+    f.literal = '960';
+    const regions = f.visual!.regions;
+    const row = regions[2]!,
+      note = regions.at(-1)!;
+    const extra = { ...row, role: 'restriction' as const };
+    if (id === 'exact') Object.assign(note, extra);
+    if (id === 'shift') Object.assign(note, extra, { box: [0.037, 0.35, 0.4, 0.22] });
+    if (id === 'other') Object.assign(note, { page: 3, box: [0.49, 0.77, 0.46, 0.2] });
+    if (id === 'extra') regions.push(extra);
+    if (id === 'borrow') regions.push({ ...note, role: 'condition', page: 3 });
+    if (id === 'mixed') regions.push({ ...regions[1]!, box: [0.71, 0.22, 0.22, 0.14] });
+    if (id === 'repeated') regions.push({ ...note });
+    if (id === 'overlap') regions.push({ ...note, box: [0.03, 0.2, 0.93, 0.15] });
+    if (id === 'unrelated') regions.push({ ...note, box: [0.02, 0.65, 0.95, 0.18] });
+    if (id === 'heading') regions.push({ ...regions[1]!, role: 'heading' });
+    if (id === 'omitted') regions.pop();
+    if (id === 'condition') regions.push({ ...row, box: [0.04, 0.54, 0.39, 0.18] });
+    let prep = p;
+    if (['remote', 'cropped', 'restored'].includes(id)) {
+      const source = controllerLayoutPdf('equal-outputs', {
+        raster: [2, 3, 4].map((n) => ({
+          stream: artwork(n, { direct: true, cap: id !== 'restored' }),
+          rotate: 0,
+        })),
+      });
+      prep = await prepare(0, source);
+      const sourceId = expectedPublications(prep)[0]!.binding.source;
+      for (const r of regions) r.capture = sourceId;
+      if (id === 'remote') Object.assign(note, extra, { capture: sourceId });
+    }
+    const item = testView([f], prep, regions[0]!.capture).items[0]!;
+    expect(item.problem).toBeUndefined();
+    const support = await corroborateTable(prep, item);
+    rows.push({
+      scenario: 'linked',
+      id,
+      result: support?.state,
+      evidence: [support!.binding, support!.reason, regions[0]!.capture],
+    });
+  }
+  expect(() => verifyObservations('dependency', rows.slice(1))).toThrow();
+  expect(() =>
+    verifyObservations(
+      'dependency',
+      rows.map((r) => ({ ...r, result: 'supported' })),
+    ),
+  ).toThrow();
+  recordProof(task, 'dependency', rows);
 }, 30000);

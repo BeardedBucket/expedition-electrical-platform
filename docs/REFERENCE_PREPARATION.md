@@ -132,9 +132,15 @@ The results dashboard derives row history and specification membership from adju
 
 Use [review integrity](ARCHITECTURE.md#review-integrity). Preserve v10 and earlier binaries and queues with their original studies. Re-pin v11 inputs and implementation independently. No older grant transfers. The new decision contract uses shared structured reasons and optional explanations. Bind the optional ingestion request to its exact inventory, source versions and requester and keep the discovery process independent. A render failure stops technical completion. A blank claim or failed location contributes no corroboration. Retain quality failures, independent audit samples and full publication access. No human duty to decide whether an empty box contains a specification.
 
+## Current v13 preparation
+
+For a fresh offline study, pin reference.v13, maintainer.v4 and risk.bands.v7. The [observation contract](../data/ingestion/observation-contract.json) now generates the reader instructions and profiles for both the initial reading and the challenge. Bind the generated instructions, schema, implementation and complete original before rehearsal. Recheck the actual serialized inputs, including the distinction between printed symbols, cited heading context and unresolved meaning. Research uses only its own inventories. Never send the scoring rubric or reuse an earlier grant.
+
+The source and coverage audit below continues to apply. Keep the v12 preparation and its earlier instruction file for historical replay with their original implementation. Never open an older study as a fresh v13 operation.
+
 ## Prospective v12 review
 
-Start from the sealed originals in a fresh private study. Pin reference.v12 with maintainer.v4 and risk.bands.v7. Preserve every earlier implementation, study, queue, permission, revision and result for replay. A protocol change grants no new authority and changes no past score. Keep the independent reference study, frozen discovery and separate offline model benchmark distinct.
+For v12 replay use the sealed originals in the historical private study. Retain the original reference.v12 with maintainer.v4 and risk.bands.v7. Preserve every earlier implementation, study, queue, permission, revision and result for replay. A protocol change grants no new authority and changes no past score. Keep the independent reference study, frozen discovery and separate offline model benchmark distinct.
 
 The coordinator checks the exact package, page inventory and originals before comparison. Before disclosure, a renderer may inspect installed fonts to diagnose a failed local rendering. Keep reader input independent of those findings. Only after all seals, derive a separate [source and coverage audit](REFERENCE_SCORING.md#prospective-v12-source-and-coverage-audit) from the same PDFs. It never supplies candidate readings, reference answers or authorization.
 

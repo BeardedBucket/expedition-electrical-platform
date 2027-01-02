@@ -219,7 +219,7 @@ export function printedLines(r: Raster, scratch: CanvasRenderingContext2D, role?
     const marks: Shape[] = [];
     for (const { lo: x, hi: right } of columns) {
       if (--remaining < 0) return { lines: ['?'], contrast, uniformWhite: false };
-      const pieces = role === 'variant' && overhang(ink, w, x, right, lo, hi);
+      const pieces = role !== 'value' && overhang(ink, w, x, right, lo, hi);
       if (pieces) {
         marks.push(...pieces);
         continue;

@@ -117,3 +117,13 @@ export {
 export * from './visual-evidence.js';
 export { visualFactLocators } from './engineering-verification.js';
 export * from './current-rendering.js';
+export {
+  observationVersion,
+  observationInstructions,
+  observationCategories,
+  observationKinds,
+  observationForm,
+  observationUnit,
+  observationCondition,
+  observeScalar,
+} from './observation-contract.js';

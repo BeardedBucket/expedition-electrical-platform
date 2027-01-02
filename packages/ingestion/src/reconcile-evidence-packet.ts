@@ -1,4 +1,5 @@
 import { artifactDigest, deterministicSerialize } from './production-contracts.js';
+import { measurementFields, measurementScopes } from './observation-contract.js';
 import type {
   LocalInterpretation,
   InterpretationRequest,
@@ -120,9 +121,11 @@ export function reconcileEvidencePacket(
     body.suggestions.length > limit
   )
     throw Error('Invalid evidence packet');
-  const contract = evidenceContract(input, digest);
+  const version =
+    body.version === INTERPRETATION_CONTRACT ? INTERPRETATION_CONTRACT : 'interpretation.v2';
+  const contract = evidenceContract(input, digest, version);
   const legacy = body.version === 'interpretation.v1';
-  if (!legacy && body.version !== INTERPRETATION_CONTRACT) throw Error('Unknown contract');
+  if (!legacy && body.version !== version) throw Error('Unknown contract');
   const request_digest = legacy ? digest : contract.digest;
   if (body.request_digest !== request_digest) throw Error('Stale packet');
   const { anchor, publication, doc, witnesses } = witness;
@@ -196,11 +199,13 @@ export function reconcileEvidencePacket(
     if (
       !closed(
         raw,
-        common.concat(
-          legacy
-            ? ['model', 'quantity', 'basis', 'domain', 'direction', 'mode', 'citations']
-            : ['property', 'label', 'scope', 'evidence'],
-        ),
+        version === INTERPRETATION_CONTRACT
+          ? measurementFields
+          : common.concat(
+              legacy
+                ? ['model', 'quantity', 'basis', 'domain', 'direction', 'mode', 'citations']
+                : ['property', 'label', 'scope', 'evidence'],
+            ),
       ) ||
       !valueShape(raw.value) ||
       typeof raw.unit !== 'string' ||
@@ -228,8 +233,9 @@ export function reconcileEvidencePacket(
       !label.trim() ||
       (legacy
         ? ![raw.mode, raw.domain, raw.direction, raw.basis].every((t) => typeof t === 'string')
-        : !dispositions.some((t) => t === raw.scope) ||
-          !(raw.property === 'unclassified' || concepts.some((c) => c.id === raw.property)))
+        : !(version === INTERPRETATION_CONTRACT ? measurementScopes : dispositions).some(
+            (t) => t === raw.scope,
+          ) || !(raw.property === 'unclassified' || concepts.some((c) => c.id === raw.property)))
     ) {
       reject('invalid_descriptor_or_references');
       continue;
@@ -289,7 +295,7 @@ export function reconcileEvidencePacket(
           target: 'source_relationship',
           value: literal,
           unit: 'text',
-          rule: INTERPRETATION_CONTRACT,
+          rule: version,
           projected: false,
           question,
           reason,
@@ -501,7 +507,7 @@ export function reconcileEvidencePacket(
     if (!legacy || raw.basis !== m.basis) finding.changes.push('basis_from_publication_heading');
     if (states.length) finding.changes.push('identical_state_bound_to_mode');
     finding.reason = m.use === 'reference' ? 'source_only_reference' : 'source_supported_proposal';
-    const suffix = artifactDigest({ contract: INTERPRETATION_CONTRACT, key, row }).slice(7, 31);
+    const suffix = artifactDigest({ contract: version, key, row }).slice(7, 31);
     const id = 'nominated.' + suffix;
     finding.decision = 'offered';
     finding.binding = id;

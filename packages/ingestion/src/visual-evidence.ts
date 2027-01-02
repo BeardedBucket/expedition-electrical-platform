@@ -1,3 +1,4 @@
+import { restrictionFailure, sheetKey } from './rendered-dependencies.js';
 import { pdfPrintOptions } from './pdf-print.js';
 import { createHash } from 'node:crypto';
 import { printedLines } from './printed-lines.js';
@@ -49,7 +50,7 @@ export interface VisualDecision {
   inspected?: string[];
 }
 export type RenderedSupport = {
-  version: 'rendered.v1';
+  version: 'rendered.v1' | 'rendered.v2';
   state: 'supported' | 'unavailable' | 'empty' | 'unresolved';
   reason: string;
   binding: string;
@@ -183,6 +184,34 @@ export async function visualPage(
   }
 }
 
+// A saved v1 receipt lacks the page-context observations added in v2.
+// Recheck its exact interpretation against the same freshly rendered pages.
+// Keep both bindings separate. Only the new dependency check can support
+// current use, and no migration or replacement review event is created.
+export function matchesRenderedSupport(
+  item: VisualCase,
+  event: VisualEvent,
+  fresh: RenderedSupport,
+) {
+  const old = event.support;
+  if (old?.state !== 'supported' || fresh.state !== 'supported' || fresh.version !== 'rendered.v2')
+    return false;
+  if (old.version === fresh.version) return artifactDigest(old) === artifactDigest(fresh);
+  const { literal, unit, conditions } = event.correction ?? item.finding;
+  const matches = (proof: RenderedSupport) =>
+    proof.binding ===
+    artifactDigest({
+      id: item.id,
+      literal,
+      unit,
+      conditions,
+      pages: [...(event.inspected ?? [])].sort(),
+      observations: proof.observations,
+      state: proof.state,
+    });
+  return old.version === 'rendered.v1' && matches(old) && matches(fresh);
+}
+
 // Compute from original pages in the backend. The request contract has no
 // receipt field. A later proof must reproduce both content and selection.
 // A negative result preserves the person's observation and keeps it out of
@@ -204,7 +233,7 @@ export async function corroborateTable(
   const observations: string[] = [];
   let unavailable = false;
   const result = (state: RenderedSupport['state'], reason: string): RenderedSupport => ({
-    version: 'rendered.v1',
+    version: 'rendered.v2',
     state,
     reason,
     observations,
@@ -218,12 +247,31 @@ export async function corroborateTable(
       state,
     }),
   });
+  const pageLines = new Map<string, string[]>();
   const visited = new Set<string>();
+  if (
+    item.capture !== value.capture ||
+    f.subject !== item.model ||
+    p.intake.product_model !== item.model
+  )
+    return result('unresolved', 'Different model or primary publication.');
+  if (regions.some((r) => r.capture !== item.capture)) {
+    const issue = inspect(p, item.capture, f, item.pages, 1);
+    if (issue) return result('unresolved', issue);
+  }
   for (const region of regions) {
     const key = region.capture + '/' + region.page;
     if (visited.has(key)) continue;
     visited.add(key);
     const sheet = await visualPage(p, region.capture, region.page, (g, scratch, w, h) => {
+      if (
+        key === sheetKey(value) ||
+        regions.some((r) => sheetKey(r) === key && r.role === 'restriction')
+      ) {
+        const lines = printedLines(g.getImageData(0, 0, w, h), scratch).lines;
+        pageLines.set(key, lines);
+        observations.push(key + ' page context ' + lines.join('|'));
+      }
       for (const r of regions) {
         if (r.page !== region.page || r.capture !== region.capture || r.role === 'context')
           continue;
@@ -243,10 +291,11 @@ export async function corroborateTable(
         if (r === value && !printed.lines.length) {
           // A missing cell alone says nothing. Look for an explicit legend
           // elsewhere on the same page. This can only withhold a rating.
-          const context = printedLines(g.getImageData(0, 0, w, h), scratch);
-          const legend = context.lines.find((x) =>
-            /(empty|blank)(=|means)(unava[iIl][iIl]ab[iIl]e|notava[iIl][iIl]ab[iIl]e)/i.test(x),
-          );
+          const legend = pageLines
+            .get(key)
+            ?.find((x) =>
+              /(empty|blank)(=|means)(unava[iIl][iIl]ab[iIl]e|notava[iIl][iIl]ab[iIl]e)/i.test(x),
+            );
           if (legend) {
             unavailable = true;
             observations.push(key + ' legend ' + legend);
@@ -316,38 +365,31 @@ export async function corroborateTable(
       );
   } else if (f.concept === 'rated_charge_current' && !/^ratedcharg(?:e|ing)current$/.test(row))
     return result('unresolved', 'No rated charge current on this row.');
-  // Ink in an unrelated footer or a sibling exception cannot establish
-  // operating scope. For class ratings require the printed class on a
-  // substantive applicability line. A second limit requires explicit
-  // support for this model retaining its rating. Deterministic adverse
-  // passages elsewhere in the publication still take precedence.
-  const notes = regions
-    .filter((r) => r.role === 'restriction')
-    .flatMap((r) => observed.get(r)?.lines ?? []);
-  const scoped = nominal
-    ? notes.filter((line) =>
-        new RegExp('(?:^|[^0-9.])' + nominal[1]!.replace('.', '\\.') + 'V', 'i').test(line),
-      )
-    : notes;
-  const owner = item.model.replaceAll(' ', '').toUpperCase();
-  const named = scoped.some(
-    (line) =>
-      line.toUpperCase().startsWith(owner) &&
-      /^(?:retains|keeps)/i.test(line.slice(owner.length)) &&
-      /namep[li]ate|rating/i.test(line),
-  );
-  const exception = scoped.some((line) =>
-    /limit|[il]imit|exceed|reduc|derat|cap|[0-9]W/i.test(line),
-  );
-  if (
-    !scoped.length ||
-    (exception && !named) ||
-    (!named && !scoped.some((line) => /class|rated|rating|nominal|charg/i.test(line)))
-  )
-    return result(
-      'unresolved',
-      'Applicable restrictions have not been established. Inspect the referenced notes.',
-    );
+  for (const r of regions) {
+    if (
+      (r.role === 'variant' || r.role === 'heading') &&
+      r !== heading &&
+      (!same(r) || !contains(r, 0) || r.box[1]! >= value.box[1]! || text(r) !== text(heading))
+    )
+      return result('unresolved', 'Competing or unrelated column attribution.');
+    if (
+      r.role === 'condition' &&
+      r !== condition &&
+      (!same(r) || !contains(r, 1) || r.box[0]! >= value.box[0]! || text(r) !== text(condition))
+    )
+      return result('unresolved', 'An additional operating condition is unproven.');
+  }
+  const missing = restrictionFailure({
+    model: item.model,
+    quantity: f.concept,
+    nominal: nominal ? nominal[1] : undefined,
+    primary: value,
+    pages: pageLines,
+    notes: regions
+      .filter((r) => r.role === 'restriction')
+      .map((location) => ({ location, lines: observed.get(location)?.lines ?? [] })),
+  });
+  if (missing) return result('unresolved', missing);
   return result(
     'supported',
     'Rendered value, row and exact model agree. Publication restrictions remain independently applicable.',
@@ -404,7 +446,7 @@ export function validateVisualHistory(history: readonly VisualEvent[]) {
     validateVisualDecision(submitted);
     if (
       support &&
-      (support.version !== 'rendered.v1' ||
+      (!['rendered.v1', 'rendered.v2'].includes(support.version) ||
         !text(support.binding) ||
         !Array.isArray(support.observations))
     )

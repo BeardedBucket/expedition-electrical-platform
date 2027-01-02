@@ -42,8 +42,12 @@ type Terms = {
   comparison: string;
   batch: number;
 };
-export function discoverySchedule(inputs: ReaderSource[], terms: Terms) {
-  const plans = inputs.map((x) => planPublication(structuredClone(x.material), x.output));
+export function discoverySchedule(
+  inputs: ReaderSource[],
+  terms: Terms,
+  revision?: 'publication-reader.v1',
+) {
+  const plans = inputs.map((x) => planPublication(structuredClone(x.material), x.output, revision));
   if (
     !plans.length ||
     new Set(plans.map((p) => p.manifest.key)).size !== plans.length ||
@@ -58,7 +62,8 @@ export function discoverySchedule(inputs: ReaderSource[], terms: Terms) {
   )
     throw Error('Invalid discovery envelope');
   const scope = {
-    version: 'complete-publication.v1',
+    version:
+      revision === 'publication-reader.v1' ? 'complete-publication.v1' : 'complete-publication.v2',
     terms,
     limits: discoveryLimits,
     model: readerModel,

@@ -1,4 +1,5 @@
 import type { FundingCheck } from './incremental-budget.js';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import {
   charge,
   sha,
@@ -14,11 +15,16 @@ export { filePilotLedger, type Ledger } from './accounting-journal.js';
 export { sha } from './accounting.js';
 import {
   prepareInterpretationRequest,
+  observationForm,
   productReviewPlan,
   type ProductionIngestWorkflowResult,
   type InterpretationRequest,
   type LocalInterpretation,
 } from '@expedition/ingestion';
+
+// Check the exact generated wire before the existing source, ownership
+// and engineering checks. A readable envelope cannot grant eligibility.
+const excerptResponse = new Ajv2020({ strict: true }).compile(observationForm('excerpt'));
 
 export type Excerpt = Pick<LocalInterpretation, 'capture' | 'locators'>;
 export interface PilotGrant {
@@ -353,7 +359,7 @@ export async function interpretWithProvider(
       else if (typeof reply.text === 'string' && reply.text.length <= 32768) {
         try {
           const body = uniqueResponse(reply.text);
-          if (body && Array.isArray(body.suggestions) && Object.keys(body).length === 1) {
+          if (body && Array.isArray(body.suggestions) && excerptResponse(body)) {
             const response = JSON.stringify({
               version: 'interpretation.v1',
               request_digest: request.digest,

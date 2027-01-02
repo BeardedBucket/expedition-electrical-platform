@@ -211,3 +211,21 @@ it('previews shared consequences and clears independent exceptions on a change t
     ),
   );
 });
+
+it('shows a held dependency before the first decision without preselecting or submitting it', async () => {
+  const reason = 'Inspect the directed restriction on page 4 of the same publication.';
+  const original = structuredClone(item);
+  original.screening = {
+    version: 'rendered.v2',
+    state: 'unresolved',
+    reason,
+    binding: digest,
+    observations: [],
+  };
+  render(<VisualEvidence job="test" version="1" items={[original]} onSaved={vi.fn()} />);
+  await open();
+  expect(screen.getByText(reason, { exact: false })).toBeVisible();
+  expect(screen.getByLabelText('Source decision')).toHaveValue('');
+  expect(save()).toBeDisabled();
+  expect(visualApi.decide).not.toHaveBeenCalled();
+});

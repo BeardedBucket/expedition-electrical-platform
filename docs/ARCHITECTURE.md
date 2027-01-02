@@ -1857,3 +1857,24 @@ A server-only inspection screen may dispose of a verified empty or unavailable r
 The premise contract distinguishes the printed owner, applicability, mode, restriction, conditions, edition and local reading. Add dependencies by supported source identity, typed citation, subject and scope. Neither proximity, incidental labels nor numerical agreement proves a shared premise. Apply active disputes before selecting compatible observations. An independently headed scope, unrelated operating point or separate unchallenged witness can remain available. Record the reason for any exception and preview dependent consequences. Apply an adverse remote ceiling only to its evidenced model, quantity and operating point. Suspending a nameplate does not admit the ceiling as a new product rating. Preserve the original decision ID on withdrawal and check the actual numerical inputs on restoration.
 
 For independent QA use the separately versioned [research protocol](REFERENCE_PREPARATION.md) and [offline comparison](BENCHMARK.md). Count page accounting, visible support, unique technical recovery, cross-references, procedures and completeness independently. Keep release, advisory and policy paths separate. See the [portability inventory](PLATFORM_PORTABILITY.md) for the platform boundaries.
+
+## Source observations
+
+The versioned [observation contract](../data/ingestion/observation-contract.json) owns the task profiles, common vocabulary, examples, page codes and strict object shapes. The TypeScript and Python compilers produce instructions and schemas locally. Keep PDFs, untrusted excerpts and encrypted continuations in the input channel. The model may interpret context. Software checks scope, carries literal and typed readings separately, binds sites, and constructs review proposals. Nothing in a response may approve, settle, install or verify itself.
+
+| Envelope | Boundary | Use after decoding |
+|---|---|---|
+| First reading and challenge | Reference plan, count projection and Windows worker | Compact shared context expands into a research inventory. Challenge history stays on the bound publication. Only adjudicated references reach the scoring denominator. |
+| Publication and discovery | Source request or complete publication plan | A site belongs to a named capture and page. Return missing items explicitly. A visual nomination needs the complete original. |
+| Targeted passage or evidence packet | Runtime excerpt plan or local bound packet | Bind literal and context to the supplied sites. An unresolved relationship can be offered for inspection. |
+| Scripted benchmark | Frozen original and reader-visible form | Bind the document in software. Compare legacy fidelity, technical identities, citation obligations and completeness independently. No benchmark-to-product authority. |
+
+Retain reported units before expansion. A cited, unambiguous quantity heading can supply a missing symbol. Numeric coincidence, an adjacent unrelated unit, model spelling similarity and change of sign or prefix cannot. Keep supported electrical operating conditions separate from installation and fitted state. Preserve all held readings with reasons and replay original contracts under their recorded selectors. Any changed request needs separate future authority.
+
+### Rendered dependency review
+
+A page stamp proves which page was displayed. A box identifies the region to inspect. Neither proves the role assigned by the reader. Reopen the capture, use the actual page, identify the row, model column, operand, class and applicable notes. Check full-page directions and conflicting limits as well as each selected site. A repeated crop of the operating row cannot satisfy the dependency on an exception. Identical or overlapping sites that actually support the same applicable premise can be shared. Unresolved ownership, conflicting extra conditions or a missing linked publication leave that operand unavailable.
+
+The narrow printed-table recognizer has a finite alphabet, restricted note grammar and bounded image work. Unknown layouts need review and remain outside electrical use. Its receipt records the observed lines, page binding and reason. Recheck on the admission path and on current use, including after restart. Preserve the original approval and the historical decision separately. Never turn a conflict into an approved lower rating. Only a supported bound under the requested conditions can establish an exceedance.
+
+A rendered.v2 proof includes the page context. A historical rendered.v1 event may remain usable only after both its original binding and the fresh current support independently match the same inspected page stamps, item and corrected meaning. Compare current receipts exactly. Keep the original event and approval immutable, including when fresh support fails.

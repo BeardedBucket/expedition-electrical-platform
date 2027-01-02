@@ -404,8 +404,9 @@ function VisualReview({ job, items, version, onSaved, onInspection }: Props) {
               'Check the complete source, model column, legends and later restrictions.'}
           </p>
           {item.problem && <p role="alert">{item.problem}</p>}
-          {screen && (disposed || item.history.length > 0) && (
+          {screen && (screen.state !== 'supported' || item.history.length > 0) && (
             <p role="status">
+              {screen.state === 'unresolved' && <strong>Engineering use on hold. </strong>}
               {screen.reason}{' '}
               {disposed ? 'Recorded automatically for quality review. No decision required.' : ''}
             </p>
