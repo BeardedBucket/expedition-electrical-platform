@@ -402,6 +402,8 @@ export function compileEngineeringEvidence(
           });
         });
   type Row = (typeof ratings)[number] & {
+    milliamperes?: number;
+    function_scope?: import('./product-interface-scope.js').ProductInterfaceScope;
     anchor_id?: string;
     declaration?: { capture: string; document: string };
     instruction_conflict?: boolean;
@@ -760,6 +762,11 @@ export function bindPreparedEngineeringRatings(
           : 'typed_consumer',
     });
     const facts = [make(m.quantity, m.value, m.basis)];
+    if (row.milliamperes !== undefined) {
+      facts[0]!.original.unit = 'mA';
+      facts[0]!.original.value = deterministicSerialize(row.milliamperes);
+      facts[0]!.normalization = 'ma_to_a';
+    }
     if (m.quantity === 'visual_observation') {
       facts[0]!.engineering_use = 'source_support_only';
       facts[0]!.disposition = 'retained_source_fact';

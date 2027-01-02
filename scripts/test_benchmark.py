@@ -198,6 +198,42 @@ class Benchmark(unittest.TestCase):
         for quote in ('','314 V','-14 V','14 V or 14 V','14 mV','14 VDC'):
             self.assertEqual(read(quote),'')
 
+    def test_missing_cross_reference_is_independent_of_numeric_primary(self):
+        # The direct 581 W region also supports the 670 W exception.
+        # Remove the shared text, leave only its pixels and exercise each
+        # dependent occurrence alone and together with an unrelated repeat.
+        raw = parse(b.simulated(self.raw,'manual'))
+        rows = raw['claims']
+        pages = [dict(spans=[],unlocated=0) for _ in range(5)]
+        for row in rows:
+            for s in row['sites']:
+                pages[s['page']-1]['spans'].append(dict(text=s['quote'],box=s['box']))
+        metrics = dict(manual=dict(sha256='a'*64, survey=dict(pages=pages),
+                              renders=[dict(display_sha256='b'*64) for p in pages]))
+        def run():
+            return b.reconstruct(self.ref,{'manual':encode(raw)},metrics)
+        baseline = run()
+        self.assertTrue(baseline['clean'])
+        saved = pages[3]['spans']
+        pages[3]['spans'] = []
+        changed = run()
+        audit = b.calibration.pending_audit(self.ref,changed,metrics)
+        self.assertEqual(audit['causes'],{'page_without_positioned_text':2})
+        self.assertEqual(audit['pending_specifications'],1)
+        self.assertEqual(audit['rows'][0]['first_role'],'exception')
+        self.assertEqual(audit['rows'][1]['first_role'],'primary')
+        trials, = audit['shared_missing_region_trials']
+        self.assertEqual([t['withdrawn'] for t in trials['trials']],[[0],[1],[0,1],[]])
+        self.assertEqual([t['unchanged'] for t in trials['trials']],[2,2,1,3])
+        pages[3]['spans'] = saved
+        self.assertEqual(run(),baseline)
+        # Leaving a correctly shaped but ungrounded quote must still hold.
+        rows[0]['sites'][1]['quote']='different exception'
+        self.assertEqual(run()['calibrated']['citations']['pending'],[0])
+        pages[3]['spans']=[dict(text='outside region',box=[.8,.1,.1,.1])]
+        unquoted = b.calibration.pending_audit(self.ref,run(),metrics)
+        self.assertEqual(unquoted['causes'],{'region_without_positioned_text':2})
+
     def test_typed_evidence_is_not_erased_by_legacy_projection(self):
         original = parse(b.simulated(self.raw,'manual'))
         first = original['claims'][0]
@@ -251,11 +287,19 @@ class Benchmark(unittest.TestCase):
         def inert(inp):
             if inp['mode']=='size':
                 return [dict(limit=9000)]*len(inp['pages'])
-            return dict(tasks=[dict(key=t['key'],priced=None,sensitivity=[]) for t in inp['tasks']],
-                        sequence=dict(events=[]))
+            omitted = ['store','stream','prompt_cache_options','service_tier','max_output_tokens']
+            counts, tasks = {}, []
+            for key,body in inp['requests'].items():
+                count = encode({k:v for k,v in parse(body.encode()).items() if k not in omitted})
+                counts[key] = count.decode()
+                binding = dict(generation_sha256=key, count_sha256=b.digest(count),
+                               bytes=len(count), omitted=omitted)
+                tasks.append(dict(key=key,count_binding=binding,priced=None,stress=None,sensitivity=[]))
+            return dict(tasks=tasks,counts=counts,variations=[],safeguards={},sequence=dict(events=[]))
         with patch.object(b.plan,'budget',inert):
             wires, proposal = b.plan.propose(docs,info,tariff)
         self.assertEqual(len(wires),20)
+        self.assertEqual(wires.keys(),proposal['count_bodies'].keys())
         self.assertIsNone(proposal['summary']['all_priced'])
         for row in proposal['tasks']:
             body = parse(wires[row['key']])

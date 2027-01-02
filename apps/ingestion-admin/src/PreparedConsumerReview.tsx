@@ -460,6 +460,12 @@ export function PreparedConsumerReview(props: Props) {
             <strong>
               {words(row.decision)} · {words(row.reason)}
             </strong>
+            {'reading' in row && typeof row.reading === 'string' && (
+              <p lang="en-US" className="scope-alert">
+                {row.reading} Check the original below. Leave this open if the language or scope
+                requires specialist review.
+              </p>
+            )}
             {row.binding && <p>{row.binding}</p>}
             {row.changes.length > 0 && <p>{row.changes.map(words).join(' · ')}</p>}
             {(['provider', 'local'] as const).map(
@@ -473,7 +479,10 @@ export function PreparedConsumerReview(props: Props) {
                     </h4>
                     {row[origin].map((line, i) => (
                       <p key={i}>
-                        <small>{line.locator}</small> {line.text}
+                        <small>{line.locator}</small>{' '}
+                        <bdi dir="auto" translate="no">
+                          {line.text}
+                        </bdi>
                       </p>
                     ))}
                   </div>

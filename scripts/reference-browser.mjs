@@ -1059,8 +1059,9 @@ async function browser(existingHost, displayed) {
     // The isolated Windows profile can outlive the old 18-second startup
     // check under memory pressure. Use the supervisor's two-minute diagnostic
     // window. This does not change pairing lifetime or any spending limit.
-    for (let i = 0; i < 800 && !existsSync(portFile) && edge.exitCode === null; i++)
-      await pause(150);
+    // Windows may hand the private profile to a child and exit the launcher.
+    // Only the profile-specific endpoint demonstrates readiness.
+    for (let i = 0; i < 800 && !existsSync(portFile); i++) await pause(150);
     assert(existsSync(portFile), 'Isolated Edge did not provide a test endpoint');
     const port = parseInt(read(portFile, 'utf8'));
     const tabs = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
@@ -2775,6 +2776,17 @@ async function browser(existingHost, displayed) {
       );
     throw e;
   } finally {
+    // The isolated launcher PID can be gone while its browser is still running.
+    // Allow up to 1.5 s for local shutdown before launcher cleanup. This small
+    // grace period only bounds teardown, never participant access or startup.
+    // Ask that exact loopback test session to close before releasing its launcher.
+    if (ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ id: -1, method: 'Browser.close' }));
+      await Promise.race([
+        new Promise((done) => ws.addEventListener('close', done, { once: true })),
+        pause(1500),
+      ]);
+    }
     ws?.close();
     edge.kill();
     server.closeAllConnections();

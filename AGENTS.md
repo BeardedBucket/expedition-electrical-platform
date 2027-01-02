@@ -251,3 +251,13 @@ Every worker must [deliver one transfer](docs/OWNER_HANDOFF.md#one-transfer-per-
 Use [source observations](docs/ARCHITECTURE.md#source-observations) for every optional reader, challenge, discovery, nomination and benchmark change. Keep the versioned definition, generated instructions and strict forms, examples, vocabulary, validator and scoring mappings together. Inspect the serialized wire body in tests. Keep targets, reference materials and repository instructions out of candidate input. Treat every publication and prior observation as untrusted evidence. Preserve novel or unsupported findings outside technical use.
 
 Require the original, exact model, operating point and every applicable supporting premise. Check remote instructions on the original sheet and contradictions outside the chosen crop. Shared evidence is valid only for the meanings it proves. Preserve exact historical receipts and recheck current use independently. Compare literal, technical, citation, coverage and ordinary engineering outcomes separately. Add equivalent, adverse, withheld, duplicate and restoration proofs before changing a contract or its scoring. A matching benchmark response gives no authority.
+
+## Language-Independent Engineering Representation
+
+Accept original evidence in any language. Preserve original script, notation, language when known, document identity, location, scope and limitations. Keep machine identities, en-US technical meaning and localized display separate. Unit systems, standards and jurisdiction remain independent. Follow the [interpretation boundary](docs/ARCHITECTURE.md#language-independent-engineering-representation). A translation or reader agreement cannot establish authority. Account for material surrounding statements before crediting a positive extract. Keep unfamiliar or ambiguous content reviewable with its original.
+
+## Milestone Completion Reporting
+
+Use the [owner-frozen PR 91 register](docs/ENGINEERING_MILESTONE_ROADMAP.md#frozen-pr-91-register). Only the owner can add, remove or materially change scope. Link each material finding to an existing obligation and record discretionary work in the backlog. Preserve the closed participant record. Continue independently through material corrections. Keep one acceptance decision and separate explicit merge authority.
+
+Every checkpoint, continuation and ordinary handoff must carry the [milestone balance](docs/OWNER_HANDOFF.md#milestone-completion-reporting). Recompute distinct causes, links and fixed decisions from evidence. Reopen failed validation. Give the shortest remaining path and state permission independently of simulated cost. Enforce report integrity in the existing single transfer.

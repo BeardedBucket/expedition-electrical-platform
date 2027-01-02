@@ -8,7 +8,10 @@ import type {
   SystemOption,
   PairwiseComparison,
 } from './recommendation-contracts.js';
-import type { FunctionalDutyAdmission } from './functional-engineering-evaluation.js';
+import {
+  recordedFunctionalAdmission,
+  type FunctionalDutyAdmission,
+} from './functional-engineering-evaluation.js';
 import { assertRecommendationSchema } from './recommendation-validation.js';
 import { validateSelectionForHandoff } from './product-selection.js';
 import { assertExactDemandSchedules } from './product-selection-handoff.js';
@@ -43,21 +46,8 @@ const COINCIDENT_DC_RECOMMENDATION_REVISION = 'recommendation/1.4.0' as const;
 const PUBLISHED_RATING_RECOMMENDATION_REVISION = 'recommendation/1.5.0' as const;
 const TERMINAL_RATING_RECOMMENDATION_REVISION = 'recommendation/1.6.0' as const;
 
-const recordedDutyAdmission = (result: RecommendationResult): FunctionalDutyAdmission => {
-  if (
-    result.options.some(
-      ({ passport }) =>
-        passport.input.requirements.functional_engineering?.battery_interface_basis ||
-        passport.input.architecture.power_topology.published_domain_basis,
-    )
-  )
-    return true;
-  const bases = result.options.map(
-    ({ passport }) => passport.input.requirements.functional_engineering?.duty_binding,
-  );
-  if (bases.includes('functional-rating-duty.v2')) return 'functional-rating-duty.v2';
-  return bases.includes('functional-rating-duty.v1') ? 'functional-rating-duty.v1' : false;
-};
+const recordedDutyAdmission = (result: RecommendationResult): FunctionalDutyAdmission =>
+  recordedFunctionalAdmission(result.options.map(({ passport }) => passport.input));
 const freeze = (value: unknown): void => {
   if (value && typeof value === 'object') {
     Object.values(value).forEach(freeze);

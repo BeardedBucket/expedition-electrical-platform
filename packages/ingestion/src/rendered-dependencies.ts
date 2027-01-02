@@ -21,16 +21,115 @@ const unitAt = (line: string, nominal: string) =>
 const linked = (line: string) =>
   /EXCEPTION|RESTRICT|NOTE|APPL[Y?]|BEFORESELECTION|SEE|REFER|SUBJECTTO|[IL]IMIT/.test(line);
 const target = (line: string) => /P[A?]GE(\d+)/g.exec(line)?.[1];
-const powerCeiling = (line: string) =>
-  /(?:CAP|[LI]IMIT|EXCEED|REDUC|DERAT|MAXIMUM|ONLY|ONIY|PROHIBIT|WITHDRAW|MUSTNOT|NOTAPPL|EXCEPT)/.test(
-    line,
+// Interpret a small *complete* positive grammar. A positive prefix followed
+// by unknown text is not a complete interpretation. '?' can also be a
+// poorly recognized separator, so never split it and discard the suffix.
+const aboutPower = '(?:NAMEP[LI]ATE|RAT[IL]NG|POWER)';
+const aboutCurrent = '(?:CHARGE|CHARG[IL]NG)CURRENT';
+function scope(owner: string, power: boolean, nominal: string | undefined) {
+  const volts = nominal + 'V';
+  const voltagePattern = volts.replace('.', '\\.');
+  const about = power ? aboutPower : aboutCurrent;
+  const retained = new RegExp(
+    '^(?:RETA[IL]NS|KEEPS)(?:[IL]TS)?(?:PR[IL]NTED)?' +
+      (power ? voltagePattern : '') +
+      about +
+      '(?:[.?]NOCONT[IL]NUOUS-DUTYC[LI]A[IL]M[IL]SMADE)?[.]?$',
   );
+  const independent = power
+    ? new RegExp(
+        '^' +
+          voltagePattern +
+          '(?:RATED|NOM[IL]NA[IL])C[LI]ASS(?:[IL]S)?[IL]NDEPENDENTOFAMB[IL]ENT[.]?$',
+      )
+    : /^RATEDCHARG(?:E|[IL]NG)CURRENTAPP[IL][IL]ES[.]?$/;
+  const valid = new RegExp('^' + about + '[IL]SVA[IL][IL]D[.]?$');
+  function positive(line: string, head: boolean) {
+    if (power && !nominal) return false;
+    if (head && independent.test(line)) return true;
+    if (line.startsWith(owner)) {
+      const rest = line.slice(owner.length);
+      if (retained.test(rest)) return true;
+      if (!power || rest.startsWith(volts))
+        return valid.test(power ? rest.slice(volts.length) : rest);
+    }
+    return (
+      power && line.startsWith(volts + owner) && valid.test(line.slice(volts.length + owner.length))
+    );
+  }
+  // A different printed identifier must have the same complete family
+  // stem and a distinct numeric member. Unknown OCR marks and prefixes
+  // never establish an exclusion. "A and B" cannot be isolated this way.
+  const family = /^([A-Z][A-Z0-9.-]*?)(\d+)$/.exec(owner);
+  function sibling(id: string) {
+    if (!family || id === owner || id.length !== owner.length || !id.startsWith(family[1]!))
+      return false;
+    return /^\d+$/.test(id.slice(family[1]!.length));
+  }
+  function separate(line: string) {
+    if (line.includes(owner)) return false;
+    const part =
+      /^(?:(?:\d+(?:\.\d+)?V)|(?:DONOTUSETHE\d+VEXAMP[LI]EFOR))?([A-Z][A-Z.-]*\d+)(?:[.]?$|RAT[IL]NG|NAMEP[IL]ATE|CHARG[IL]NGPOWER)/.exec(
+        line,
+      );
+    if (!part || !sibling(part[1]!)) return false;
+    return !line.slice(line.indexOf(part[1]!) + part[1]!.length).match(/[A-Z]-\d|[?]|[.].+/);
+  }
+  const quantity = power
+    ? /POWER|NAMEP[IL]ATE|RAT[IL]NG|\d(?:[KM]?W)/
+    : /CURRENT|RAT[IL]NG|\d[KM]?A(?![A-Z])/;
+  function material(line: string, main: boolean) {
+    const direct = line.includes(owner);
+    const words = line.replaceAll(owner, '');
+    if (line.split(owner).length > 2) return true;
+    // Permit a table header or row only as a complete structural line.
+    // A sentence beside a table still has to be accounted for.
+    if (main) {
+      if (/^[.?]?(?:OPERAT[IL]NGQUANT[IL]TY|NOM[IL]NA[IL]BATTERY)(?:[A-Z]+-?\d+)+[.?]?$/.test(line))
+        return false;
+      if (
+        /^(?:(?:\d+V)?(?:RATEDPOWER(?:\/\d+V)?|EXAMP[IL]E[IL]OAD|RATEDCHARG(?:E|[IL]NG)CURRENT))[?]?(?:\d+(?:\.\d+)?[MK]?[WA][?]?)+$/.test(
+          line,
+        )
+      )
+        return false;
+    }
+    if (separate(line)) return false;
+    // Ignore only independently scoped material. A second clause or
+    // competing class reopens attribution instead of inheriting an exclusion.
+    if (/^(?:S[IL]GNA[IL]W[IL]R[IL]NG)(?:J\d+(?:AND)?)+[.]?$/.test(words)) return false;
+    if (power && nominal) {
+      const classes = [...words.matchAll(/(\d+(?:\.\d+)?)V/g)];
+      if (
+        classes.length === 1 &&
+        Number(classes[0]![1]) !== Number(nominal) &&
+        /^(?:AT|FOR|NOM[IL]NA[IL]|BATTERY|TEMPORARY)?\d+(?:\.\d+)?V(?![0-9])[^.?]*[.]?$/.test(words)
+      )
+        return false;
+    }
+    const hasPower = /POWER|\d+[KM]?W/.test(words);
+    const hasCurrent = /CURRENT|\d+[KM]?A(?![A-Z])/.test(words);
+    if (
+      (power ? hasCurrent && !hasPower : hasPower && !hasCurrent) &&
+      !/[.?].+|NAMEP[IL]ATE|RAT[IL]NG/.test(words)
+    )
+      return false;
+    return direct || quantity.test(words) || (power && !!nominal && unitAt(words, nominal));
+  }
+  return { positive, material };
+}
+
+const headingFor = (owner: string, line: string) =>
+  line.startsWith(owner) &&
+  /^(?:[IL./-]?F[IL]NA[IL]NOTES|[IL./-]?NOTES|$)[.]?$/.test(line.slice(owner.length));
 
 export function restrictionFailure({ model, quantity, nominal, primary, pages, notes }: Study) {
   const power = quantity === 'charge_power_limit';
   if (!power && quantity !== 'rated_charge_current')
     return 'No supported comparison for this table quantity.';
   const owner = fold(model);
+  if (!owner) return 'Missing model for applicability.';
+  const account = scope(owner, power, nominal);
   const key = sheetKey(primary);
   const references = new Set<string>();
   const primaryLines = (pages.get(key) ?? []).map(fold);
@@ -61,31 +160,9 @@ export function restrictionFailure({ model, quantity, nominal, primary, pages, n
     // A class note must *say something about applicability*. A rated
     // row, a number or a heading says nothing about exceptions. True
     // shared notes may be cited repeatedly or overlap another region.
-    const applies = lines.some((line) => {
-      if (power && !nominal) return false;
-      const about = power ? '(?:NAMEP[LI]ATE|RAT[IL]NG|POWER)' : '(?:CHARGE|CHARG[IL]NG)CURRENT';
-      if (
-        line.startsWith(owner) &&
-        new RegExp(
-          '^(?:RETA[IL]NS|KEEPS)(?:[IL]TS)?(?:PR[IL]NTED)?' +
-            (power ? nominal!.replace('.', '\\.') + 'V' : '') +
-            about +
-            '(?:[.?]|$)',
-        ).test(line.slice(owner.length))
-      )
-        return true;
-      const underHeading =
-        page[0]!.startsWith(owner) &&
-        /^(?:[IL./-]?F[IL]NA[IL]NOTES|[IL./-]?NOTES|$)/.test(page[0]!.slice(owner.length));
-      if (!underHeading || (origin === key && page.some((l) => /COLUMN/.test(l)))) return false;
-      return power
-        ? new RegExp(
-            '^' +
-              nominal!.replace('.', '\\.') +
-              'V(?:RATED|NOM[IL]NA[IL])C[LI]ASS(?:[IL]S)?[IL]NDEPENDENTOFAMB[IL]ENT[.]?$',
-          ).test(line)
-        : /^RATEDCHARG(?:E|[IL]NG)CURRENTAPP[IL][IL]ES[.]?$/.test(line);
-    });
+    const underHeading =
+      headingFor(owner, page[0]!) && !(origin === key && page.some((l) => /COLUMN/.test(l)));
+    const applies = lines.some((line) => account.positive(line, underHeading));
     if (!applies)
       return 'The selected note does not establish model and operating scope for this rating.';
   }
@@ -115,36 +192,34 @@ export function restrictionFailure({ model, quantity, nominal, primary, pages, n
         siblingLimit = other[2]!;
         continue;
       }
-      // Adjacent printed model and class digits can touch in a line
-      // (e.g. the final model digit immediately before the voltage).
-      // Exclude only a positively isolated, different operating class.
-      const words = line.startsWith(owner) ? line.slice(owner.length) : line;
-      const separate = /^(?:AT|FOR|NOM[IL]NA[IL]|BATTERY)?(\d+(?:\.\d+)?)V/.exec(words);
-      const scoped = !power || !nominal || !separate || unitAt(words, nominal);
-      if (scoped && amount && (powerCeiling(line) || origin !== key)) {
-        if (
-          siblingLimit === amount[1] &&
-          !line.includes(owner) &&
-          /^ABOVE\d+DEGCAMB[IL]ENT/.test(line)
-        ) {
-          siblingLimit = '';
-          continue;
-        }
-        return (
-          'Competing limit or uncertain ownership on page ' +
-          origin.split('/').at(-1) +
-          '. Establish applicability before use.'
-        );
+      if (
+        siblingLimit &&
+        siblingLimit === amount?.[1] &&
+        !line.includes(owner) &&
+        /^ABOVE\d+DEGCAMB[IL]ENT[?.,]?[IL]IMIT\d+VCHARG[IL]NGPOWERTO\d+(?:\.\d+)?W[.]?$/.test(line)
+      ) {
+        siblingLimit = '';
+        continue;
       }
       siblingLimit = '';
+      if (line === page[0] && headingFor(owner, line)) continue;
       if (
-        scoped &&
-        (line.includes(owner) || (power && nominal && unitAt(line, nominal))) &&
-        /(?:NOTAPP[IL]|PROHIBIT|WITHDRAW|EXC[IL]UDE|MUSTNOT|DERAT|REDUC|EXCEED|CAPFOR|[LI]IMIT)/.test(
-          line,
-        )
-      )
-        return 'Unresolved operating restriction on page ' + origin.split('/').at(-1) + '.';
+        !account.positive(line, headingFor(owner, page[0]!)) &&
+        account.material(line, origin === key)
+      ) {
+        const subject = power ? nominal + ' V rated charging power' : 'rated charging current';
+        return (
+          'Page ' +
+          origin.split('/').at(-1) +
+          ', printed line ' +
+          (page.indexOf(line) + 1) +
+          '. Does this statement change ' +
+          subject +
+          ' for ' +
+          model +
+          '? Resolve the additional scope before use.'
+        );
+      }
     }
   }
 }

@@ -292,6 +292,10 @@ export interface FunctionalEngineeringContext {
   nameplate_binding?: 'battery-nameplate-reference.v1';
   /** Explicit replay selector for nominal battery interface checks only. */
   battery_interface_basis?: 'battery-interface-voltage.v1';
+  /** One physical battery function may have a single active DC side. */
+  battery_point_basis?: 'active-battery-point.v1';
+  /** A charging function, its two groups and the path can have independent witnesses. */
+  solar_path_basis?: 'reviewed-solar-path.v1';
   duty_binding?: 'functional-rating-duty.v1' | 'functional-rating-duty.v2';
   decision_basis?:
     | typeof functionalDecisionBasis
@@ -836,6 +840,114 @@ function declaredSolarFunction(draft: SourceGroundedDraft, fn: EngineeringFuncti
       f.disposition !== 'evidence_ambiguity' &&
       !f.engineering_use,
   );
+}
+
+/** A publication can identify the solar function, each electrical group and
+ * their direction of transfer in four distinct places. Requiring the function
+ * row itself to own the connector loses that stronger structural evidence.
+ * This joins already reviewed links. It never interprets a narrative, creates
+ * a rating, assumes a tracker assignment or grants installation permission. */
+function reviewedSolarPath(
+  draft: SourceGroundedDraft,
+  fn: EngineeringFunction,
+  record: ComponentLibraryRecord,
+  use: FunctionalEngineeringUse,
+) {
+  const solar = declaredSolarFunction(draft, fn);
+  if (
+    !solar ||
+    !draft.assertion_basis ||
+    !use.power_path_id ||
+    use.direction !== 'forward' ||
+    normalizedMode(use.mode ?? '') !== 'charge' ||
+    (solar.scope?.electrical_interface &&
+      solar.scope.electrical_interface !== 'charge_controller.input')
+  )
+    return;
+  const structural = (id: string) =>
+    draft.facts.find(
+      (f) =>
+        f.id === id &&
+        (f.disposition === 'retained_source_fact' || f.disposition === 'typed_consumer') &&
+        f.basis === 'descriptive' &&
+        f.normalized.unit === 'text' &&
+        !f.conditions.length &&
+        !f.unresolved_conditions.length &&
+        !f.engineering_use &&
+        !restrictedSourceFact(f),
+    );
+  if (!structural(solar.id)) return;
+  const group = (role: 'input' | 'battery', direction: 'input' | 'output') => {
+    const possible = fn.interfaces.filter((i) => i.role === role);
+    const port = possible.length === 1 ? possible[0] : undefined;
+    if (
+      !port ||
+      port.domain !== 'dc' ||
+      port.direction !== direction ||
+      (port.source_mode && port.source_mode !== use.mode) ||
+      port.physical_terminal_status !== 'source_grouped'
+    )
+      return;
+    const owned = ownedInterfaceGroup(draft, fn.kind, role, 'dc', direction);
+    if (
+      !owned ||
+      owned.id !== port.physical_terminal_group_id ||
+      !carriesInterfaceRole(draft, owned, fn.kind, role) ||
+      !record.ports?.some(
+        (p) => p.id === port.port_id && p.domain === 'dc' && p.direction === direction,
+      )
+    )
+      return;
+    const ids = owned.source_fact_ids.filter((id) =>
+      draft.facts.some((f) => f.id === id && f.quantity === 'functional_terminal_role'),
+    );
+    if (
+      !ids.length ||
+      !ids.every((id) => {
+        const f = structural(id);
+        return (
+          port.source_fact_ids.includes(id) &&
+          f?.direction === direction &&
+          f.electrical_domain === 'dc' &&
+          f.mode === 'all' &&
+          f.normalized.value === fn.kind + '.' + role
+        );
+      })
+    )
+      return;
+    return { source: owned.id, logical: port.port_id, ids };
+  };
+  const pv = group('input', 'input'),
+    battery = group('battery', 'output');
+  if (!pv || !battery) return;
+  const path = record.power_paths?.find((p) => p.id === use.power_path_id);
+  if (
+    !path ||
+    path.from_port !== pv.logical ||
+    path.to_port !== battery.logical ||
+    !record.capabilities?.some(
+      (c) =>
+        c.id === path.capability_id &&
+        c.type === 'solar_energy_conversion' &&
+        c.port_ids?.includes(pv.logical) &&
+        c.port_ids.includes(battery.logical),
+    ) ||
+    functionalUsesForPath([use], record, path.id).length !== 1
+  )
+    return;
+  const routes = draft.power_paths?.filter(
+    (p) => p.from_port === pv.source && p.to_port === battery.source,
+  );
+  const link = routes?.length === 1 ? routes[0] : undefined;
+  if (
+    !link?.source_fact_ids.length ||
+    !link.source_fact_ids.every((id) => {
+      const f = structural(id);
+      return f?.quantity === 'internal_power_direction' && normalizedMode(f.mode) === 'charge';
+    })
+  )
+    return;
+  return [...new Set([solar.id, ...pv.ids, ...battery.ids, ...link.source_fact_ids])];
 }
 
 function ratedSolarInput(draft: SourceGroundedDraft, fn: EngineeringFunction) {
@@ -1489,6 +1601,45 @@ const normalizedMode = (mode: string) =>
 export function batteryDirectionForMode(mode?: string) {
   const action = normalizedMode(mode ?? '');
   return action === 'charge' ? 'reverse' : action === 'discharge' ? 'forward' : undefined;
+}
+
+/** Construction can mirror a declared discharge onto the same logical port.
+ * Current evaluation accepts the equivalent unexpanded observation without
+ * writing an extra declaration. A string or bank needs its own binding. */
+export function nativeBatteryInterface(fn: EngineeringFunction, use: FunctionalEngineeringUse) {
+  const [port] = fn.interfaces;
+  return fn.kind === 'battery' &&
+    fn.interfaces.length === 1 &&
+    port?.role === 'battery' &&
+    port.domain === 'dc' &&
+    port.direction === 'bidirectional' &&
+    use.series_count === 1 &&
+    use.parallel_count === 1
+    ? port
+    : undefined;
+}
+
+// Neither the nominal class nor a value on the inactive side can stand in
+// for the instantaneous terminal under the stated operating direction.
+function activeBatteryPoint(fn: EngineeringFunction, use: FunctionalEngineeringUse) {
+  const expected = batteryDirectionForMode(use.mode);
+  const port = expected && expected === use.direction ? nativeBatteryInterface(fn, use) : undefined;
+  const active = expected === 'reverse' ? use.input_voltage_v : use.output_voltage_v;
+  return {
+    supported: port && active !== undefined && active > 0 ? true : undefined,
+    inputs: {
+      mode: use.mode ?? null,
+      direction: use.direction ?? null,
+      input_voltage_v: use.input_voltage_v ?? null,
+      output_voltage_v: use.output_voltage_v ?? null,
+      series_count: use.series_count ?? null,
+      parallel_count: use.parallel_count ?? null,
+      port_id: port?.port_id ?? null,
+    },
+    evidence: port
+      ? [...new Set([...fn.source_fact_ids, ...port.source_fact_ids])]
+      : fn.source_fact_ids,
+  };
 }
 // This existing normalized authoring code combines conversion with its peak
 // basis. Resolve that exact typed pair, never a publisher-note/suffix grammar.
@@ -3731,7 +3882,21 @@ export function evaluateFunctionalDiagnostic(
         );
     }
     if (fn.kind === 'battery') {
-      if (context.operating_point)
+      if (
+        context.operating_point &&
+        context.battery_point_basis === 'active-battery-point.v1' &&
+        (use.input_voltage_v === undefined || use.output_voltage_v === undefined)
+      ) {
+        const point = activeBatteryPoint(fn, use);
+        add(
+          use.id + '.terminal_point',
+          use.id,
+          point.supported,
+          'A single native unit with one bidirectional DC interface uses the declared discharge output or charge input voltage. Supply a consistent mode, direction and active voltage. Nominal class and charge settings are separate.',
+          point.evidence,
+          point.inputs,
+        );
+      } else if (context.operating_point)
         add(
           use.id + '.terminal_point',
           use.id,
@@ -6061,6 +6226,24 @@ function evaluateFunctionalArrays(
     // Older sources retain their grouped-only comparison. The array power
     // and tracker obligations above and below keep their independent gates.
     const inlet = controller?.fn.interfaces.filter((i) => i.role === 'input');
+    const authoredPath =
+      controller && referenceBasis && context.solar_path_basis === 'reviewed-solar-path.v1'
+        ? reviewedSolarPath(controller.draft, controller.fn, record, controllerUse)
+        : undefined;
+    const authoredCurrent =
+      authoredPath &&
+      inputLimit?.ids.every((id) =>
+        controller!.draft.facts.some(
+          (f) =>
+            f.id === id &&
+            f.basis === 'absolute' &&
+            f.direction === 'input' &&
+            f.electrical_domain === 'dc' &&
+            f.mode === 'pv_input' &&
+            f.disposition === 'typed_consumer' &&
+            !f.engineering_use,
+        ),
+      );
     const logicalString =
       !completeArray &&
       context.decision_basis &&
@@ -6073,12 +6256,13 @@ function evaluateFunctionalArrays(
       record.ports?.some(
         (p) => p.id === inlet[0]!.port_id && p.direction === 'input' && p.domain === 'dc',
       ) &&
-      ratedSolarInput(controller.draft, controller.fn)?.bound &&
-      controller.draft.facts.some(
-        (f) =>
-          controller.fn.source_fact_ids.includes(f.id) &&
-          f.scope?.electrical_interface === 'charge_controller.input',
-      ) &&
+      (authoredCurrent ||
+        (ratedSolarInput(controller.draft, controller.fn)?.bound &&
+          controller.draft.facts.some(
+            (f) =>
+              controller.fn.source_fact_ids.includes(f.id) &&
+              f.scope?.electrical_interface === 'charge_controller.input',
+          ))) &&
       controllerUse.direction !== 'reverse' &&
       (!controllerUse.mode ||
         ['charge', 'charging', 'solar_charging'].includes(controllerUse.mode)) &&
@@ -6106,7 +6290,7 @@ function evaluateFunctionalArrays(
         : 'Whole-device source-current limit applies to the sum of every explicit string across all tracker labels; incomplete inventory cannot supply a positive total',
       [
         ...(inputLimit?.ids ?? []),
-        ...(logicalString ? controller!.fn.source_fact_ids : []),
+        ...(logicalString ? (authoredPath ?? controller!.fn.source_fact_ids) : []),
         ...allStrings.flatMap((s) => s.ids),
       ],
       {
@@ -6138,7 +6322,8 @@ function evaluateFunctionalArrays(
       !restrictedSourceFact(solar) &&
       (!solar.scope?.electrical_interface ||
         solar.scope.electrical_interface === 'charge_controller.input') &&
-      input?.source_fact_ids.includes(solar.id) &&
+      input &&
+      (authoredPath || input.source_fact_ids.includes(solar.id)) &&
       input.domain === 'dc' &&
       input.direction === 'input' &&
       input.port_id === array.strings[0]!.terminal_id &&
@@ -6165,7 +6350,7 @@ function evaluateFunctionalArrays(
           i.direction === 'output',
       ) &&
       functionalUsesForPath([controllerUse], record, path.id).length === 1
-        ? { value: singleMpp.value, ids: [solar.id, ...singleMpp.ids] }
+        ? { value: singleMpp.value, ids: [...(authoredPath ?? [solar.id]), ...singleMpp.ids] }
         : undefined;
     const referencePower = completeArray ? totalPower : referencePath?.value;
     const powerFacts = referencePath?.ids ?? allStrings.flatMap((s) => s.ids);

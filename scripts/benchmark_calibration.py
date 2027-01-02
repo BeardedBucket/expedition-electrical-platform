@@ -17,7 +17,7 @@ from observation_contract import (TAGS, VERSION as OBSERVATIONS, canonical_compa
                                   literal_conflict)
 from recovery import digest, encode, require
 
-VERSION = 'exposed.calibration.v1'
+VERSION = 'exposed.calibration.v2'
 
 
 def signature(row):
@@ -234,10 +234,10 @@ def amendments(ref, complete):
     return cases
 
 
-def response_view(document, raw):
+def response_view(document, raw, metrics=None):
     """Read an independently sealed partial submission with no answer key."""
     row = decode_observations(raw)
-    claims = [dict(expand_claim(c, row['contexts']), doc=document) for c in row['claims']]
+    claims = [grounded_view(document, c, row['contexts'], metrics) for c in row['claims']]
     return dict(claims=claims, procedures=row['procedures'], uncertainty=row['uncertainties'])
 
 
@@ -279,6 +279,97 @@ def quote_trace(doc, sites, metrics):
     return trace
 
 
+def grounded_view(doc, claim, contexts, metrics):
+    """A self-consistent answer and invented quotation cannot certify each other.
+
+    Compare to the retained source survey only when it exists. The historical
+    vector suite and public interchange probes deliberately have no PDF. Hold
+    unverified visual readings for the separate visual evidence route. Never
+    rewrite the received quotation or infer that an empty span means blank.
+    """
+    row = dict(expand_claim(claim, contexts), doc=doc)
+    if metrics is not None:
+        for i,site in enumerate(row['sites']):
+            require(0 < site['page'] <= len(metrics[doc]['survey']['pages']), 'Page outside source')
+            if site['quote'] and not quote_trace(doc, [site], metrics)[0]['contains']:
+                row['_issues'].append(f'unconfirmed quotation at site {i}')
+    return row
+
+
+def pending_audit(ref, result, metrics):
+    """Audit the submitted supports without borrowing a value or a text span.
+
+    The observer uses span centers. Check full intersections separately to
+    expose possible layout losses. Even a marked region or a matching answer
+    cannot supply missing evidence. These classifications never change score.
+    """
+    records = []
+    for event in result['calibrated']['adjudication']:
+        if event['result']!='pending':
+            continue
+        reading = result['lineage'][event['index']]['expanded']
+        doc = reading['doc']
+        traces = []
+        for trace in quote_trace(doc,reading['sites'],metrics):
+            s = trace['site']
+            p = s['page']-1
+            survey = metrics[doc]['survey']['pages'][p]
+            x,y,w,h = s['box']
+            overlap = [r['text'] for r in survey['spans'] for a,b,u,v in [r['box']]
+                       if x<a+u and a<x+w and y<b+v and b<y+h]
+            if not survey['spans']:
+                why = 'page_without_positioned_text'
+            elif not overlap:
+                why = 'region_without_positioned_text'
+            elif not trace['text']:
+                why = 'check_boundary_spans'
+            elif not trace['contains']:
+                why = 'missing_or_unconfirmed_quotation'
+            elif canonical_role(s['role'])=='primary' and not reading['literal']:
+                why = 'text_present_without_literal'
+            else:
+                why = 'cited_text'
+            traces.append(dict(trace, diagnosis=why, intersection=overlap,
+                          unlocated=survey['unlocated'], render=metrics[doc]['renders'][p]['display_sha256']))
+        missing = next((t for t in traces if t['diagnosis']!='cited_text'),None)
+        records.append(dict(index=event['index'], document=doc, source=metrics[doc]['sha256'],
+                       cause=missing['diagnosis'] if missing else 'unresolved_interpretation',
+                       first_role=missing['site']['role'] if missing else None, sites=traces,
+                       holds=event['holds'], occurrence=event['required_site'], matches=event['matches']))
+    score = result['calibrated']['precision']
+    # A direct observation and another statement citing the same missing
+    # region remain independent occurrences. Withhold each submission in
+    # turn and both together. Restoration reuses only original sealed rows.
+    index = defaultdict(set)
+    for record in records:
+        for trace in record['sites']:
+            if trace['diagnosis']!='cited_text':
+                s = trace['site']
+                index[(record['document'],s['page'],tuple(s['box']))].add(record['index'])
+    withdrawals = []
+    for (doc,page,box),ids in index.items():
+        if len(ids)<2:
+            continue
+        trials = []
+        for removed in [[n] for n in sorted(ids)]+[sorted(ids),[]]:
+            kept = [(i,c['expanded']) for i,c in enumerate(result['lineage']) if i not in removed]
+            typed = [row for i,row in kept]
+            answer = dict(result['reconstructed'], claims=[legacy_row(row) for row in typed])
+            run = dimensions(ref,encode(answer),typed)
+            expected = [dict(e,index=i) for i,e in enumerate(
+                        e for e in result['calibrated']['adjudication'] if e['index'] not in removed)]
+            require(run['adjudication']==expected, 'Unrelated occurrence changed after withdrawal')
+            if not removed:
+                require(run==result['calibrated'], 'Restored calibration drifted')
+            trials.append(dict(withdrawn=removed, occurrences=run['citations']['occurrences'],
+                               precision=run['precision'], unchanged=len(expected),
+                               restoral=not removed, comparison=digest(encode(run))))
+        withdrawals.append(dict(document=doc,page=page,box=list(box),dependent_rows=sorted(ids),trials=trials))
+    return dict(pending_occurrences=len(records), pending_specifications=score['pending'],
+                causes=dict(Counter(r['cause'] for r in records)), rows=records,
+                shared_missing_region_trials=withdrawals)
+
+
 def cited_literal(row, sites):
     """Rehearse exact inline quantities from the exposed script's primary.
 
@@ -312,7 +403,7 @@ def independent_trials(ref, independent, metrics, arms):
         doc, body = row['document'], encode(row['raw'])
         name = doc+'/'+row['id']
         require(name not in records and doc in arms, 'Duplicate or unplanned calibration response')
-        candidate = response_view(doc, body)
+        candidate = response_view(doc, body, metrics)
         kind = tuple(k for k,v in candidate.items() if v)
         key = (doc,kind)
         anchor_id, anchor = anchors.setdefault(key,(name,candidate))
@@ -334,7 +425,7 @@ def independent_trials(ref, independent, metrics, arms):
         records[name] = dict(sha256=digest(body), contract=OBSERVATIONS, compliant=True, anchor=anchor_id,
                   prediction=row['prediction'], relative=relation(candidate,anchor), literal_audit=traces,
                   comparison_view=view, full_inventory=audit,
-                  plan_replays=replay_arms(ref, doc, body, arms[doc], audit, view))
+                  plan_replays=replay_arms(ref, doc, body, arms[doc], audit, view, metrics))
     return records
 
 
@@ -343,11 +434,11 @@ def legacy_row(claim):
         'sites':[{key:s[key] for key in ('page','role','box')} for s in claim['sites']]}
 
 
-def replay_arms(ref, doc, raw, tasks, audit, view):
+def replay_arms(ref, doc, raw, tasks, audit, view, metrics=None):
     replays = []
     for task in tasks:
         require(task['pdf_sha256']==ref.gold['sha256'][doc], 'Mismatched publication arm')
-        observed = response_view(doc, raw)
+        observed = response_view(doc, raw, metrics)
         require([legacy_row(c) for c in observed['claims']]==view['claims'], 'Arm lineage drift')
         score = comparison(ref,encode(view),observed['claims'])
         require(score==audit,'Reader label changed score')

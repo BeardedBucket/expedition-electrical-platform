@@ -108,7 +108,7 @@ function expand(
   target: string,
   pages: number,
   labels: ReadonlySet<string>,
-  shared: boolean,
+  shared?: 'source-observations.v2' | 'source-observations.v3',
 ) {
   const subject = g.s === null ? target : g.s;
   valid(
@@ -145,6 +145,7 @@ function expand(
                 .filter((a) => /\b(?:header|heading|unit|axis|legend)\b/iu.test(a.locator))
                 .map((a) => a.passage),
               local.map((a) => a.passage),
+              shared,
             )
           : undefined;
       const issue = reading?.issue ?? '';
@@ -210,7 +211,10 @@ function expand(
     });
   });
 }
-export function observationCodec(forms: ReturnType<typeof observationSchema>, shared = false) {
+export function observationCodec(
+  forms: ReturnType<typeof observationSchema>,
+  shared?: 'source-observations.v2' | 'source-observations.v3',
+) {
   const ajv = new Ajv2020({ strict: true });
   const first = ajv.compile(forms.original),
     follow = ajv.compile(forms.challenge);

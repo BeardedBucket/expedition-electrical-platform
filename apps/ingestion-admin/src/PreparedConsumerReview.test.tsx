@@ -339,6 +339,27 @@ it('keeps interpreter evidence distinct from independent context even before a s
   expect(f.prepareConsumerDraft).not.toHaveBeenCalled();
 });
 
+it('shows the unmodified source with its proposed meaning and unresolved question', () => {
+  const f = fixture();
+  f.job.prepared_consumer_review!.passage_audit = [
+    {
+      index: 0,
+      decision: 'held',
+      reason: 'interpretation_requires_clarification',
+      reading:
+        'Source language ja. Proposed interpretation (en-US) — Operating current. Which duty applies?',
+      changes: [],
+      provider: [{ text: '連続出力電流 19 A', locator: 'p2, r4' }],
+      local: [],
+    },
+  ];
+  render(<PreparedConsumerReview {...f} inspect />);
+  fireEvent.click(screen.getByText('Interpretation evidence and local checks'));
+  expect(screen.getByText('連続出力電流 19 A')).toHaveAttribute('translate', 'no');
+  expect(screen.getByText(/Which duty applies/)).toHaveAttribute('lang', 'en-US');
+  expect(f.prepareConsumerDraft).not.toHaveBeenCalled();
+});
+
 it('keeps a publisher hold inspectable and outside selectable proposals', () => {
   const f = fixture();
   const review = f.job.prepared_consumer_review!;

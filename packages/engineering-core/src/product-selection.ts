@@ -134,7 +134,12 @@ export const evaluateProductSelection = (
   if (currentRatingApplicability && snapshot.functional_engineering)
     snapshot.functional_engineering = {
       ...snapshot.functional_engineering,
-      context: currentFunctionalRatingContext(snapshot.functional_engineering.context),
+      context: currentFunctionalRatingContext(
+        snapshot.functional_engineering.context,
+        true,
+        snapshot.generation.input.requirements.operating_point ? true : undefined,
+        snapshot.corpus,
+      ),
     };
   if (snapshot.generation.input.requirements.operating_point && snapshot.functional_engineering)
     snapshot.functional_engineering.context.operating_point = 'electrical-operating-point.v1';

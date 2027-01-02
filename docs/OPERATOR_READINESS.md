@@ -211,3 +211,11 @@ Keep technical evidence issues recoverable. Explain a shared consequence before 
 ## Scoped interaction retests
 
 A held printed dependency must be visible before any source decision. Inspect the original and related sites in the built operator, including the clean image without overlays. Check the dependency again after reopening. Keep a missing note distinct from a confirmed limit. The offline comparison includes historical fidelity, current support, pending assertions, uncertainty locations, precision bounds and simulated capacity separately. Test access to those comparisons at desktop and narrow sizes. Prior acceptance does not grade these changes.
+
+## Consequential assessment after the supplied-request exercise
+
+The closed 25 judgments covering 49 fictional specifications remain accepted in their recorded scope. Do not repeat setup, navigation, tooltips or unchanged interactions. Apply [language-independent interpretation](ARCHITECTURE.md#language-independent-engineering-representation) and the [frozen register](ENGINEERING_MILESTONE_ROADMAP.md#frozen-pr-91-register) when assessing consequential changes.
+
+After automated, built and native rehearsal, brief the participant that the isolated examples contain original sources, a separate interpretation, limitations and saved decisions. Explain fictional effects, persistence, breaks and recovery before displaying one neutral goal at a time. Include the ability to leave an uncertain interpretation open. No timed local review, activation, paid tasks, real record changes or automatic consent. Use an observer and no walkthrough until independent judgment closes. Keep only the exercise running. Confirm state before resuming.
+
+Assess only new consequences such as distinguishing an original from a proposed explanation and deciding the scope of an additional statement outside a cited region. A forecast and a reservation need separate human assessment only when their controls change. Record the participant's expectation, first submitted action, observed effect, independent rationale or uncertainty, assistance and infrastructure incidents separately. Seal private evidence for owner assessment. A rehearsal cannot confer acceptance.

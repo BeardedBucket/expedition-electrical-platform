@@ -7,16 +7,22 @@ import {
 import {
   referencePolicy,
   countedPolicy,
-  countedExposure,
+  paddedExposure,
   longThreshold,
   researchMaximum,
   capability,
   capabilities,
-  maximumInput,
+  windowMaximum,
   fitsWindow,
-  researchCost,
+  meteredCost,
   type CacheCounts,
 } from './reference-policy.js';
+import {
+  benchmarkCapability,
+  benchmarkPolicy,
+  benchmarkMaximum,
+  localCountMaximum,
+} from './benchmark-policy.js';
 import { createHash } from 'node:crypto';
 import type { PilotGrant, ProviderPlan } from './interpretation-provider.js';
 
@@ -49,6 +55,9 @@ export function charge(r: Rates, input: number, output: number) {
   return amount;
 }
 export function exposure(plan: ProviderPlan) {
+  return quote(plan, false);
+}
+function quote(plan: ProviderPlan, simulation: boolean) {
   const { context, input_bound, output_limit, input_rate, output_rate, meter } = plan;
   const payload_sha256 = sha(plan.payload);
   if (
@@ -69,7 +78,11 @@ export function exposure(plan: ProviderPlan) {
       meter.input_tokens + meter.overhead_tokens !== input_bound)
   )
     throw Error('Unbound input meter');
-  const research = Object.hasOwn(capabilities, plan.model) ? capability(plan.model) : undefined;
+  const research = simulation
+    ? benchmarkCapability(plan.model)
+    : Object.hasOwn(capabilities, plan.model)
+      ? capability(plan.model)
+      : undefined;
   if (
     research &&
     (meter ||
@@ -80,7 +93,7 @@ export function exposure(plan: ProviderPlan) {
   )
     throw Error('Invalid research exposure');
   const input_limit = research
-    ? maximumInput(plan.model, output_limit)
+    ? windowMaximum(research, output_limit)
     : meter
       ? input_bound
       : context;
@@ -111,16 +124,20 @@ export function exposure(plan: ProviderPlan) {
 }
 type Quote = ReturnType<typeof exposure>;
 type Receipt = import('./reference-count.js').CountReceipt;
+type Profile = typeof referencePolicy | typeof benchmarkPolicy;
+const rates = (version: Profile, model: string) =>
+  version === benchmarkPolicy ? benchmarkCapability(model) : capability(model);
 // A permission covers the exact margin and tariff. A count by itself is
 // neither consent nor a provider-enforced generation ceiling.
 export function priceCount(receipt: Receipt, percent: number) {
-  const { model, output } = receipt.binding;
+  const { model, output, policy } = receipt.binding;
+  const caps = rates(policy, model);
   return {
     policy: countedPolicy,
     percent,
     receipt,
-    tariff: hash([referencePolicy, capability(model), longThreshold, 'implicit 30m']),
-    ...countedExposure(model, receipt.input, output, percent),
+    tariff: hash([policy, caps, longThreshold, 'implicit 30m']),
+    ...paddedExposure(caps, receipt.input, output, percent),
   };
 }
 function validCountedEntry(r: Reservation, time: number) {
@@ -146,7 +163,7 @@ function validCountedEntry(r: Reservation, time: number) {
     raw.object === 'response.input_tokens' &&
     raw.input_tokens === receipt.input &&
     b.model === r.research.model &&
-    b.policy === referencePolicy &&
+    b.policy === r.research.version &&
     b.output === r.output_limit &&
     b.generation_sha256 === r.payload_sha256 &&
     digest(b.count_sha256) &&
@@ -169,7 +186,7 @@ export type Reservation = Omit<Quote, 'basis'> & {
   basis: Quote['basis'] | 'provider_counted_risk';
   incremental?: true;
   research?: {
-    version: typeof referencePolicy;
+    version: Profile;
     model: string;
     count?: { digest: string; input: number };
     risk?: ReturnType<typeof priceCount>;
@@ -188,28 +205,59 @@ export type Reservation = Omit<Quote, 'basis'> & {
   attempt: 0;
 };
 export const month = (time: number) => new Date(time).toISOString().slice(0, 7);
+type Allowance = Pick<
+  PilotGrant,
+  | 'request_micro_usd'
+  | 'product_micro_usd'
+  | 'run_micro_usd'
+  | 'period_micro_usd'
+  | 'lifetime_micro_usd'
+  | 'credits_micro_usd'
+  | 'plan_sha256'
+  | 'run'
+  | 'permission_receipt_sha256'
+  | 'input_token_budget'
+  | 'expires_utc'
+  | 'project'
+>;
 export function makeReservation(
   plan: ProviderPlan,
   key: string,
   product: string,
-  g: Pick<
-    PilotGrant,
-    | 'request_micro_usd'
-    | 'product_micro_usd'
-    | 'run_micro_usd'
-    | 'period_micro_usd'
-    | 'lifetime_micro_usd'
-    | 'credits_micro_usd'
-    | 'plan_sha256'
-    | 'run'
-    | 'permission_receipt_sha256'
-    | 'input_token_budget'
-    | 'expires_utc'
-    | 'project'
-  >,
+  g: Allowance,
   now: number,
 ): Reservation {
-  const q = exposure(plan);
+  return reservation(exposure(plan), key, product, g, now);
+}
+// No persistence or channel. The ordinary and reference journals cannot
+// accept these entries, even when a model belongs to both populations.
+export function simulatedBenchmarkReservation(
+  plan: ProviderPlan,
+  key: string,
+  product: string,
+  g: Allowance,
+  now: number,
+  risk?: ReturnType<typeof priceCount>,
+): Reservation {
+  const base = reservation(quote(plan, true), key, product, g, now);
+  return {
+    ...base,
+    incremental: true,
+    ...(risk ? { basis: 'provider_counted_risk' as const, amount: risk.selected } : {}),
+    research: {
+      version: benchmarkPolicy,
+      model: plan.model,
+      ...(risk ? { risk, count: { digest: risk.receipt.digest, input: risk.receipt.input } } : {}),
+    },
+  };
+}
+function reservation(
+  q: Quote,
+  key: string,
+  product: string,
+  g: Allowance,
+  now: number,
+): Reservation {
   const period = month(now);
   const limits = {
     request: g.request_micro_usd ?? q.amount,
@@ -325,7 +373,12 @@ export function settledCharge(r: Reservation, u: Settlement) {
   if (r.research) {
     if (!u.cache || u.cache.extendedWrites !== 0)
       throw Error('Missing or unauthorized cache classes');
-    return researchCost(r.research.model, u.input_tokens, u.output_tokens, u.cache);
+    return meteredCost(
+      rates(r.research.version, r.research.model),
+      u.input_tokens,
+      u.output_tokens,
+      u.cache,
+    );
   }
   if (u.cache) throw Error('Unexpected pilot usage classes');
   return charge(r, u.input_tokens, u.output_tokens);
@@ -406,8 +459,13 @@ export class AccountingBook {
   private readonly accounts = new Map<string, Account>();
   private readonly receipts = new Map<string, string>();
   private lifetime: number;
-  constructor(private readonly study?: typeof referencePolicy) {
-    this.lifetime = study === referencePolicy ? researchMaximum : pilotMaximum;
+  constructor(private readonly study?: Profile) {
+    this.lifetime =
+      study === benchmarkPolicy
+        ? benchmarkMaximum
+        : study === referencePolicy
+          ? researchMaximum
+          : pilotMaximum;
   }
   private lastTime = 0;
   record(key: string) {
@@ -476,23 +534,30 @@ export class AccountingBook {
     if (event.kind === 'reserve') {
       const r = event.entry;
       check(r);
-      if (this.study === referencePolicy) {
-        if (!r.incremental || !r.research || r.research.version !== referencePolicy)
+      if (this.study) {
+        if (
+          !r.incremental ||
+          !r.research ||
+          r.research.version !== this.study ||
+          (this.study === benchmarkPolicy &&
+            (r.research.channel !== undefined ||
+              (r.research.count?.input ?? 0) > localCountMaximum))
+        )
           return 'budget';
-        const c = capability(r.research.model);
+        const c = rates(this.study, r.research.model);
         if (
           !fitsWindow(c, r.input_limit, r.output_limit) ||
           (r.research.count !== undefined &&
             (!digest(r.research.count.digest) ||
               !fitsWindow(c, r.research.count.input, r.output_limit))) ||
-          r.input_limit !== maximumInput(r.research.model, r.output_limit) ||
+          r.input_limit !== windowMaximum(c, r.output_limit) ||
           r.input_budget !== r.input_limit ||
           r.input_rate !== c.long[2] ||
           r.output_rate !== c.long[4] ||
           r.output_limit > c.maxOutput ||
-          r.limits.lifetime !== researchMaximum ||
-          r.limits.batch > researchMaximum ||
-          r.limits.product > researchMaximum
+          r.limits.lifetime !== this.lifetime ||
+          r.limits.batch > this.lifetime ||
+          r.limits.product > this.lifetime
         )
           return 'budget';
       } else if (r.research) return 'budget';
@@ -527,10 +592,7 @@ export class AccountingBook {
         if (prev.period === r.period) period += net;
         if (a.dispute || a.uncertain || (this.study && measure(a).hold > 0)) pending = true;
       }
-      const ceiling = Math.min(
-        this.study === referencePolicy ? researchMaximum : pilotMaximum,
-        limits.lifetime,
-      );
+      const ceiling = Math.min(this.lifetime, limits.lifetime);
       // Older entries have a cumulative credit allotment baked into the
       // signed policy. Never reinterpret that number as a fresh balance.
       if (
@@ -647,7 +709,11 @@ export class AccountingBook {
       }
       if (
         (r.research &&
-          !fitsWindow(capability(r.research.model), event.input_tokens, r.output_limit)) ||
+          !fitsWindow(
+            rates(r.research.version, r.research.model),
+            event.input_tokens,
+            r.output_limit,
+          )) ||
         event.input_tokens > Math.min(r.input_budget, r.input_limit) ||
         event.output_tokens > r.output_limit ||
         cost > r.amount

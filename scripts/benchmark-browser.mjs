@@ -77,8 +77,9 @@ try {
   // Match the isolated reference rehearsal's two-minute diagnostic ceiling.
   // Never start a second browser in response to a slow startup.
   const endpoint = join(profile, 'DevToolsActivePort');
-  for (let i = 0; i < 800 && !existsSync(endpoint) && edge.exitCode === null && !fault; i++)
-    await wait(150);
+  // Windows may hand the private profile to a child and exit the launcher.
+  // Only the profile-specific endpoint demonstrates readiness.
+  for (let i = 0; i < 800 && !existsSync(endpoint) && !fault; i++) await wait(150);
   assert(!fault && existsSync(endpoint), 'Missing isolated Edge debugging endpoint');
   const port = Number(read(endpoint).toString().split(/\r?\n/)[0]);
   assert(Number.isInteger(port) && port > 0 && port <= 65535);
@@ -178,6 +179,9 @@ try {
     '$0',
     'Shared included credits only',
     'No live counts',
+    'Simulated counts only',
+    'Without counts',
+    'Full output, incomplete replies',
     'Unknown',
     '31 challenges',
     '558 named',
@@ -262,6 +266,17 @@ try {
   const saved = save('browser.json', Buffer.from(JSON.stringify(report, null, 2)));
   console.log(JSON.stringify({ visited, tables, receipt: saved }));
 } finally {
+  // The isolated launcher PID can be gone while its browser is still running.
+  // Allow up to 1.5 s for local shutdown before launcher cleanup. This small
+  // grace period only bounds teardown, never participant access or startup.
+  // Ask that exact loopback test session to close before releasing its launcher.
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ id: -1, method: 'Browser.close' }));
+    await Promise.race([
+      new Promise((done) => socket.addEventListener('close', done, { once: true })),
+      wait(1500),
+    ]);
+  }
   socket?.close();
   edge.kill();
 }

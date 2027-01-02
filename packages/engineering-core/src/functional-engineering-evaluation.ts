@@ -6,9 +6,11 @@ import {
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { evaluateOperatingHeadroom } from './operating-headroom.js';
 import type { ComponentLibraryRecord } from './component-library.js';
+import type { WholeSystemEvaluationInput } from './engineering-passport-contracts.js';
 import { scopeFunctionalEvidence } from './functional-evidence-scope.js';
 import {
   evaluateFunctionalDiagnostic,
+  batteryDirectionForMode,
   declaredFunctionalRatingDuty,
   functionalMeasurementApplicabilityBasis,
   functionalDecisionBasis,
@@ -22,13 +24,34 @@ import {
 } from './engineering-functions.js';
 
 export type FunctionalDutyAdmission =
-  NonNullable<FunctionalEngineeringContext['duty_binding']> | boolean;
+  NonNullable<FunctionalEngineeringContext['duty_binding']> | 'independent-interfaces.v1' | boolean;
+
+/** Replay a complete recorded evaluation at the newest revision it actually
+ * used. Earlier independent-domain and duty rules never implied permission
+ * to reinterpret the battery point in an old recommendation or bridge. */
+export function recordedFunctionalAdmission(
+  inputs: readonly WholeSystemEvaluationInput[],
+): FunctionalDutyAdmission {
+  const contexts = inputs.map((input) => input.requirements.functional_engineering);
+  if (contexts.some((context) => context?.battery_point_basis || context?.solar_path_basis))
+    return true;
+  if (
+    inputs.some((input) => input.architecture.power_topology.published_domain_basis) ||
+    contexts.some((context) => context?.battery_interface_basis)
+  )
+    return 'independent-interfaces.v1';
+  const bases = contexts.map((context) => context?.duty_binding);
+  if (bases.includes('functional-rating-duty.v2')) return 'functional-rating-duty.v2';
+  return bases.includes('functional-rating-duty.v1') ? 'functional-rating-duty.v1' : false;
+}
 
 /** Keep the interpretation in the request for exact selector and Passport
  * reconstruction. Older stored functional inputs retain their existing shape. */
 export function currentFunctionalRatingContext(
   context: FunctionalEngineeringContext,
   currentRatingDuty: FunctionalDutyAdmission = true,
+  operatingPoint = context.operating_point !== undefined,
+  catalog: readonly ComponentLibraryRecord[] = [],
 ): FunctionalEngineeringContext {
   if (context.version !== 'functional-engineering.v2') return context;
   let rated: FunctionalEngineeringContext = !context.rating_applicability
@@ -81,7 +104,7 @@ export function currentFunctionalRatingContext(
   // The interface is selected by the operating role, independently of
   // whether a publication happens to provide a usable terminal envelope.
   if (
-    currentRatingDuty === true &&
+    (currentRatingDuty === true || currentRatingDuty === 'independent-interfaces.v1') &&
     // An explicit legacy power request selected the original combined
     // obligation contract. Do not upgrade its revision on reconstruction.
     context.decision_basis !== functionalDecisionBasis &&
@@ -89,6 +112,39 @@ export function currentFunctionalRatingContext(
     rated.uses.some((use) => use.mode === 'charging')
   )
     rated = { ...rated, battery_interface_basis: 'battery-interface-voltage.v1' };
+  // Changing the selector is material to replay. Leave a fully specified
+  // two-sided point on its original rule and compare both declared voltages.
+  // The evaluator, not the use name, proves there is one battery interface.
+  if (
+    currentRatingDuty === true &&
+    operatingPoint &&
+    !rated.battery_point_basis &&
+    rated.uses.some(
+      (use) =>
+        (use.input_voltage_v === undefined || use.output_voltage_v === undefined) &&
+        (batteryDirectionForMode(use.mode) === 'forward' ||
+          (batteryDirectionForMode(use.mode) === 'reverse' && use.direction === 'reverse')),
+    )
+  )
+    rated = {
+      ...rated,
+      operating_point: 'electrical-operating-point.v1',
+      battery_point_basis: 'active-battery-point.v1',
+    };
+  if (
+    currentRatingDuty === true &&
+    !rated.solar_path_basis &&
+    rated.decision_basis === referencePowerDecisionBasis &&
+    rated.arrays?.length &&
+    catalog.some(
+      (record) =>
+        record.engineering_profile?.source_specification?.power_paths?.length &&
+        record.engineering_profile.functional_model?.functions.some(
+          (fn) => fn.kind === 'charge_controller',
+        ),
+    )
+  )
+    rated = { ...rated, solar_path_basis: 'reviewed-solar-path.v1' };
   return !rated.nameplate_binding &&
     rated.uses.some((use) =>
       use.conditions.some(

@@ -1,3 +1,4 @@
+import type { ReadingDiagnostic } from './interpretation-contract.js';
 import { artifactDigest, deterministicSerialize } from './production-contracts.js';
 import { measurementFields, measurementScopes } from './observation-contract.js';
 import type {
@@ -17,15 +18,7 @@ import type { evidenceIndex } from './product-evidence.js';
 type Rating = ReturnType<typeof compileEngineeringEvidence>['ratings'][number];
 type Pending = ReturnType<typeof evidenceIndex>['pending_meanings'][number];
 type Line = InterpretationRequest['excerpts'][number];
-type Finding = {
-  index: number;
-  decision: 'existing' | 'offered' | 'held' | 'rejected';
-  reason: string;
-  provider: Line[];
-  local: Line[];
-  binding?: string;
-  changes: string[];
-};
+type Finding = ReadingDiagnostic<Line>;
 const closed = (o: unknown, keys: string[]): o is Record<string, unknown> =>
   !!o &&
   typeof o === 'object' &&
@@ -122,7 +115,9 @@ export function reconcileEvidencePacket(
   )
     throw Error('Invalid evidence packet');
   const version =
-    body.version === INTERPRETATION_CONTRACT ? INTERPRETATION_CONTRACT : 'interpretation.v2';
+    body.version === INTERPRETATION_CONTRACT || body.version === 'interpretation.v3'
+      ? body.version
+      : 'interpretation.v2';
   const contract = evidenceContract(input, digest, version);
   const legacy = body.version === 'interpretation.v1';
   if (!legacy && body.version !== version) throw Error('Unknown contract');

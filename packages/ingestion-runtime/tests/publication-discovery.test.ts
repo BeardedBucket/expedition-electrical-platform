@@ -37,6 +37,7 @@ const sample = {
   kind: 'assertion',
   citations: [{ location: 'page:1', quote: reading, region: '' }],
   visual: null,
+  interpretation: null,
 };
 async function fixture() {
   const { p, source } = await prepared();

@@ -463,6 +463,7 @@ export function installedProofRevision(
   // Callers use Map.values(). Revision selection and the fallback protection
   // rule must both see the complete record set.
   const snapshot = Array.from(records);
+  if (usesActiveInterfaceProof(input)) return 'installed-system-proof/1.44.0';
   if (usesIndependentInterfaces(input)) return 'installed-system-proof/1.43.0';
   if (input.requirements.functional_engineering?.decision_basis === referencePowerDecisionBasis)
     return 'installed-system-proof/1.42.0';
@@ -604,7 +605,7 @@ export function installedProofRuleData(
           ],
         }
       : terminalRules;
-  return usesIndependentInterfaces(input)
+  const interfaces = usesIndependentInterfaces(input)
     ? {
         ...inherited,
         version: '1.43.0',
@@ -614,6 +615,30 @@ export function installedProofRuleData(
         ],
       }
     : inherited;
+  return usesActiveInterfaceProof(input)
+    ? {
+        ...interfaces,
+        version: '1.44.0',
+        assumptions: [
+          ...('assumptions' in interfaces ? interfaces.assumptions : []),
+          ...(input.requirements.functional_engineering?.battery_point_basis
+            ? [
+                'One native battery with one bidirectional DC interface needs only the declared active-side voltage. Competing voltages remain adverse.',
+              ]
+            : []),
+          ...(input.requirements.functional_engineering?.solar_path_basis
+            ? [
+                'A separately sourced single solar input, battery output and selected path can establish a reference comparison independently of tracker ownership.',
+              ]
+            : []),
+        ],
+      }
+    : interfaces;
+}
+
+function usesActiveInterfaceProof(input: WholeSystemEvaluationInput) {
+  const functional = input.requirements.functional_engineering;
+  return !!(functional?.battery_point_basis || functional?.solar_path_basis);
 }
 
 function usesSourceAcRatingEnvironment(

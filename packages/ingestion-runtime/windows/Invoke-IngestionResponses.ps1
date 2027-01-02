@@ -130,7 +130,7 @@ function Confirm-AccountingTicket($ledger,$packet){
      $wire.service_tier -cne 'default' -or $wire.store -ne $false -or $wire.stream -ne $false -or
      $wire.input[0].content[1].detail -cne 'high' -or $wire.input[0].content[1].type -cne 'input_file' -or
      $wire.truncation -cne 'disabled' -or $wire.tools -or $wire.previous_response_id -or $wire.conversation -or
-     $wire.text.format.name -cne 'publication_observations_v2' -or $wire.text.format.strict -ne $true -or
+     $wire.text.format.name -cne 'publication_observations_v3' -or $wire.text.format.strict -ne $true -or
      $wire.max_output_tokens -isnot [long] -or $wire.max_output_tokens -lt 1 -or $wire.max_output_tokens -gt 128000 -or
      [Text.Encoding]::UTF8.GetByteCount($packet.payload) -gt 33554432){return $false}
    if ($wire.model -ceq 'gpt-6.2-sol'){
@@ -140,7 +140,7 @@ function Confirm-AccountingTicket($ledger,$packet){
      $change=$wire.input[-2]
      if ($wire.model -cne 'gpt-6.3-astra' -or $wire.input.Count -lt 5 -or
        $wire.input[-3].phase -cne 'final_answer' -or $change.type -cne 'configuration_update' -or
-       $change.text.format.name -cne 'publication_observations_v2' -or $change.reasoning.effort -cne 'xhigh' -or $change.text.format.strict -ne $true -or
+       $change.text.format.name -cne 'publication_observations_v3' -or $change.reasoning.effort -cne 'xhigh' -or $change.text.format.strict -ne $true -or
        $wire.input[-1].role -cne 'user'){return $false}
    }
  }
@@ -193,10 +193,10 @@ function Invoke-IngestionWorker {
  if ($document) {
    if ($wire.model -cne 'gpt-5.4-nano-2026-03-17' -or $wire.service_tier -cne 'default' -or
        $wire.stream -ne $false -or $wire.truncation -cne 'disabled' -or
-       $wire.text.format.name -cne 'publication_inventory_v2' -or $wire.text.format.strict -ne $true -or
+       $wire.text.format.name -cne 'publication_inventory_v3' -or $wire.text.format.strict -ne $true -or
        $wire.max_output_tokens -lt 4096 -or $wire.max_output_tokens -gt 49152 -or
        [Text.Encoding]::UTF8.GetByteCount($packet.payload) -gt 33554432) {return 'unsupported'}
- } elseif ($wire.text.format.name -cne 'source_nominations_v2' -or $wire.text.format.strict -ne $true -or
+ } elseif ($wire.text.format.name -cne 'source_nominations_v3' -or $wire.text.format.strict -ne $true -or
           $wire.model -cne 'gpt-5.4-mini-2026-03-17' -or $wire.max_output_tokens -gt 2048 -or $wire.max_output_tokens -lt 1) {return 'unsupported'}
  # Bind this one use to an existing durable backend reservation. A direct
  # invocation, replay or stale worker cannot decrypt just by supplying a body.

@@ -3685,6 +3685,137 @@ it('requires a specific single-circuit DC declaration before projecting contact 
   expect(single.conductive_relationships?.[0]?.constraints).toBeUndefined();
 });
 
+it('joins distinct function, group and path witnesses without assuming tracker permission [solar-path]', ({
+  task,
+}) => {
+  const rows: Observation[] = [];
+  const run = (trial: string) => {
+    const f = pvFixture(2, trial === 'parallel' ? 2 : 1);
+    const controller = record(
+      'mppt',
+      [
+        fact('functional_terminal_role', 'charge_controller.input', 'text', {
+          basis: 'descriptive',
+          disposition: 'retained_source_fact',
+        }),
+        fact('functional_terminal_role', 'charge_controller.battery', 'text', {
+          basis: 'descriptive',
+          direction: 'output',
+          disposition: 'retained_source_fact',
+        }),
+        fact('internal_power_direction', 'Solar inlet feeds charge outlet', 'text', {
+          basis: 'descriptive',
+          mode: 'charging',
+          direction: 'none',
+          electrical_domain: 'none',
+          disposition: 'retained_source_fact',
+          conditions:
+            trial === 'condition'
+              ? [{ key: 'optional_hardware', unit: 'boolean', value: true }]
+              : [],
+          unresolved_conditions:
+            trial === 'unproven' ? ['Applicable optional hardware unknown'] : [],
+        }),
+        fact('max_input_voc', 60, 'V', { basis: 'absolute', mode: 'pv_input' }),
+        fact('max_input_isc', 8, 'A', { basis: 'absolute', mode: 'pv_input' }),
+      ],
+      'reviewed-source-assertions.v1',
+      [
+        {
+          id: 'array-group',
+          label: 'Solar inlet',
+          direction: 'input',
+          domain: 'dc',
+          source_fact_ids: ['fixture.mppt.functional_terminal_role.0'],
+        },
+        {
+          id: 'bank-group',
+          label: 'Charge outlet',
+          direction: 'output',
+          domain: 'dc',
+          source_fact_ids: ['fixture.mppt.functional_terminal_role.1'],
+        },
+      ],
+    );
+    if (trial !== 'lost')
+      controller.engineering_profile!.source_specification!.power_paths = [
+        {
+          id: 'flow',
+          from_port: 'array-group',
+          to_port: 'bank-group',
+          source_fact_ids: ['fixture.mppt.internal_power_direction.2'],
+        },
+      ];
+    f.catalog[1] = controller;
+    const path = controller.power_paths![0]!;
+    Object.assign(f.context.uses[0]!, {
+      power_path_id: path.id,
+      mode: 'charging',
+      direction: 'forward',
+      output_power_w: 160,
+      efficiency_assumption: {
+        fraction: 0.8,
+        rationale: 'Fictional comparison at the reference point',
+      },
+    });
+    const a = f.context.arrays![0]!;
+    for (const string of a.strings)
+      string.terminal_id = trial === 'wrong' ? path.to_port : path.from_port;
+    if (trial === 'exceeded') a.current_upper_factors!.isc = 2;
+    if (trial === 'factor') delete a.current_upper_factors;
+    const context = currentFunctionalRatingContext(
+      f.context,
+      true,
+      undefined,
+      trial === 'legacy' ? [] : f.catalog,
+    );
+    const result = evaluateFunctionalEngineering(context, f.instances, f.catalog);
+    const read = (id: string, suffix: string) => {
+      const check = result.checks.find((c) => c.id === 'array.' + suffix)!;
+      rows.push({
+        scenario: 'path',
+        id,
+        result: check.truth,
+        evidence: [check.id, check.reason, ...check.fact_ids],
+      });
+      return check;
+    };
+    if (trial === 'reference') {
+      const amperes = read('whole', 'whole_input_isc');
+      expect(amperes.inputs).toMatchObject({ upperIsc: 6, source_limit: 8 });
+      read('unassigned', 'tracker.grouping');
+      const watts = read('reference', 'regulated_power_balance');
+      expect(watts.inputs).toMatchObject({
+        required_input_power_w: 200,
+        nominal_reference_array_power_w: 200,
+      });
+      for (const check of [amperes, watts])
+        expect(check.fact_ids).toEqual(
+          expect.arrayContaining([
+            'fixture.mppt.supported_function',
+            'fixture.mppt.functional_terminal_role.0',
+            'fixture.mppt.functional_terminal_role.1',
+            'fixture.mppt.internal_power_direction.2',
+          ]),
+        );
+    } else if (trial === 'factor') {
+      read('factor', 'whole_input_isc');
+      read('powerUnaffected', 'regulated_power_balance');
+    } else
+      read(
+        trial,
+        ['parallel', 'exceeded'].includes(trial) ? 'whole_input_isc' : 'regulated_power_balance',
+      );
+    return result;
+  };
+  const original = run('reference');
+  for (const trial of ['legacy', 'exceeded', 'lost', 'wrong', 'condition', 'parallel', 'factor'])
+    run(trial);
+  expect(() => run('unproven')).toThrow('Unproven source power path');
+  expect(run('restored')).toEqual(original);
+  recordProof(task, 'solar-path', rows);
+});
+
 it('compares single solar path watts independently of tracker permission [reference]', ({
   task,
 }) => {

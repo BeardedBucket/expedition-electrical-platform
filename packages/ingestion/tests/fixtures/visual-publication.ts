@@ -8,7 +8,7 @@ import type { DiscoveryFinding, VisualRegion, VisualProposal } from '../../src/i
 // No text layer, image metadata, file name, legend alt text or hidden OCR.
 export function artwork(
   page: number,
-  options: { direct: boolean; cap: boolean } = { direct: false, cap: false },
+  options: { direct: boolean; cap: boolean; extra?: string } = { direct: false, cap: false },
 ) {
   registerPrintFace();
   const canvas = createCanvas(1200, 900),
@@ -99,6 +99,7 @@ export function artwork(
         : 'Do not use the 48 V example for CONT-413.',
     );
     label(56, 562, 'Temporary 60 V option withdrawn for this edition.');
+    if (options.extra) label(56, 814, options.extra, 'black', 34);
     label(56, 682, 'A connection illustration is not an as-fitted record.', '#214566', 32);
   }
   const rgba = g.getImageData(0, 0, 1200, 900).data;

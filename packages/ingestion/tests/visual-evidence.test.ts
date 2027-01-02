@@ -6,6 +6,7 @@ import {
   type Observation,
 } from '../../../scripts/architecture-proof.js';
 import { beforeAll, it, expect } from 'vitest';
+import { restrictionFailure } from '../src/rendered-dependencies.js';
 import { artwork, visualManual, visualNominations } from './fixtures/visual-publication.js';
 import {
   artifactDigest,
@@ -236,6 +237,10 @@ it('withholds a late conflict and invalidates consent for a changed nomination',
   const matches = (event: VisualEvent, proof = checked.support!) =>
     matchesRenderedSupport(items[0]!, event, proof);
   expect(matches(legacy)).toBe(true);
+  const earlier = { ...checked, support: { ...checked.support!, version: 'rendered.v2' as const } };
+  expect(matches(earlier)).toBe(true);
+  expect(matches(earlier, { ...checked.support!, state: 'unresolved' })).toBe(false);
+  expect(matches({ ...earlier, support: { ...earlier.support, observations } })).toBe(false);
   expect(matches({ ...legacy, inspected: ['changed'] })).toBe(false);
   expect(matches(legacy, { ...checked.support!, state: 'unresolved' })).toBe(false);
   expect(matches(legacy, { ...checked.support!, binding: 'changed' })).toBe(false);
@@ -464,3 +469,82 @@ it('reconstructs all linked premises instead of voting on region labels [depende
   ).toThrow();
   recordProof(task, 'dependency', rows);
 }, 30000);
+
+it('accounts for additional scope outside a selected positive note [context]', async ({ task }) => {
+  const rows: Observation[] = [];
+  const extras = {
+    affirmed: '48 V CONT-412 rating is valid.',
+    dispute: '48 V CONT-412 rating is not valid.',
+    withdrawn: '48 V CONT-412 nameplate is void.',
+    novel: 'CONT-412 48 V operation sous reserve.',
+    adjacent: '48 V CONT-413 rating is not valid.',
+    mixed: 'CONT-413 and CONT-412 ratings suspended.',
+    tail: '48 V CONT-412 rating is valid. See page 8.',
+    implicit: '48 V rating superseded.',
+    unrelated: 'CONT-412 signal wiring J2 and J3',
+    restored: '',
+  };
+  for (const [id, extra] of Object.entries(extras)) {
+    const source = controllerLayoutPdf('equal-outputs', {
+      raster: [2, 3, 4].map((n) => ({
+        stream: artwork(n, { direct: true, cap: false, extra }),
+        rotate: 0,
+      })),
+    });
+    const prep = await prepare(0, source);
+    const sourceId = expectedPublications(prep)[0]!.binding.source;
+    const f = visualNominations(sourceId)[0]!;
+    f.literal = '960';
+    const item = testView([f], prep, sourceId).items[0]!;
+    expect(item.problem).toBeUndefined();
+    const support = await corroborateTable(prep, item);
+    if (extra)
+      expect(
+        support!.observations.some(
+          (s) => s.includes('/4 page context ') && s.split('|').length >= 7,
+        ),
+      ).toBe(true);
+    rows.push({
+      scenario: 'account',
+      id,
+      result: support!.state,
+      evidence: [
+        support!.binding,
+        support!.observations.find((x) => x.includes('/4 page context '))!,
+        support!.reason,
+      ],
+    });
+  }
+  expect(() => verifyObservations('context', rows.slice(1))).toThrow(/missing/);
+  expect(() =>
+    verifyObservations(
+      'context',
+      rows.map((r) => ({ ...r, result: 'supported' })),
+    ),
+  ).toThrow(/wrong result/);
+  recordProof(task, 'context', rows);
+}, 30000);
+
+it('bounds owner, quantity and condition on an independently arranged charger note', () => {
+  const read = (extra: string, positive: string) => {
+    const location = { capture: cap, page: 7, role: 'restriction' as const };
+    return restrictionFailure({
+      model: 'XA-980',
+      quantity: 'rated_charge_current',
+      nominal: undefined,
+      primary: { capture: cap, page: 1, role: 'value' },
+      pages: new Map([
+        [cap + '/1', ['Apply conditions on page 7', 'Rated charge current 19 A']],
+        [cap + '/7', ['XA-980 Notes', positive, extra]],
+      ]),
+      notes: [{ location, lines: [positive] }],
+    });
+  };
+  const note = 'XA-980 retains its printed charge current.';
+  expect(read('Page layout 3', note)).toBeUndefined();
+  expect(read('XA-980 output power 140 W', note)).toBeUndefined();
+  expect(read('XA-980 shift operation', note)).toContain('printed line 3');
+  expect(read('No exception', note + ' On test only.')).toContain('selected note');
+  expect(read('Current deferred to annex', note)).toMatch(/rated charging current/);
+  expect(read('Supplement', note.replace('980', '981'))).toContain('selected note');
+});

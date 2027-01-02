@@ -398,10 +398,25 @@ function available(
     const owners = interfaces.filter(
       (s) => s.capture_digest === captureDigest && s.document_digest === docDigest,
     );
+    // A separately cited proposed function may enable a scoped comparison.
+    // Never displace a local owner, borrow another row's function or turn
+    // an interpreted role into a terminal declaration.
+    const interpreted = candidates.flatMap((row) =>
+      row.function_scope ? [row.function_scope] : [],
+    );
+    const proposed =
+      !owners.length &&
+      interpreted.length &&
+      new Set(interpreted.map((s) => artifactDigest(s))).size === 1
+        ? interpreted[0]
+        : undefined;
+    if (proposed) owners.push(proposed);
     const choices = modern
       ? owners.map((scope) => ({
           scope,
           rows: candidates.filter((row) => {
+            if (proposed && !row.function_scope) return false;
+            if (row.function_scope && row.function_scope.role !== scope.role) return false;
             const relevant = owners.filter((o) => owns(o, row, owners.length));
             return (
               relevant.length === 1 &&
@@ -710,16 +725,20 @@ export function composePreparedConsumerDraft(
     !p.bridge.candidate &&
     !(inspectPending && group.publication_pending) &&
     !group.source_only &&
-    !rows.every(
-      (x) =>
-        x.declaration ||
-        [
-          'shared_charging_current',
-          'pv_shared_reference',
-          'pv_toleranced_power',
-          'shared_model_cell',
-        ].includes(x.meaning.review ?? ''),
-    )
+    // Unselected siblings cannot establish or invalidate this bound scope.
+    // Preserve the terminal-only guard when no declaration is selected.
+    !rows
+      .filter((x) => !request.rating_ids.length || request.rating_ids.includes(x.id))
+      .every(
+        (x) =>
+          x.declaration ||
+          [
+            'shared_charging_current',
+            'pv_shared_reference',
+            'pv_toleranced_power',
+            'shared_model_cell',
+          ].includes(x.meaning.review ?? ''),
+      )
   )
     throw Error('No bound provisional evidence');
   const ports = scope.ports.filter((x) => request.port_ids.includes(x.id));

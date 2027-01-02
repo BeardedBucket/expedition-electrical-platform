@@ -133,17 +133,26 @@ export function preparePublication(
   document?: DocumentExtractionArtifact,
   form: Representation = 'native',
   cuts: readonly number[] = [],
-  revision: 'publication-reader.v1' | 'source-observations.v2' = 'source-observations.v2',
+  revision:
+    | 'publication-reader.v1'
+    | 'source-observations.v2'
+    | 'source-observations.v3' = 'source-observations.v3',
 ) {
   if ('sha256:' + createHash('sha256').update(bytes).digest('hex') !== capture.content_digest)
     throw Error('Publication changed');
   const plan = publicationRequest(intake, capture, document, form, cuts);
-  if (revision !== 'publication-reader.v1' && revision !== observationVersion)
+  if (
+    revision !== 'publication-reader.v1' &&
+    revision !== 'source-observations.v2' &&
+    revision !== observationVersion
+  )
     throw Error('Unknown publication task');
-  const active = revision === observationVersion;
-  const instructions = active ? observationInstructions('publication') : readerInstructions;
+  const active = revision !== 'publication-reader.v1';
+  const instructions = active
+    ? observationInstructions('publication', revision)
+    : readerInstructions;
   const contract = active
-    ? { version: observationVersion, schema: observationForm('publication') }
+    ? { version: revision, schema: observationForm('publication', undefined, revision) }
     : readerContract;
   // The same source-section ID may participate in multiple experiments.
   // Bind the prompt independently of that ID and of provider generation.

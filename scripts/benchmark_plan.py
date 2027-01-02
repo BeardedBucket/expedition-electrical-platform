@@ -17,7 +17,7 @@ from recovery import digest, encode, require
 from reference_regions import display_image, raster
 
 HERE = Path(__file__).resolve().parent
-VERSION = 'offline-publication-plan.v2'
+VERSION = 'offline-publication-plan.v3'
 MODELS = ('gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.3-astra')
 PROMPT = observer_instructions('benchmark')
 SHAPE = observer_schema()
@@ -67,7 +67,13 @@ def budget(payload):
     # A local computation through the same economic functions as the
     # platform, using a fresh synthetic balance and no ledger directory.
     result = subprocess.run(['node', str(HERE/'benchmark-budget.mjs')], input=encode(payload),
-                            capture_output=True, check=True)
+                            capture_output=True)
+    if result.returncode:
+        # A malformed body may be present in the exception. Report only
+        # the stack location and keep document bytes out of diagnostics.
+        where = next((s.strip() for s in result.stderr.decode('utf8','replace').splitlines()
+                      if s.lstrip().startswith('at ') and 'benchmark-budget.mjs:' in s), 'unknown location')
+        raise ValueError('Offline budget failed '+where)
     return parse(result.stdout)
 
 
@@ -123,6 +129,15 @@ ASSUMPTIONS = {
               'A comparison at another tariff is not a quote, bound or model capability declaration.',
     'billing': 'All costs in integer micro-USD, rounded upward at the individual request. '
                'The entire context is never treated as the independent maximum input.',
+    'simulation': 'Only in the intercepted runs, substitute the indicated demand curve for the unknown '
+                  'provider observation. Assume a separately authorized free count, accepted 10% risk '
+                  'and $10 exclusive included funding. None of those permissions exists. Bind both bodies.',
+    'admission': 'Reserve the full output cap and all padded input as 30-minute writes. '
+                 'A count is an observation and can differ from generation even inside padding. '
+                 'The strict no-count comparison uses context less requested output for Luna and Terra '
+                 'and the separate input maximum for Sol and Astra. Pricing changes above 272,000.',
+    'recovery': 'Stop on uncertain settlement. Resume only with the matching receipt and fresh eligibility. '
+                'An incomplete or failed response with usage still costs money. Never retry automatically.',
 }
 
 
@@ -149,14 +164,22 @@ def propose(assets, metrics, snapshot):
     # Compare unpriced arms against each available schedule independently.
     # No one of these comparators enters the admission calculation.
     scenarios = [p for p in rates.values() if p]
-    result = budget(dict(mode='exercise', tasks=tasks, scenarios=scenarios))
-    stress = budget(dict(mode='exercise', tasks=[dict(t, input=t['double_image_input']) for t in tasks],
-                         scenarios=scenarios))
-    for task, estimate, higher in zip(tasks, result['tasks'], stress['tasks'], strict=True):
-        require(task['key'] == estimate['key'] == higher['key'], 'Planning task drift')
-        task.update(estimate, stress=higher['priced'])
+    result = budget(dict(mode='exercise', tasks=tasks, scenarios=scenarios, version=VERSION,
+                         requests={key:body.decode() for key,body in requests.items()}))
+    counts = result['counts']
+    require(requests.keys()==counts.keys(), 'Incomplete count projections')
+    for task, estimate in zip(tasks, result['tasks'], strict=True):
+        key = task['key']
+        binding = estimate['count_binding']
+        body = counts[key].encode()
+        require(key == estimate['key'] == binding['generation_sha256']
+                and binding['count_sha256']==digest(body) and binding['bytes']==len(body)
+                and parse(body)=={k:v for k,v in parse(requests[key]).items() if k not in binding['omitted']},
+                'Count or generation drift')
+        task.update(estimate)
     return requests, dict(proposal='inactive', funding='included credits only', new_authority=0, retries=0,
         assumptions=ASSUMPTIONS, prices=snapshot, tasks=tasks, admission=result['sequence'],
+        variations=result['variations'], safeguards=result['safeguards'], count_bodies=counts,
         summary=totals(tasks), workload=workload(tasks))
 
 

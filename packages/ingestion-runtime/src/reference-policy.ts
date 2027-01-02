@@ -45,7 +45,9 @@ export function fitsWindow(limits: TokenWindow, input: number, output: number) {
   );
 }
 export function maximumInput(model: string, output: number) {
-  const limits = capability(model);
+  return windowMaximum(capability(model), output);
+}
+export function windowMaximum(limits: TokenWindow, output: number) {
   const max = Math.min(limits.maxInput, limits.context - output);
   if (!fitsWindow(limits, max, output)) throw Error('Unsupported research allowance');
   return max;
@@ -64,14 +66,22 @@ export function countedExposure(
   output: number,
   percent = defaultPaddingPercent,
 ) {
-  const c = capability(model);
+  return paddedExposure(capability(model), input, output, percent);
+}
+type TokenRates = { standard: readonly number[]; long: readonly number[] };
+export function paddedExposure(
+  c: TokenWindow & TokenRates,
+  input: number,
+  output: number,
+  percent: number,
+) {
   if (!fitsWindow(c, input, output)) throw Error('Invalid count window');
-  const maximum = maximumInput(model, output);
+  const maximum = windowMaximum(c, output);
   // Integer ceiling first. Cap only at the independent physical model limit.
   const padded = BigInt(input) * (100n + BigInt(padding(percent)));
   const tokens = Math.min(maximum, Number((padded + 99n) / 100n));
   const writes = (n: number) =>
-    researchCost(model, n, output, { reads: 0, shortWrites: n, extendedWrites: 0 });
+    meteredCost(c, n, output, { reads: 0, shortWrites: n, extendedWrites: 0 });
   return {
     tokens,
     maximum,
@@ -85,7 +95,9 @@ export function countedExposure(
 export type CacheCounts = { reads: number; shortWrites: number; extendedWrites: number };
 export const uncached = { reads: 0, shortWrites: 0, extendedWrites: 0 };
 export function researchCost(model: string, input: number, output: number, cache: CacheCounts) {
-  const caps = capability(model);
+  return meteredCost(capability(model), input, output, cache);
+}
+export function meteredCost(caps: TokenRates, input: number, output: number, cache: CacheCounts) {
   const { reads, shortWrites, extendedWrites } = cache;
   const tokens = [
     input - reads - shortWrites - extendedWrites,

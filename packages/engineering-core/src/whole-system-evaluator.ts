@@ -52,7 +52,12 @@ export function currentPublishedRatingInput(
 ) {
   const functional = input.requirements.functional_engineering;
   const current = functional
-    ? currentFunctionalRatingContext(functional, currentRatingDuty)
+    ? currentFunctionalRatingContext(
+        functional,
+        currentRatingDuty,
+        input.requirements.operating_point ? true : undefined,
+        catalog,
+      )
     : undefined;
   const rated =
     functional && current !== functional
@@ -114,7 +119,7 @@ export function currentDomainEvidenceInput(
   const power = installed.architecture.power_topology;
   const separate =
     currentTerminalRatings &&
-    currentRatingDuty === true &&
+    (currentRatingDuty === true || currentRatingDuty === 'independent-interfaces.v1') &&
     !power.published_domain_basis &&
     power.edges.some(
       (edge) =>

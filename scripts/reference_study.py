@@ -100,6 +100,7 @@ def protocol():
              HERE.parent/'apps/ingestion-admin/server/ingestion-research.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-coordinator.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-policy.ts',
+             HERE.parent/'packages/ingestion-runtime/src/benchmark-policy.ts',
              HERE.parent/'packages/ingestion-runtime/src/reference-count.ts',
              HERE.parent/'packages/ingestion-runtime/src/incremental-budget.ts',
              HERE.parent/'packages/ingestion-runtime/src/workload-control.ts',

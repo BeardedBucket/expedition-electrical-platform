@@ -78,7 +78,7 @@ async function installation(repository: string, interception?: Interception) {
     repository,
     root,
     terms: {
-      inventory: 'observations.v2',
+      inventory: 'observations.v3',
       mode,
       project: spec.project,
       expires: spec.expires,

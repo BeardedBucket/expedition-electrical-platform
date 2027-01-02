@@ -36,7 +36,7 @@ import { uniqueResponse, type ProviderPlan } from './interpretation-provider.js'
 const legacyLimits = { batch: 613824, product: 306912, request: 306912, lifetime: 1000000 };
 export const researchModel = 'gpt-5.4-nano-2026-03-17';
 export type Terms = {
-  inventory?: 'compact.v1' | 'observations.v1' | 'observations.v2';
+  inventory?: 'compact.v1' | 'observations.v1' | 'observations.v2' | 'observations.v3';
   project: string;
   expires: string;
   pin: string;
@@ -126,9 +126,11 @@ const schema = {
 };
 const observations = observationSchema(report, absenceList, challengeChecks);
 const construct = observationCodec(observations);
-const activeName = 'publication_observations_v2';
+const previousName = 'publication_observations_v2';
+const activeName = 'publication_observations_v3';
 const shared = { original: observationForm('original'), challenge: observationForm('challenge') };
-const constructShared = observationCodec(shared, true);
+const constructShared = observationCodec(shared, 'source-observations.v3');
+const constructPrevious = observationCodec(shared, 'source-observations.v2');
 const compact = compactSchema(report, absenceList, challengeChecks);
 const unpack = compactCodec(compact);
 const ajv = new Ajv2020({ strict: true });
@@ -179,7 +181,8 @@ export function referenceWire(
   const item = source.items[key],
     challenge = side === 'C';
   const current = model !== researchModel;
-  const active = inventory === 'observations.v2';
+  const previous = inventory === 'observations.v2';
+  const active = inventory === 'observations.v3' || previous;
   const observed = inventory === 'observations.v1' || active;
   const budget = (follow: boolean) =>
     observed ? capacity(item.pages, item.layout, follow) : sizing(item.pages, follow, packed);
@@ -223,7 +226,9 @@ export function referenceWire(
   const format = (f: unknown) => ({
     type: 'json_schema',
     name: active
-      ? activeName
+      ? previous
+        ? previousName
+        : activeName
       : observed
         ? observationName
         : packed
@@ -299,7 +304,7 @@ export function referenceWire(
         }
       : { reasoning: { effort: 'none' } }),
     instructions: active
-      ? observationInstructions('research')
+      ? observationInstructions('research', previous ? 'source-observations.v2' : undefined)
       : observed
         ? source.instructions + observationGuide
         : instructions(source.instructions) + (packed ? compactGuide : ''),
@@ -309,7 +314,9 @@ export function referenceWire(
       format: {
         type: 'json_schema',
         name: active
-          ? activeName
+          ? previous
+            ? previousName
+            : activeName
           : observed
             ? observationName
             : packed
@@ -434,7 +441,9 @@ export function referenceSchedule(source: Materials, t: Terms) {
         effort: terms.models.efforts?.[side] ?? 'none',
         count: current && side !== 'C' ? countProjection(plan).binding : null,
         allowance:
-          terms.inventory === 'observations.v1' || terms.inventory === 'observations.v2'
+          terms.inventory === 'observations.v1' ||
+          terms.inventory === 'observations.v2' ||
+          terms.inventory === 'observations.v3'
             ? capacity(item.pages, item.layout, side === 'C')
             : current
               ? sizing(item.pages, side === 'C', !!terms.inventory)
@@ -459,15 +468,17 @@ export function referenceSchedule(source: Materials, t: Terms) {
   const scope = {
     advisoryPercent: threshold(terms.advisoryPercent ?? defaultAdvisory),
     version:
-      terms.inventory === 'observations.v2'
-        ? 'reference.responses.v10'
-        : terms.inventory === 'observations.v1'
-          ? 'reference.responses.v9'
-          : terms.inventory
-            ? 'reference.responses.v8'
-            : current
-              ? 'reference.responses.v7'
-              : 'reference.simulation.v3',
+      terms.inventory === 'observations.v3'
+        ? 'reference.responses.v11'
+        : terms.inventory === 'observations.v2'
+          ? 'reference.responses.v10'
+          : terms.inventory === 'observations.v1'
+            ? 'reference.responses.v9'
+            : terms.inventory
+              ? 'reference.responses.v8'
+              : current
+                ? 'reference.responses.v7'
+                : 'reference.simulation.v3',
     tariff: current
       ? { version: referencePolicy, capabilities, threshold: longThreshold, cache: 'implicit 30m' }
       : null,
@@ -619,14 +630,16 @@ export function readStudyOutput(raw: string, pages: number, side: Side, wire?: P
     throw Error('Untrusted output');
   const messageBody = uniqueResponse(part.text);
   const request = wire ? uniqueResponse(wire.payload) : null;
-  const active = request?.text.format.name === activeName;
+  const previous = request?.text.format.name === previousName;
+  const active = request?.text.format.name === activeName || previous;
   const observed = active || request?.text.format.name === observationName;
   if (
     active &&
-    (request.instructions !== observationInstructions('research') ||
+    (request.instructions !==
+      observationInstructions('research', previous ? 'source-observations.v2' : undefined) ||
       hash(request.text.format.schema) !== hash(shared.original) ||
       (side === 'C' &&
-        (request.input.at(-2)?.text?.format?.name !== activeName ||
+        (request.input.at(-2)?.text?.format?.name !== request.text.format.name ||
           hash(request.input.at(-2).text.format.schema) !== hash(shared.challenge))))
   )
     throw Error('Changed observation protocol');
@@ -640,7 +653,7 @@ export function readStudyOutput(raw: string, pages: number, side: Side, wire?: P
   )
     throw Error('Changed observation turn');
   const parsed = observed
-    ? (active ? constructShared : construct)(
+    ? (previous ? constructPrevious : active ? constructShared : construct)(
         messageBody,
         uniqueResponse(request.input[0].content[0].text).model,
         pages,

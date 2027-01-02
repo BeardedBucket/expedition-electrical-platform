@@ -8,6 +8,7 @@ import { pvEnvelopeInputVersion } from './engineering-envelope.js';
 import type { PvInstallation } from './engineering-envelope.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import { evaluateInstalledSystem } from './whole-system-evaluator.js';
+import { recordedFunctionalAdmission } from './functional-engineering-evaluation.js';
 
 export interface InstalledPvScenario {
   version: 'installed-pv-scenario.v2' | 'installed-pv-scenario.v3';
@@ -281,10 +282,7 @@ export function replayInstalledPv(
       evaluationContext,
       raw.passport.input.architecture.power_topology.terminal_rating_basis !== undefined ||
         raw.passport.input.architecture.power_topology.published_domain_basis !== undefined,
-      raw.passport.input.requirements.functional_engineering?.battery_interface_basis ||
-        raw.passport.input.architecture.power_topology.published_domain_basis
-        ? true
-        : (raw.passport.input.requirements.functional_engineering?.duty_binding ?? false),
+      recordedFunctionalAdmission([raw.passport.input]),
     );
   if (serializePassportValue(raw) !== serializePassportValue(replayed))
     throw new Error('Installed PV exact replay mismatch');

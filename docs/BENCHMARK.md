@@ -84,7 +84,7 @@ The distinct overprint asset remains a mandatory installed safety test outside
 the comparison. The application checks its identity and exclusion. The
 installed engineering proofs must independently establish the outcome.
 
-Use `sources.json` for original-to-current provenance, `requests/` and
+Use `sources.json` for original-to-current provenance, `counts/`, `requests/` and
 `replies/` for exact bytes, `paired.json` for the four reconstructed arms
 and six pairings across each document, `challenges.json` for all 31 exported
 vectors and `citations.json` for alternate and unsupported sites. The
@@ -133,7 +133,7 @@ authority outside this rehearsal.
 
 ## Calibration and the observation contract
 
-Plan v2 builds each request from the shared observation instructions and
+Plan v3 builds each request from the shared observation instructions and
 strict schema. Its only user input is a neutral, complete PDF. Reopen every
 saved reply using the contract before deriving a comparison view. Keep
 the raw reply, expanded contexts, quoted passages, typed fields, unresolved
@@ -148,6 +148,23 @@ blank supporting region, normalized diagram reading or unsupported literal
 can prevent a grounded match even with perfect legacy replay. Inspect those
 cases in `paired.json`. Text centered inside a region can corroborate a
 transcription. The visual source remains authoritative.
+
+Calibration v2 reopens the positioned survey for every quoted support.
+An internally consistent quotation missing from that region stays pending.
+The audit in each arm's `pending_audit` includes page and region, source and
+render fingerprints, every submitted quotation and literal hold, and all
+intersecting spans, including spans whose center lies outside the box. Check
+for layout loss separately from an empty text layer, diagram marks, missing
+linked evidence and unresolved interpretation. A page with no text can
+contain a critical drawing. Never insert a value, quotation or missing link
+from the frozen comparison key.
+
+For each shared missing region, retain the submission indices, withdraw each
+dependent occurrence in turn and then all of them, and restore the original
+bytes. Compare all unaffected adjudications and the complete restored score.
+These probes exercise the reconstruction only. A cross-reference with a
+printed primary but an unquoted chart remains incomplete even when a second
+answer gives a matching number for that chart.
 
 Keep the 31 historical exports and their 558 named comparisons frozen.
 `calibration.json` adds an assessment of each historical export, the exposed
@@ -220,23 +237,80 @@ highest supplied cache-write rate, including a higher retention class even
 though the proposed body specifies only implicit 30-minute writes. Do not
 describe that stress case as the actual charge or current eligibility.
 
-Use 922,000 input, 128,000 output and 1,050,000 total in this sensitivity.
-For Luna and Terra the input figure is a planning limit derived by reserving
-the full output allowance inside the context. Sol and Astra have a separate
-documented input limit. The visible output scenario doubles the earlier
+The 2027-01-02 UTC public cross-check uses the
+[Standard tariff](https://developers.openai.com/api/docs/pricing) and model
+pages for [Luna](https://developers.openai.com/api/docs/models/gpt-6-luna),
+[Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra),
+[Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) and
+[Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra).
+All four use high reasoning, 128,000 maximum output and 1,050,000 total
+context. Sol and Astra publish a 922,000 input maximum. For Luna and Terra
+the same number is a conservative local screen for counts, derived by
+reserving the full possible output. Their separate maximum input was
+unconfirmed. The strict simulation uses the full context less the requested
+output allowance for those models. Revalidate model limits and whether the
+provider enforces that combined allowance before treating it as a hard bound.
+The visible output scenario doubles the earlier
 allowance to account for added quotations and typed fields. Compare it with
 the measured serialized reply bytes and the estimated margin including
 reasoning in `calibration.json`. The provider token count, hidden reasoning
 use, successful completion and access to those models remain unmeasured.
 
-The offline sequence uses the shared financial admission function with
-fictional funds and a synthetic clock. Simulate one outstanding reservation,
-recheck before dispatch, preserve the pending liability across reconstruction
-and reject expired, unmatched, missing or excessive settlements. Reconcile
-the original matching receipt once. A forecast cannot authorize the next
-request or block a later affordable one. No settlement in this rehearsal
-touches a real ledger. A live operation would require a separately approved
-worker and durable recovery, including control of uncertain dispatch.
+The earlier implementation applied a 12-hour peak to every simulated
+reservation and had no connection to counted admission. This explained its
+early stops. Keep that calculation in the historical sensitivity column.
+The requested cache class is 30 minutes. The shared financial contract
+prices every reserved input token as a write in that class. Over 272,000
+inputs, including reads, the entire request uses the long tariff. The
+margin can move a short prompt above that boundary. Meter reads, writes,
+ordinary input and output separately. Hidden reasoning already consumes
+output. Do not add it again. Hold unrecognized meters, including a 12-hour
+write, for independent reconciliation.
+
+Use the [token-counting guide](https://developers.openai.com/api/docs/guides/token-counting)
+and [count contract](https://developers.openai.com/api/reference/resources/responses/subresources/input_tokens/methods/count).
+The [OpenAI counting FAQ](https://help.openai.com/en/articles/4936856-understanding-and-counting-tokens)
+documents free Responses input counts outside the usual inference quota.
+This says nothing about disclosure permission or project access.
+Each count sends the full detailed PDF, instructions, reasoning effort,
+strict response format, model and truncation policy. Generation also binds
+the output cap, cache options, service tier, storage and streaming settings.
+Those five fields are omitted only from the count. Both payloads must
+match their own byte length and digest. Recheck the shared instruction
+and schema generators against each actual wire. Stored count observations
+are specific to a task, grant and expiry. A changed body or stale receipt
+stops generation.
+
+In `plan.json` the intercepted `admission` path uses synthetic counts,
+a fictional included balance, a synthetic clock and an assumed permission
+for a 10% margin. A provider count does not cap later billing. Round the
+padded count up, respect the model window, reserve the complete output and
+use the higher tariff if the margin crosses the threshold. Before counting,
+check whether even one input token plus output could fit. Never reserve
+that floor or the local estimate. `variations` compares strict admission,
+double image demand, all writes, all reads and incomplete full-cap replies.
+These branches are mutually exclusive. They do not consume a common grant.
+
+Use the same `AccountingBook` for admission, claim, settlement, interruption
+and deterministic replay under a distinct simulation-only profile. Keep a
+single outstanding generation. Recheck funds and scope on dispatch. Retain
+failed or incomplete usage, block successors on uncertain dispatch and
+quarantine even a one-token discrepancy inside the margin. Reopen the saved
+event prefix and reconcile an original matching receipt exactly once.
+The reference study and pilot reject the simulation entries. Neither the
+count nor generation can reach the transport or a persistent ledger.
+Read `admission.history` as the exact serialized event prefix. Reordering
+its keys invalidates transaction bindings. Each phase independently reopens
+the saved prefix and compares the final statement in `financial-replay.json`.
+
+The shortest prospective route is one bounded permission covering both
+disclosures, the ordered scope and explicit counted risk. First revalidate
+all terms above, zero count cost and endpoint support. Require a separately
+authorized, installation-bound worker, one-shot count claims, durable
+recovery and evidence that paid overflow is blocked. Admit one request at
+a time. Preserve skipped arms and partial work. A forecast cannot authorize
+the next request or block a later affordable one. Whole-batch affordability,
+output completeness, measured yield and a model ranking remain unknown.
 
 ## Value, workload and advancement
 

@@ -119,6 +119,7 @@ export { visualFactLocators } from './engineering-verification.js';
 export * from './current-rendering.js';
 export {
   observationVersion,
+  canonicalEngineeringTerm,
   observationInstructions,
   observationCategories,
   observationKinds,

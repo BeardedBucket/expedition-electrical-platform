@@ -178,3 +178,9 @@ Follow [rendered support and shared premises](docs/ARCHITECTURE.md#rendered-supp
 ### Portable evidence and observation contracts
 
 Use the ordinary full suite plus the registered dependency, observations and rendered-support tests. Exercise the same PDF layout, authority and operator paths with system font loading disabled in an isolated test process. Keep the lockfile, operator inventory and shared definitions synchronized. Run the Python observation and benchmark tests through owner-review discovery. Inspect the actual inert outbound envelopes and the built application with intercepted local fixtures. Preserve the negative controls and compare original and current receipts in the same handoff. No provider access is needed for these checks.
+
+## Engineering language and milestone evidence
+
+Apply [Language-Independent Engineering Representation](docs/ARCHITECTURE.md#language-independent-engineering-representation) to ingestion, schema, review and engineering. Retain the original, separate en-US meaning and presentation, test equivalent readings through the actual consumer and change one material premise at a time. Include a genuine unsupported observation and a scoped uncertainty. Inspect emitted requests, including continuations, against the same vocabulary and independently verified scoring. Never infer authority from translation or model agreement.
+
+Within the [frozen scope](docs/ENGINEERING_MILESTONE_ROADMAP.md#frozen-pr-91-register), cite an obligation ID, evidence, decision impact and regression proof for each material change. Carry the [A–H report](docs/OWNER_HANDOFF.md#milestone-completion-reporting) through checkpoints, continuation and delivery. Run the owner review tests including stale links, shared dependencies and arithmetic mutations. Preserve the accepted supplied-request exercise and rehearse changed interactions only. Only the owner can alter the acceptance scope.

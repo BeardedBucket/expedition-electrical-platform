@@ -8,6 +8,7 @@ import {
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import { evaluateInstalledSystem } from './whole-system-evaluator.js';
+import { recordedFunctionalAdmission } from './functional-engineering-evaluation.js';
 import Ajv2020 from 'ajv/dist/2020.js';
 import scenarioSchema from '../../../data/schemas/installed-operating-scenario.schema.json' with { type: 'json' };
 import { verifiedPublishedBatteryTemperature } from './battery-operating-evidence.js';
@@ -728,10 +729,7 @@ export function replayInstalledOperating(raw: unknown) {
     r.version === 'installed-operating-evaluation.v4',
     r.passport.input.architecture.power_topology.terminal_rating_basis !== undefined ||
       r.passport.input.architecture.power_topology.published_domain_basis !== undefined,
-    r.passport.input.requirements.functional_engineering?.battery_interface_basis ||
-      r.passport.input.architecture.power_topology.published_domain_basis
-      ? true
-      : (r.passport.input.requirements.functional_engineering?.duty_binding ?? false),
+    recordedFunctionalAdmission([r.passport.input]),
   );
   if (serializePassportValue(reconstructed) !== serializePassportValue(raw))
     throw new Error('Operating evaluation differs from exact replay');

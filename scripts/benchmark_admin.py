@@ -86,9 +86,14 @@ def render(proposal, metrics, vectors=None, citations=None, audit=None, paired=N
     documents = table(['Original','Pages','PDF bytes','Text bytes','SHA-256 prefix'],
         [(k,m['pages'],m['pdf_bytes'],m['text_utf8_bytes'],m['sha256'][:16]) for k,m in metrics.items()])
     events = proposal['admission']['events']
-    limits = table(['Order','Request prefix','Simulated result','Settlement','Shortfall'],
-        [(i,r['key'][:12],r.get('stop','Restored and settled'),money(r.get('simulatedSettlement')),
+    limits = table(['Order','Request prefix','Simulated result','Reserved or required','Settlement','Shortfall'],
+        [(i,r['key'][:12],r.get('stop','Restored and settled'),money(r.get('maximum')),money(r.get('simulatedSettlement')),
           money(r.get('shortfall'))) for i,r in enumerate(events,1)])
+    modes = dict(baseline='10% counted margin', strict='Without counts', double_image='Double image estimate',
+                 writes='All 30-minute writes', reads='All cache reads', full_cap='Full output, incomplete replies')
+    curves = table(['Simulation','Settled','Skipped','Incomplete','Usage cost','Highest commitment'],
+        [(modes[v['mode']],v['settled'],v['skipped'],v['incomplete'],money(v['state']['spent']),
+          money(v['greatestCommitment'])) for v in [proposal['admission'], *proposal['variations']] if 'mode' in v])
     workload = table(['Model','Usable yield','Products per manual','Originals','Recurring API scenario'],
         [(r['model'],str(r['yield_percent'])+'%',r['products_per_manual'],r['documents'],
           money(r['recurring_micro_usd'])) for r in proposal['workload']['cases']])
@@ -143,6 +148,14 @@ summary{{cursor:pointer;padding:.65rem 0}}details{{border-top:1px solid var(--li
 The peak uses full output and the highest input compatible with the independent token limits.</p>
 <p>{escape(proposal['prices']['observed'])} {escape(summary['live_eligibility'])}</p>
 <p>{escape(str(proposal['prices'].get('notes','')))}</p>
+<h3>What can fit one request at a time?</h3>
+<p>Simulated counts only. A count sends the complete publication separately. It cannot cap the later bill.
+The comparison assumes a separately accepted 10% margin and includes all allowed reasoning and output.
+Each request reserves the full output limit and the highest applicable 30-minute write rate.
+The higher 12-hour write price above is a stress comparison.</p>
+{curves}
+<p>A settled charge can pay for an incomplete reply. Missing usage, a changed count or an uncertain
+dispatch stops further work until reconciled. None of these examples grants access or reserves real funds.</p>
 <details><summary>Inspect cost assumptions and missing prices</summary>
 <p>These comparisons apply one supplied alternative to every unpriced arm. They cannot establish actual eligibility or price.</p>
 {arms}{pricing}</details>

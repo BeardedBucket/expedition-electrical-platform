@@ -17,7 +17,8 @@ VERSION = CONTRACT['version']
 TAGS = CONTRACT['pages']
 
 
-def observer_schema(profile='report', **bindings):
+def observer_schema(profile='report', version=VERSION, **bindings):
+    require(version in {VERSION, 'source-observations.v2'}, 'Unknown observation contract')
     def schema(form):
         if isinstance(form, list):
             return dict(type='array', items=schema(form[0]))
@@ -28,7 +29,8 @@ def observer_schema(profile='report', **bindings):
             require(bindings.get(form[1:]), 'Missing observation vocabulary')
             return dict(type='string', enum=bindings[form[1:]])
         if form in CONTRACT['forms']:
-            parts = CONTRACT['forms'][form]
+            parts = {k: v for k, v in CONTRACT['forms'][form].items()
+                     if version == VERSION or form != 'statement' or k != 'interpretation'}
             return dict(type='object', required=list(parts), additionalProperties=False,
                         properties={k: schema(v) for k, v in parts.items()})
         if form == 'pages':
@@ -38,15 +40,20 @@ def observer_schema(profile='report', **bindings):
     return schema(profile)
 
 
-def observer_instructions(task='benchmark'):
+def observer_instructions(task='benchmark', version=VERSION):
+    require(version in {VERSION, 'source-observations.v2'}, 'Unknown observation contract')
+    current = version == VERSION
     keys = ('comparisons', 'domains', 'directions', 'basis')
-    if task == 'benchmark':
+    if task == 'benchmark' or (current and task == 'publication'):
         keys = ('roles', *keys)
     vocab = ' | '.join(key+' '+', '.join(CONTRACT[key]) for key in keys)
     profile = ([CONTRACT['research'], 'Kinds '+', '.join(CONTRACT['kinds'])]
                if task == 'research' else [])
-    return '\n'.join([VERSION, *CONTRACT['instructions'], CONTRACT['tasks'][task], *profile,
-                      'Preferred labels when applicable. '+vocab, *CONTRACT['examples']])
+    language = [*CONTRACT['language'], CONTRACT['reading'][task]] if current else []
+    concepts = ['Preferred concepts include '+', '.join(CONTRACT['quantities'])] if current else []
+    return '\n'.join([version, *CONTRACT['instructions'], *language,
+                      CONTRACT['tasks'][task], *profile,
+                      'Preferred labels when applicable. '+vocab, *concepts, *CONTRACT['examples']])
 
 
 def _strict(value, schema):
@@ -132,6 +139,12 @@ def canonical_role(text):
     return _lookup('roles', text)
 
 
+def canonical_term(label):
+    """Only a technical label is eligible for spelling normalization."""
+    return next((name for name, variants in CONTRACT['terminology'].items()
+                 if _space(label).casefold() in [name, *variants]), label)
+
+
 def canonical_quantity(text):
     words = _word(text).split()
     # Move an explicit domain without losing it or silently adding one.
@@ -140,7 +153,7 @@ def canonical_quantity(text):
             if words[i] in CONTRACT['domains']:
                 domain = words.pop(i)
                 return domain+'_'+canonical_quantity(' '.join(words))
-    return _lookup('quantities', text).replace(' ', '_')
+    return _lookup('quantities', canonical_term(text)).replace(' ', '_')
 
 
 def canonical_comparator(text):
@@ -186,9 +199,12 @@ def canonical_condition(text):
     return re.sub(r'(?<=\d)\s*(°[CF])\b', r' \1', normalized)
 
 
-_NUMBER = r'[+-]?(?:\d+(?:\.\d+)?|\.\d+)'
+_NUMBER = r'[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)'
+# Compare signed members of an interpreted range. A connector never supplies
+# the quantity, boundary inclusivity or operating basis.
+_JOIN = r'(?:\s*[–-]\s*|\s+[^\W\d_]+\s+)'
 _SCALAR = re.compile(r'(?P<cmp><=|>=|≈|<|>|=)?\s*(?P<num>'+_NUMBER+
-                     r'(?:\s*(?:–|-|to)\s*'+_NUMBER+r')?)\s*(?P<unit>.*)')
+                     r'(?:'+_JOIN+_NUMBER+r')?)\s*(?P<unit>.*)')
 
 
 def _symbols_in_heading(heading, quantity):
@@ -201,8 +217,9 @@ def _symbols_in_heading(heading, quantity):
 
 
 def _members(value):
-    parsed = re.fullmatch('('+_NUMBER+r')(?:\s*(?:–|-|to)\s*('+_NUMBER+'))?', _space(value))
-    return parsed.groups() if parsed else (_space(value),)
+    parsed = re.fullmatch('('+_NUMBER+r')(?:'+_JOIN+'('+_NUMBER+'))?', _space(value))
+    return (tuple(x.replace(',', '.') if x else None for x in parsed.groups())
+            if parsed else (_space(value),))
 
 
 def _quoted(quote, literal):

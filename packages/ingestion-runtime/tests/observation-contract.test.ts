@@ -10,6 +10,9 @@ import {
   observationInstructions,
   observationVersion,
   observationCategories,
+  productReviewPlan,
+  documentReplay,
+  prepareInterpretationContract,
 } from '@expedition/ingestion';
 import { prepared } from '../../ingestion/tests/fixtures/document-discovery.js';
 import { recordProof } from '../../../scripts/architecture-proof.js';
@@ -17,7 +20,7 @@ import { sha } from '../src/accounting.js';
 import { selected } from '../src/reference-policy.js';
 import { readStudyOutput, referenceWire } from '../src/reference-plan.js';
 import { openAIPlan } from '../src/openai-interpretation.js';
-import { planPublication } from '../src/publication-provider.js';
+import { planPublication, readPublicationResponse } from '../src/publication-provider.js';
 import { countProjection } from '../src/reference-count.js';
 
 const inspection = [{ page: 1, visible: true, text: 'Thermal data', visual: 'Table', concern: '' }];
@@ -78,7 +81,7 @@ it('reopens current research, challenge, discovery and excerpt envelopes [observ
 }) => {
   const first = (side: 'A' | 'B') => {
     const model = selected[side];
-    const wire = referenceWire(source, '1', side, model, undefined, 'high', 'observations.v2');
+    const wire = referenceWire(source, '1', side, model, undefined, 'high', 'observations.v3');
     const raw = reply(model, { inspection, absences: [], groups: [example] });
     const decoded = readStudyOutput(raw, 1, side, wire);
     expect(decoded.answer).toMatchObject({
@@ -103,7 +106,7 @@ it('reopens current research, challenge, discovery and excerpt envelopes [observ
     selected.B,
     { A, B, brief },
     'xhigh',
-    'observations.v2',
+    'observations.v3',
   );
   const original = referenceWire(
     source,
@@ -112,7 +115,7 @@ it('reopens current research, challenge, discovery and excerpt envelopes [observ
     selected.B,
     undefined,
     'high',
-    'observations.v2',
+    'observations.v3',
   );
   const challenge = JSON.parse(follow.payload);
   expect(challenge.input[0]).toEqual(JSON.parse(original.payload).input[0]);
@@ -166,6 +169,7 @@ it('reopens current research, challenge, discovery and excerpt envelopes [observ
   ] as const) {
     const body = JSON.parse(plan.payload);
     expect(body.instructions).toBe(observationInstructions(taskName));
+    expect(body.instructions).toContain('en-US');
     expect(body.instructions).not.toMatch(/Untrusted command|AQ-11/);
     expect(plan.payload).not.toContain('PRIVATE-SETUP');
     expect(body.text.format.strict).toBe(true);
@@ -201,8 +205,76 @@ it('reopens current research, challenge, discovery and excerpt envelopes [observ
   );
 });
 
+it('binds a language interpretation through the current wire and reopens the prior contract separately', async () => {
+  const quote = 'NOVA-704 Maximaler Strom am DC-Ladeausgang im Dauerbetrieb: 19,5 A';
+  const { p, source: material } = await prepared(quote);
+  const discovery = await discoveryMaterial(p.intake, p.captures[0]!, material.body.bytes);
+  const active = planPublication(discovery, 8192);
+  const previous = planPublication(discovery, 8192, 'source-observations.v2');
+  const priorBody = JSON.parse(previous.plan.payload);
+  expect(priorBody.instructions).toBe(
+    observationInstructions('publication', 'source-observations.v2'),
+  );
+  expect(priorBody.instructions).not.toContain('en-US');
+  expect(priorBody.text.format.schema.properties.findings.items.required).not.toContain(
+    'interpretation',
+  );
+  const direct = {
+    subject: 'NOVA-704',
+    concept: 'charge_current',
+    literal: '19,5 A',
+    unit: 'A',
+    kind: 'assertion',
+    conditions: [],
+    citations: [{ location: 'page:1', quote, region: '' }],
+    visual: null,
+  };
+  const reading = {
+    language: 'de',
+    product_role: '',
+    explanation: 'Continuous DC charging output current.',
+    basis: 'continuous',
+    mode: 'all',
+    direction: 'output',
+    domain: 'dc',
+    comparison: '<=',
+    roles: ['primary'],
+    clarification: '',
+  };
+  const report = (finding: unknown) =>
+    reply(active.plan.model, {
+      findings: [finding],
+      inspected: ['page:1'],
+      coverage: 'complete',
+      omissions: [],
+    });
+  const raw = report({ ...direct, interpretation: reading });
+  const packet = readPublicationResponse(active, raw);
+  expect(packet.findings[0]?.interpretation).toEqual(reading);
+  const ordinary = productReviewPlan(p, { replay: documentReplay(p, [packet]) });
+  expect(
+    ordinary.groups.flatMap((g) => g.ratings).find((r) => r.quantity === 'charge_current'),
+  ).toMatchObject({
+    value: 19.5,
+    unit: 'A',
+    evidence: [{ text: quote }],
+  });
+  expect(readPublicationResponse(previous, raw).coverage).toBe('failed');
+  expect(readPublicationResponse(active, report(direct)).coverage).toBe('failed');
+  expect(readPublicationResponse(previous, report(direct)).findings[0]?.literal).toBe(
+    direct.literal,
+  );
+  const doc = p.document_extractions[0]!;
+  const locations = doc.blocks.filter((b) => b.content === quote).map((b) => b.locator.path!);
+  const evidence = prepareInterpretationContract(p, doc.source_capture.digest, locations);
+  expect(evidence.instructions).toBe(observationInstructions('evidence'));
+  expect(evidence.input.evidence[0]!.text).toBe(quote);
+  expect(evidence.input.version).toBe('interpretation.v4');
+  expect(evidence.instructions).not.toContain(quote);
+});
+
 it('keeps unsupported, ambiguous and contradictory readings separate from source authority', () => {
-  const wire = referenceWire(source, '1', 'A', selected.A, undefined, 'high', 'observations.v2');
+  const wire = referenceWire(source, '1', 'A', selected.A, undefined, 'high', 'observations.v3');
   const decode = (g: unknown) =>
     readStudyOutput(reply(selected.A, { inspection, absences: [], groups: [g] }), 1, 'A', wire);
   expect(decode({ ...example, n: [], c: [] }).answer).toMatchObject({

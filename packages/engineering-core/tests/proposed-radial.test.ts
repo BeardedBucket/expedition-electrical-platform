@@ -1,4 +1,11 @@
 import { radialDemand } from '../src/proposed-radial.js';
+import { recordProof, type Observation } from '../../../scripts/architecture-proof.js';
+import {
+  evaluateInstalledSystem,
+  evaluateInstalledSnapshot,
+} from '../src/whole-system-evaluator.js';
+import { parseEngineeringPassport } from '../src/engineering-passport.js';
+import type { FunctionalEngineeringUse } from '../src/engineering-functions.js';
 import { it, expect, describe } from 'vitest';
 import { resolve } from 'node:path';
 import { loadComponentLibraryFile } from '../src/component-library-loader.js';
@@ -79,8 +86,116 @@ async function service(): Promise<ProposedDesignRequest> {
     },
   };
 }
+async function inversionService() {
+  const r = await service();
+  r.equipment = await Promise.all(
+    ['battle-born-batteries.bb10012', 'samlex-america.samlex-america-evo-2212'].map(position),
+  );
+  r.design = {
+    ...r.design,
+    requirements: {
+      ...r.design.requirements,
+      fixed_house_voltage_v: 12,
+      loads: [
+        {
+          id: 'out',
+          domain: { kind: 'ac', nominal_voltage_v: 120, frequency_hz: 60 },
+          required_power_w: 60,
+        },
+      ],
+      operating_point: {
+        version: 'engineering-operating-point.v1',
+        coincident_load_ids: ['out'],
+        external_supplies: [],
+        ac_supply: 'inversion',
+      },
+    },
+  };
+  r.radial_service = { assumption_id: 'design', operating_voltage_v: 12.5 };
+  r.role_operations = {
+    inverter: {
+      conditions: [],
+      efficiency_assumption: { fraction: 0.8, rationale: 'Sensitivity only' },
+    },
+  };
+  return r;
+}
 const option = (r: ProposedDesignRequest) => proposeElectricalDesign(r).alternatives[0]!;
 describe('ordinary protected conversion request', () => {
+  it('uses one active battery terminal without transferring voltage across missing or competing uses [battery-point]', async ({
+    task,
+  }) => {
+    const request = await inversionService();
+    const catalog = request.equipment.map(({ record }) => record!);
+    const original = option(request).assembled!.input;
+    const observations: Observation[] = [];
+    const run = (
+      id: string,
+      change: (use: FunctionalEngineeringUse) => void,
+      historical = false,
+    ) => {
+      const input = structuredClone(original);
+      const context = input.requirements.functional_engineering!;
+      const use = context.uses.find((u) => u.id === 'storage')!;
+      expect(use).toMatchObject({
+        mode: 'discharge',
+        direction: 'forward',
+        input_voltage_v: 12.5,
+        output_voltage_v: 12.5,
+        series_count: 1,
+        parallel_count: 1,
+      });
+      delete use.input_voltage_v;
+      change(use);
+      const published = (historical ? evaluateInstalledSnapshot : evaluateInstalledSystem)(
+        input,
+        catalog,
+      );
+      const passport = parseEngineeringPassport(JSON.stringify(published));
+      expect(passport.passport_digest).toBe(published.passport_digest);
+      const point = passport.decisions.find((d) => d.id === 'functional:storage.terminal_point')!;
+      const series = passport.decisions.find((d) => d.id === 'functional:storage.series')!;
+      expect(series.status).toBe('satisfied');
+      const capture = (key: string, row: typeof point) =>
+        observations.push({
+          scenario: 'battery',
+          id: key,
+          result: row.status,
+          evidence: [passport.passport_digest, row.id, JSON.stringify(row.inputs)],
+        });
+      capture(id, point);
+      if (id === 'absent') capture('preserved', series);
+      return passport;
+    };
+    const unchanged = () => undefined;
+    const first = run('discharge', unchanged);
+    expect(first.evaluator_revision).toBe('installed-system-proof/1.44.0');
+    expect(
+      first.input.requirements.functional_engineering!.uses.find((u) => u.id === 'storage'),
+    ).not.toHaveProperty('input_voltage_v');
+    run('charge', (use) => {
+      use.mode = 'charge';
+      use.direction = 'reverse';
+      use.input_voltage_v = 12.5;
+      delete use.output_voltage_v;
+    });
+    run('absent', (use) => {
+      delete use.output_voltage_v;
+    });
+    run('inactive', (use) => {
+      use.input_voltage_v = 12.5;
+      delete use.output_voltage_v;
+    });
+    run('disputed', (use) => {
+      use.direction = 'reverse';
+    });
+    run('conflict', (use) => {
+      use.input_voltage_v = 13;
+    });
+    run('historical', unchanged, true);
+    expect(run('restored', unchanged)).toEqual(first);
+    recordProof(task, 'battery-point', observations);
+  });
   it('keeps alternatives, conflicts and uncertainty independent under reordering and bounds the full product', async () => {
     const r = await service();
     r.equipment.push(await position('schneider-electric.m9f17116'));
@@ -194,37 +309,7 @@ describe('ordinary protected conversion request', () => {
     expect(() => proposeElectricalDesign(r)).toThrow(/budget/);
   }, 120_000);
   it('binds the selected single bank and modeled terminal once, retaining contradictions', async () => {
-    const r = await service();
-    r.equipment = await Promise.all(
-      ['battle-born-batteries.bb10012', 'samlex-america.samlex-america-evo-2212'].map(position),
-    );
-    r.design = {
-      ...r.design,
-      requirements: {
-        ...r.design.requirements,
-        fixed_house_voltage_v: 12,
-        loads: [
-          {
-            id: 'out',
-            domain: { kind: 'ac', nominal_voltage_v: 120, frequency_hz: 60 },
-            required_power_w: 60,
-          },
-        ],
-        operating_point: {
-          version: 'engineering-operating-point.v1',
-          coincident_load_ids: ['out'],
-          external_supplies: [],
-          ac_supply: 'inversion',
-        },
-      },
-    };
-    r.radial_service = { assumption_id: 'design', operating_voltage_v: 12.5 };
-    r.role_operations = {
-      inverter: {
-        conditions: [],
-        efficiency_assumption: { fraction: 0.8, rationale: 'Sensitivity only' },
-      },
-    };
+    const r = await inversionService();
     const x = option(r);
     const use = x.assembled!.input.requirements.functional_engineering!.uses.find(
       (u) => u.id === 'storage',
@@ -239,11 +324,11 @@ describe('ordinary protected conversion request', () => {
       expect.objectContaining({ id: 'functional:storage.terminal_point', status: 'satisfied' }),
     );
     expect(x.checks.find((c) => c.id === 'storage.temperature_point')?.truth).toBe('UNKNOWN');
-    r.role_operations.storage = { conditions: [], input_voltage_v: 12 };
+    r.role_operations!.storage = { conditions: [], input_voltage_v: 12 };
     expect(option(r).assembled!.decisions).toContainEqual(
       expect.objectContaining({ id: 'functional:storage.terminal_point', status: 'blocked' }),
     );
-    r.role_operations.storage = { conditions: [], parallel_count: 2 };
+    r.role_operations!.storage = { conditions: [], parallel_count: 2 };
     expect(() => option(r)).toThrow('Conflicting radial bank declaration parallel_count');
   });
   it('places independent devices and holder on the generated conversion boundaries', async () => {

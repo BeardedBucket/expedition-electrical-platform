@@ -50,7 +50,7 @@ export interface VisualDecision {
   inspected?: string[];
 }
 export type RenderedSupport = {
-  version: 'rendered.v1' | 'rendered.v2';
+  version: 'rendered.v1' | 'rendered.v2' | 'rendered.v3';
   state: 'supported' | 'unavailable' | 'empty' | 'unresolved';
   reason: string;
   binding: string;
@@ -184,7 +184,8 @@ export async function visualPage(
   }
 }
 
-// A saved v1 receipt lacks the page-context observations added in v2.
+// v1 recorded only selected pixels. v2 retained the page but could ignore
+// a material line. v3 accounts for additional scope before granting use.
 // Recheck its exact interpretation against the same freshly rendered pages.
 // Keep both bindings separate. Only the new dependency check can support
 // current use, and no migration or replacement review event is created.
@@ -194,9 +195,13 @@ export function matchesRenderedSupport(
   fresh: RenderedSupport,
 ) {
   const old = event.support;
-  if (old?.state !== 'supported' || fresh.state !== 'supported' || fresh.version !== 'rendered.v2')
+  if (old?.state !== 'supported' || fresh.state !== 'supported' || fresh.version !== 'rendered.v3')
     return false;
   if (old.version === fresh.version) return artifactDigest(old) === artifactDigest(fresh);
+  // For a v2 receipt the entire original observation and its binding
+  // must still match. Only the proof version may differ.
+  if (old.version === 'rendered.v2')
+    return artifactDigest({ ...old, version: fresh.version }) === artifactDigest(fresh);
   const { literal, unit, conditions } = event.correction ?? item.finding;
   const matches = (proof: RenderedSupport) =>
     proof.binding ===
@@ -233,7 +238,7 @@ export async function corroborateTable(
   const observations: string[] = [];
   let unavailable = false;
   const result = (state: RenderedSupport['state'], reason: string): RenderedSupport => ({
-    version: 'rendered.v2',
+    version: 'rendered.v3',
     state,
     reason,
     observations,
@@ -446,7 +451,7 @@ export function validateVisualHistory(history: readonly VisualEvent[]) {
     validateVisualDecision(submitted);
     if (
       support &&
-      (!['rendered.v1', 'rendered.v2'].includes(support.version) ||
+      (!['rendered.v1', 'rendered.v2', 'rendered.v3'].includes(support.version) ||
         !text(support.binding) ||
         !Array.isArray(support.observations))
     )

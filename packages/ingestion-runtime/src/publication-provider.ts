@@ -72,8 +72,10 @@ const historicalSchema = record({
   inspected: list(string),
 });
 const activeSchema = observationForm('publication');
+const previousSchema = observationForm('publication', undefined, 'source-observations.v2');
 const validator = new Ajv2020({ strict: true });
 const validate = validator.compile(activeSchema);
+const validatePrevious = validator.compile(previousSchema);
 const validateHistorical = validator.compile(historicalSchema);
 const historicalInstructions =
   readerInstructions +
@@ -92,13 +94,26 @@ const identityHash = (m: DiscoveryMaterial) =>
 export function planPublication(
   m: DiscoveryMaterial,
   outputLimit: number,
-  revision: 'publication-reader.v1' | 'source-observations.v2' = 'source-observations.v2',
+  revision:
+    | 'publication-reader.v1'
+    | 'source-observations.v2'
+    | 'source-observations.v3' = 'source-observations.v3',
 ) {
-  if (!['publication-reader.v1', 'source-observations.v2'].includes(revision))
+  if (
+    !['publication-reader.v1', 'source-observations.v2', 'source-observations.v3'].includes(
+      revision,
+    )
+  )
     throw Error('Unknown publication contract');
   const historical = revision === 'publication-reader.v1';
-  const instructions = historical ? historicalInstructions : observationInstructions('publication');
-  const schema = historical ? historicalSchema : activeSchema;
+  const instructions = historical
+    ? historicalInstructions
+    : observationInstructions('publication', revision);
+  const schema = historical
+    ? historicalSchema
+    : revision === 'source-observations.v2'
+      ? previousSchema
+      : activeSchema;
   if (!Number.isSafeInteger(outputLimit) || outputLimit < 4096 || outputLimit > 49152)
     throw Error('Unsupported discovery output allowance');
   const b = m.binding,
@@ -155,7 +170,11 @@ export function planPublication(
     text: {
       format: {
         type: 'json_schema',
-        name: historical ? 'publication_inventory' : 'publication_inventory_v2',
+        name: historical
+          ? 'publication_inventory'
+          : revision === 'source-observations.v2'
+            ? 'publication_inventory_v2'
+            : 'publication_inventory_v3',
         strict: true,
         schema,
       },
@@ -256,12 +275,18 @@ export function readPublicationResponse(plan: PublicationPlan, raw: string) {
     return failed('Unparseable or truncated structured output');
   }
   const historical = plan.manifest.schema === sha(JSON.stringify(historicalSchema));
+  const previous =
+    !historical &&
+    plan.manifest.instructions ===
+      sha(observationInstructions('publication', 'source-observations.v2'));
   if (
     (historical
       ? plan.manifest.instructions !== sha(historicalInstructions)
-      : plan.manifest.schema !== sha(JSON.stringify(activeSchema)) ||
-        plan.manifest.instructions !== sha(observationInstructions('publication'))) ||
-    !(historical ? validateHistorical : validate)(result)
+      : previous
+        ? plan.manifest.schema !== sha(JSON.stringify(previousSchema))
+        : plan.manifest.schema !== sha(JSON.stringify(activeSchema)) ||
+          plan.manifest.instructions !== sha(observationInstructions('publication'))) ||
+    !(historical ? validateHistorical : previous ? validatePrevious : validate)(result)
   )
     return failed('Malformed structured output');
   const v = result as unknown as {
@@ -294,15 +319,22 @@ export function readPublicationResponse(plan: PublicationPlan, raw: string) {
       f.citations.some((c) => !inventory.includes(c.location) || !c.quote.trim())
     )
       return failed('Unattributable finding. Retain raw packet for assessment');
-    const { visual, citations, ...fields } = f;
-    if (!historical && f.kind === 'assertion') {
+    const { visual, citations, interpretation, ...fields } = f;
+    if (!historical && !interpretation && f.kind === 'assertion') {
       // A bare number can borrow a unit only from an explicitly identified
       // heading. Ordinary text citations have no role, so need the full literal.
       const headings = citations
         .slice(1)
         .filter((_, index) => visual?.regions[index + 1]?.role === 'heading')
         .map((c) => c.quote);
-      const reading = observeScalar(f.literal, f.concept, f.unit, headings, [citations[0]!.quote]);
+      const reading = observeScalar(
+        f.literal,
+        f.concept,
+        f.unit,
+        headings,
+        [citations[0]!.quote],
+        previous ? 'source-observations.v2' : undefined,
+      );
       if (reading && !reading.issue && !fields.unit) fields.unit = reading.unit;
       if (reading?.issue) {
         // A mismatched symbol cannot be silently repaired. Retain the
@@ -328,6 +360,7 @@ export function readPublicationResponse(plan: PublicationPlan, raw: string) {
       return failed('Unbound visual geometry');
     findings.push({
       ...fields,
+      ...(interpretation ? { interpretation } : {}),
       citations: citations.map((c) =>
         c.region?.trim() ? c : { location: c.location, quote: c.quote },
       ),

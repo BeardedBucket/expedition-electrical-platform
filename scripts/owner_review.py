@@ -10,6 +10,7 @@ import stat
 import subprocess
 import tempfile
 from pathlib import Path
+from milestone_report import verify_report
 from urllib.parse import unquote, urlsplit
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
@@ -324,7 +325,7 @@ def record_blind_freeze(checkout, run, settings_path, products, scenarios, built
 
 def validate_payloads(entries, expected, direct=None):
     data = parse_json(entries[DATA])
-    require(data['version'] == 'owner-review.v2' and identity(data) == expected,
+    require(data['version'] in ('owner-review.v2', 'owner-review.v3') and identity(data) == expected,
             'Stale review data or unsupported version')
     status = data['status']
     require(status in ('INCOMPLETE', 'COMPLETE') and entries[MARKDOWN].startswith(
@@ -373,6 +374,7 @@ def validate_payloads(entries, expected, direct=None):
     for row in anchors:
         require(row['path'] in payloads, f'Section must refer to a payload: {row["id"]}')
         reference(filename(row['path']), row['pointer'])
+    milestone = verify_report(data, entries, parse_json, reference)
     blind = verify_blind_qualification(data, entries, expected, reference)
     # Only this link syntax is used in portable Markdown. Diagnostic strings in raw
     # receipts document historical source locations and convey no navigation links.
@@ -401,7 +403,7 @@ def validate_payloads(entries, expected, direct=None):
             reference(target, unquote(url.fragment))
     return {'evidence_paths_checked': destinations, 'json_pointers_checked': pointers,
             'attributed_payloads': len(artifacts), 'checkpoints': len(checkpoints), 'status': status,
-            **blind}
+            **milestone, **blind}
 
 
 def receipt(path):
@@ -562,7 +564,7 @@ def build(checkout, run, plan_path):
             require(origin['sha256'] == row['sha256'], f'Pinned input SHA-256 differs: {name}')
         artifacts.append({'path': name, 'head': row['head'], 'tree': row['tree'], 'origin': origin})
     entries[DATA] = json_bytes({k: v for k, v in plan.items() if k not in ('artifacts', 'markdown')} |
-                               {'artifacts': artifacts, 'version': 'owner-review.v2'})
+                               {'artifacts': artifacts, 'version': 'owner-review.v3'})
     entries = compact(entries, expected)
     final = run / 'handoff'
     # Verify before reserving the public pair. The exclusive mkdir and writes

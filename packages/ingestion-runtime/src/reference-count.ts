@@ -1,6 +1,9 @@
+import { isDeepStrictEqual } from 'node:util';
+import { observationForm, observationInstructions } from '@expedition/ingestion';
 import { sha } from './accounting.js';
+import { benchmarkCapability, benchmarkPolicy, localCountMaximum } from './benchmark-policy.js';
 import { uniqueResponse, type ProviderPlan } from './interpretation-provider.js';
-import { capability, fitsWindow, referencePolicy, researchCost } from './reference-policy.js';
+import { capability, fitsWindow, referencePolicy, meteredCost } from './reference-policy.js';
 
 // Responses input-token counting is a separate data disclosure. This module
 // prepares bytes and verifies receipts. No network or authority.
@@ -22,10 +25,18 @@ const exact = (v: unknown, keys: string[]) =>
   keys.every((k) => Object.hasOwn(v, k));
 const hash = (v: unknown) => sha(JSON.stringify(v));
 export function countProjection(plan: ProviderPlan) {
+  return project(plan, referencePolicy);
+}
+export function benchmarkCountProjection(plan: ProviderPlan) {
+  return project(plan, benchmarkPolicy);
+}
+type Profile = typeof referencePolicy | typeof benchmarkPolicy;
+function project(plan: ProviderPlan, policy: Profile) {
   const w = uniqueResponse(plan.payload);
-  const limits = capability(plan.model);
+  const benchmark = policy === benchmarkPolicy;
+  const limits = benchmark ? benchmarkCapability(plan.model) : capability(plan.model);
   const first = w.input?.[0],
-    pdf = first?.content?.[1];
+    pdf = first?.content?.[benchmark ? 0 : 1];
   if (
     plan.provider !== 'openai' ||
     plan.destination !== 'https://api.openai.com/v1/responses' ||
@@ -42,8 +53,8 @@ export function countProjection(plan: ProviderPlan) {
     !exact(w.prompt_cache_options, ['mode', 'ttl']) ||
     w.prompt_cache_options.mode !== 'implicit' ||
     w.prompt_cache_options.ttl !== '30m' ||
-    !exact(w.reasoning, ['effort', 'context']) ||
-    w.reasoning.context !== 'all_turns' ||
+    !exact(w.reasoning, benchmark ? ['effort'] : ['effort', 'context']) ||
+    (!benchmark && w.reasoning.context !== 'all_turns') ||
     w.reasoning.effort !== 'high' ||
     !exact(w.text, ['format']) ||
     w.text.format?.type !== 'json_schema' ||
@@ -54,8 +65,16 @@ export function countProjection(plan: ProviderPlan) {
     !Array.isArray(w.input) ||
     first?.role !== 'user' ||
     !Array.isArray(first.content) ||
-    first.content.length !== 2 ||
-    first.content[0]?.type !== 'input_text' ||
+    (benchmark
+      ? !exact(first, ['role', 'content']) ||
+        w.input.length !== 1 ||
+        first.content.length !== 1 ||
+        !exact(w.text.format, ['type', 'name', 'strict', 'schema']) ||
+        !isDeepStrictEqual(w.text.format.schema, observationForm('report')) ||
+        w.instructions !== observationInstructions('benchmark') ||
+        w.text.format.name !== 'published_observations' ||
+        pdf?.filename !== 'publication.pdf'
+      : first.content.length !== 2 || first.content[0]?.type !== 'input_text') ||
     !exact(pdf, ['type', 'detail', 'filename', 'file_data']) ||
     pdf.type !== 'input_file' ||
     pdf.detail !== 'high' ||
@@ -101,7 +120,7 @@ export function countProjection(plan: ProviderPlan) {
     endpoint: countEndpoint,
     method: 'POST',
     model: plan.model,
-    policy: referencePolicy,
+    policy,
     generation_sha256: sha(plan.payload),
     count_sha256: sha(payload),
     output: plan.output_limit,
@@ -119,13 +138,36 @@ export function countReceipt(
   at: number,
   channel: 'simulation' | 'included' | 'intercepted',
 ) {
-  const { binding } = countProjection(plan);
+  return observed(plan, scope, raw, at, channel, referencePolicy);
+}
+// A separate entry point prevents a benchmark count from requesting a
+// real channel, or a reference grant from silently acquiring new models.
+export function simulatedBenchmarkCount(
+  plan: ProviderPlan,
+  scope: CountScope,
+  raw: string,
+  at: number,
+) {
+  return observed(plan, scope, raw, at, 'simulation', benchmarkPolicy);
+}
+function observed(
+  plan: ProviderPlan,
+  scope: CountScope,
+  raw: string,
+  at: number,
+  channel: 'simulation' | 'included' | 'intercepted',
+  policy: Profile,
+) {
+  const { binding } = project(plan, policy);
+  const benchmark = policy === benchmarkPolicy;
+  const limits = benchmark ? benchmarkCapability(plan.model) : capability(plan.model);
   const body = uniqueResponse(raw),
     input = body.input_tokens;
   if (
     !exact(body, ['object', 'input_tokens']) ||
     body.object !== 'response.input_tokens' ||
-    !fitsWindow(capability(plan.model), input, plan.output_limit) ||
+    !fitsWindow(limits, input, plan.output_limit) ||
+    (benchmark && input > localCountMaximum) ||
     ![scope.grant, scope.task].every((k) => /^[a-f0-9]{64}$/.test(k)) ||
     ![scope.start, scope.expires, at].every(Number.isSafeInteger) ||
     scope.start > at ||
@@ -141,7 +183,7 @@ export function countReceipt(
     at,
     input,
     // Sensitivity at the observed volume only. Never supply this to exposure().
-    allWrites: researchCost(plan.model, input, plan.output_limit, {
+    allWrites: meteredCost(limits, input, plan.output_limit, {
       reads: 0,
       shortWrites: input,
       extendedWrites: 0,
@@ -161,6 +203,17 @@ export function verifyCount(
   channel: 'simulation' | 'included' | 'intercepted' = 'simulation',
 ) {
   const expected = countReceipt(plan, scope, receipt.raw, receipt.at, channel);
+  return verify(scope, receipt, now, expected);
+}
+export function verifyBenchmarkCount(
+  plan: ProviderPlan,
+  scope: CountScope,
+  receipt: CountReceipt,
+  now: number,
+) {
+  return verify(scope, receipt, now, simulatedBenchmarkCount(plan, scope, receipt.raw, receipt.at));
+}
+function verify(scope: CountScope, receipt: CountReceipt, now: number, expected: CountReceipt) {
   if (
     !Number.isSafeInteger(now) ||
     receipt.at > now ||

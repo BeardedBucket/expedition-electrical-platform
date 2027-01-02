@@ -1,3 +1,4 @@
+import type { ReadingDiagnostic } from './interpretation-contract.js';
 import {
   artifactDigest,
   deterministicSerialize,
@@ -17,6 +18,13 @@ import type { compileEngineeringEvidence } from './production-engineering-rating
 import { interpretationWitness, type LocalInterpretation } from './interpretation-replay.js';
 import type { evidenceIndex } from './product-evidence.js';
 import { visualPremises } from './evidence-premises.js';
+import {
+  interpretedOperand,
+  interpretedFunction,
+  readingSummary,
+  validReading,
+  type Reading,
+} from './interpreted-observation.js';
 
 type Rating = ReturnType<typeof compileEngineeringEvidence>['ratings'][number];
 type Pending = ReturnType<typeof evidenceIndex>['pending_meanings'][number];
@@ -29,6 +37,7 @@ import {
 } from './visual-evidence.js';
 export interface DiscoveryFinding {
   visual?: VisualProposal;
+  interpretation?: Reading;
   subject: string;
   concept: string;
   literal: string;
@@ -239,6 +248,7 @@ export function operand(m: Operand) {
 
 type Evidence = { locator: string; text: string };
 type Row = {
+  milliamperes?: number;
   visual?: VisualCase;
   finding: DiscoveryFinding;
   capture: string;
@@ -248,15 +258,7 @@ type Row = {
   meaning?: ConsumerMeaning;
   id: string;
 };
-type Diagnosis = {
-  index: number;
-  decision: 'offered' | 'existing' | 'held' | 'rejected';
-  reason: string;
-  provider: Evidence[];
-  local: Evidence[];
-  changes: string[];
-  binding?: string;
-};
+type Diagnosis = ReadingDiagnostic<Evidence>;
 
 export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalInterpretation) {
   const history = replay.visual_reviews ?? [];
@@ -315,7 +317,9 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
           'kind',
           'citations',
           ...(f.visual ? ['visual'] : []),
+          ...(f.interpretation ? ['interpretation'] : []),
         ]) ||
+        (f.interpretation !== undefined && !validReading(f.interpretation)) ||
         ![f.subject, f.concept, f.literal].every(required) ||
         typeof f.unit !== 'string' ||
         !strings(f.conditions) ||
@@ -349,8 +353,17 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
                 (b.locator.page >= section.start && b.locator.page <= section.end)),
           ) ?? [];
         if (matches.length === 1) blocks.push(matches[0]!);
+        const located =
+          f.interpretation && matches.length === 1
+            ? matches[0]!.cells?.filter((cell) => cell.value === c.quote)
+            : undefined;
         lines.push({
-          locator: matches.length === 1 ? (matches[0]!.locator.path ?? c.location) : c.location,
+          locator:
+            located?.length === 1 && located[0]!.source_location.path
+              ? located[0]!.source_location.path
+              : matches.length === 1
+                ? (matches[0]!.locator.path ?? c.location)
+                : c.location,
           text: c.quote,
         });
       }
@@ -399,6 +412,43 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
         !f.citations[0]!.region
           ? electricalOperand(lines[0]!.text, p.intake.product_model)
           : undefined;
+      if (
+        f.interpretation &&
+        verified &&
+        f.subject === p.intake.product_model &&
+        f.kind === 'assertion'
+      ) {
+        const r = f.interpretation;
+        // A reader may restate an already supported local operand. Never
+        // replace its basis or discard its conditions because the reader used
+        // a different label. A real disagreement stays visible on that operand.
+        const result = local
+          ? {
+              reason:
+                !r.product_role &&
+                !r.clarification &&
+                r.explanation.trim() &&
+                r.language.trim() &&
+                same(r.roles, ['primary']) &&
+                local.reading === f.literal &&
+                local.unit === f.unit &&
+                local.meaning.quantity === f.concept &&
+                same(local.conditions, f.conditions) &&
+                local.meaning.mode === r.mode &&
+                local.meaning.direction === r.direction &&
+                local.meaning.domain === r.domain &&
+                local.meaning.basis === r.basis &&
+                (typeof local.meaning.value === 'number'
+                  ? r.comparison === '<='
+                  : r.comparison === 'closed')
+                  ? 'confirmed_literal'
+                  : 'inconsistent_operand',
+              meaning: local.meaning,
+            }
+          : interpretedOperand(f, blocks);
+        rows.set(id, { id, capture, finding: f, lines, blocks, ...result });
+        continue;
+      }
       const label = lines[0]?.text.slice(p.intake.product_model.length).split(/[:=]/)[0]?.trim();
       const reason = !verified
         ? 'unverified_locator'
@@ -464,6 +514,17 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
     }),
   );
   for (const row of ordered) {
+    if (
+      row.finding.interpretation &&
+      !row.visual &&
+      row.meaning &&
+      row.reason === 'confirmed_literal'
+    )
+      independent.push({
+        meaning: row.meaning,
+        text: row.lines[0]!.text,
+        locator: row.lines[0]!.locator,
+      });
     if (row.visual?.meaning && row.visual.meaning.quantity !== 'visual_observation')
       independent.push({
         meaning: row.visual.meaning,
@@ -520,6 +581,7 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
     const { capture, lines, meaning: m, finding: f } = row;
     const diagnostic: Diagnosis = {
       index,
+      ...(f.interpretation ? { reading: readingSummary(f.interpretation) } : {}),
       decision: 'held',
       reason: row.reason,
       provider: lines,
@@ -551,13 +613,20 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
       const identity = row.visual?.finding.visual.regions.find(
         (r) => r.capture === capture && ['variant', 'heading'].includes(r.role),
       );
+      const interpretedIdentity =
+        f.interpretation && !row.visual
+          ? (lines.find((line) => line.text === f.subject) ?? lines[0])?.locator
+          : undefined;
       const envelope =
-        !witness && identity && p.status === 'review_ready' && pub.binding.extraction
+        !witness &&
+        (identity || interpretedIdentity) &&
+        p.status === 'review_ready' &&
+        pub.binding.extraction
           ? declarationEnvelope(
               p,
               capture,
               pub.binding.extraction,
-              'page:' + identity.page + ' ' + identity.figure,
+              identity ? 'page:' + identity.page + ' ' + identity.figure : interpretedIdentity!,
               lines[0]!.locator,
             )
           : undefined;
@@ -610,15 +679,33 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
         diagnostic.binding = matches[0]!.id;
         continue;
       } else {
-        const suffix = key({ capture, edition: edition ?? null, meaning: m, lines }).slice(7, 31),
+        const suffix = key({
+            capture,
+            edition: edition ?? null,
+            meaning: m,
+            lines,
+            ...(f.interpretation ? { reading: f.interpretation } : {}),
+          }).slice(7, 31),
           id = 'nominated.' + suffix;
         diagnostic.decision = 'offered';
         diagnostic.binding = id;
         if (!accepted.includes(id)) {
           additional.push({
             id,
+            ...(row.milliamperes !== undefined ? { milliamperes: row.milliamperes } : {}),
+            ...(f.interpretation?.product_role && !row.visual && pub.binding.extraction
+              ? {
+                  function_scope: {
+                    ...interpretedFunction(f, row.blocks)!,
+                    capture_digest: capture,
+                    document_digest: pub.binding.extraction,
+                    digest: pub.binding.digest,
+                    uri: anchor.source.url,
+                  },
+                }
+              : {}),
             anchor_id: anchor.id,
-            ...(envelope && pub.binding.extraction
+            ...((envelope || (interpretedIdentity && witness)) && pub.binding.extraction
               ? { declaration: { capture, document: pub.binding.extraction } }
               : {}),
             proposal_id: 'nominated-proposal.' + suffix,
@@ -639,24 +726,27 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
                     },
                   },
                 ]
-              : row.blocks.map((b) => ({
+              : row.blocks.map((b, i) => ({
                   role: 'value' as const,
-                  text: b.content!,
-                  locator: b.locator,
+                  text: f.interpretation ? lines[i]!.text : b.content!,
+                  locator: f.interpretation ? { ...b.locator, path: lines[i]!.locator } : b.locator,
                 })),
             question: row.visual
               ? 'Check the original visual, adjacent variants and all restrictions. Confirm ' +
                 m.quantity +
                 ' for this scope only.'
-              : 'Confirm ' +
-                m.quantity +
-                ' on the printed DC ' +
-                m.direction +
-                ' for ' +
-                p.intake.product_model +
-                ' with ' +
-                m.basis +
-                ' basis. Do any notes restrict this use?',
+              : f.interpretation
+                ? readingSummary(f.interpretation) +
+                  ' Does the original establish this meaning for this model? Check all restrictions. Leave it open if language expertise is needed.'
+                : 'Confirm ' +
+                  m.quantity +
+                  ' on the printed DC ' +
+                  m.direction +
+                  ' for ' +
+                  p.intake.product_model +
+                  ' with ' +
+                  m.basis +
+                  ' basis. Do any notes restrict this use?',
           });
           accepted.push(id);
         }
@@ -680,6 +770,7 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
       projected: false,
       reason: diagnostic.reason,
       question:
+        (diagnostic.reading ? diagnostic.reading + ' ' : '') +
         'Which exact model, rating and conditions does this statement govern? Resolve ' +
         diagnostic.reason.replaceAll('_', ' ') +
         ' before use.',

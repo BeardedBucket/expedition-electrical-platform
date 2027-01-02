@@ -1,4 +1,4 @@
-import { batteryDirectionForMode } from './engineering-functions.js';
+import { batteryDirectionForMode, nativeBatteryInterface } from './engineering-functions.js';
 import { generateArchitectures } from './architecture-generation.js';
 import type {
   ArchitectureGenerationInput,
@@ -498,13 +498,9 @@ function proposePositions(request: ProposedDesignRequest) {
           // is one instantaneous modeled potential. Preserve any contrary
           // declaration for the terminal check. Never project a charger
           // setting, separate port or bank-wide voltage onto a cell.
-          const port = fn.interfaces[0];
+          const port = nativeBatteryInterface(fn, use);
           if (
-            counts.series_count === 1 &&
-            counts.parallel_count === 1 &&
-            fn.interfaces.length === 1 &&
-            port?.direction === 'bidirectional' &&
-            port.domain === 'dc' &&
+            port &&
             Object.values(witness.interfaces).includes(port.port_id) &&
             use.output_voltage_v !== undefined &&
             use.input_voltage_v === undefined
@@ -705,7 +701,18 @@ function proposePositions(request: ProposedDesignRequest) {
         ];
       }
     }
-    const functional_engineering = { context: currentFunctionalRatingContext(context), instances };
+    // Carry the same evidence selectors into the returned proposal as the
+    // selection and installed checks. A saved context must be able to reproduce
+    // an explicitly bound solar path even without repeating candidate search.
+    const functional_engineering = {
+      context: currentFunctionalRatingContext(
+        context,
+        true,
+        design.requirements.operating_point ? true : undefined,
+        corpus,
+      ),
+      instances,
+    };
     const selected =
       context.uses.length || context.arrays?.length
         ? evaluateProductSelection({ ...input, functional_engineering })

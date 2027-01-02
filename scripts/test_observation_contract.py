@@ -4,7 +4,7 @@ from copy import deepcopy
 
 from observation_contract import (CONTRACT, canonical_comparator, canonical_condition,
                                   canonical_domain, canonical_procedure, canonical_quantity,
-                                  canonical_role, canonical_unit, decode_observations,
+                                  canonical_role, canonical_term, canonical_unit, decode_observations,
                                   encode_observations, expand_claim, literal_conflict,
                                   observer_instructions, observer_schema)
 
@@ -26,6 +26,27 @@ def complete(claim, contexts=None):
 
 
 class ObservationContract(unittest.TestCase):
+    def test_language_profile_and_signed_members(self):
+        for profile in ('publication', 'benchmark', 'research', 'evidence', 'excerpt'):
+            self.assertIn('en-US', observer_instructions(profile))
+            self.assertNotIn('en-US', observer_instructions(profile, 'source-observations.v2'))
+        self.assertIn('interpretation', observer_schema('statement')['required'])
+        self.assertNotIn('interpretation',
+                         observer_schema('statement', 'source-observations.v2')['required'])
+        self.assertEqual(canonical_term('Protective earthing'), 'protective grounding')
+        for token in ('earthing', 'chassis bonding', 'neutral', 'negative return', 'A-Centre 9'):
+            self.assertEqual(canonical_term(token), token)
+        interval = '−10 a 45'
+        heading = 'Temperatura ambiente de funcionamiento (°C)'
+        raw = reading(interval, '-10–45', 'ambient_temperature_range', '',
+                      sites=[site(interval), site(heading, 'heading')])
+        interpreted = expand_claim(raw, [])
+        self.assertEqual(interpreted['_issues'], [])
+        self.assertEqual(interpreted['literal'], interval)
+        self.assertEqual(interpreted['unit'], '°C')
+        self.assertEqual(raw['unit'], '')
+        self.assertTrue(literal_conflict(expand_claim(dict(raw, value='10–45'), [])))
+        self.assertEqual(expand_claim(reading('1,5 A', '1.5', 'current', 'A'), [])['_issues'], [])
     def test_symbol_support_and_preserved_raw(self):
         common = [dict(id='row', sites=[site('Test temperature (°C)', 'heading')],
                        restrictions=['indoor'], conditions=['sealed'])]

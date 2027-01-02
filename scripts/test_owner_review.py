@@ -316,7 +316,68 @@ class OwnerReviewTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             deliveries.check_files(self.folder.parent, expected)
 
+    def milestone(self):
+        self.data['version']='owner-review.v3'
+        register='evidence/fixed.json'
+        report='evidence/MILESTONE.json'
+        balance=dict(opening=None, baseline=1, new=0, reopened=0, resolved=1, remaining=0)
+        points=[dict(id=key, before={'status':'unresolved'}, after={'status':'satisfied'},
+                     dependencies=['range']) for key in ('supply','load')]
+        dep=dict(id='range', owner='software', classification='binding', actionable=True,
+                 first_loss='projection', needed='class', existing='published range',
+                 closure_test='remove and restore', unrelated='current unchanged', state='resolved',
+                 origin='baseline', products=['converter'], affected=[dict(case='A',id=q['id']) for q in points])
+        results=dict(before=dict(satisfied=0, unresolved=2, blocked=0, total=2),
+                     after=dict(satisfied=2, unresolved=0, blocked=0, total=2),
+                     changed_ids=['load','supply'])
+        self.evidence(register,dict(**self.ident,cases={'A':dict(results, decisions=points)},dependencies=[dep],
+                                   dependency_balance=balance))
+        self.evidence(report,dict(**self.ident,version='milestone.v1',status='INCOMPLETE',
+            milestone='Fixture',register=register,scope=[dict(id='1',title='Converter',
+            prior='open', current='demonstrated', change='Recovered class', remaining='None',
+            evidence=[register+'#/cases/A'])], engineering=dict(dependency_balance=balance,
+            fixed={'A':results}), defects=dict(corrected=['class'],discovered=[],remaining=[]),
+            findings=[dict(obligation='1',impact='Missing input',disposition='Corrected',evidence=register)],
+            external=dict.fromkeys(('manufacturer','human','project','installation','inspection'),'None'),
+            critical_path=dict(next='Review',proof='Unchanged scope',route='Owner decision'),
+            scope_control=dict(backlog='None',authorization='Unchanged'),
+            operations=dict.fromkeys(('execution','measured','simulation','permission','liabilities','unperformed'),'None')))
+        self.data['sections'].append(dict(id='milestone',path=report,pointer=''))
+        return register, report
+
+    def test_milestone_reconciles_shared_causes_and_separate_decisions(self):
+        import json
+        register,report=self.milestone()
+        self.pack()
+        self.assertEqual(self.verify()['remaining_dependencies'],0)
+        for path,mutate in [
+            (register,lambda v:v['dependency_balance'].update(remaining=1)),
+            (register,lambda v:v.update(tree='d'*40)),
+            (report,lambda v:v.update(findings=[])),
+            (report,lambda v:v['findings'][0].update(evidence=report)),
+            (register,lambda v:v['cases']['A']['changed_ids'].pop()),
+            (register,lambda v:v['dependencies'][0]['affected'].pop()),
+            (register,lambda v:v['cases']['A']['decisions'].pop()),
+            (report,lambda v:v.update(milestone='PR #91')),
+            (report,lambda v:v.update(tree='c'*40)),
+            (report,lambda v:v['findings'][0].update(obligation='missing')),
+            (report,lambda v:v['scope'][0].update(evidence=['evidence/fixed.json#/lost'])),
+            (report,lambda v:v['operations'].update(liabilities='')),
+        ]:
+            with self.subTest(path=path):
+                original=json.loads(self.entries[path])
+                wrong=json.loads(self.entries[path])
+                mutate(wrong)
+                self.evidence(path,wrong)
+                self.pack()
+                with self.assertRaises(ValueError):
+                    self.verify()
+                self.evidence(path,original)
+        self.pack()
+        self.assertEqual(self.verify()['obligations'],1)
+
     def test_writer_validates_staged_pair_and_refuses_an_existing_handoff(self):
+        self.milestone()
         checkout = self.folder.parent / 'repository'
         checkout.mkdir()
         run = checkout.parent / 'review-archive' / 'runs' / 'current'
@@ -338,10 +399,10 @@ class OwnerReviewTest(unittest.TestCase):
             return self.head if args[-1] == 'HEAD' else self.tree
 
         with patch('owner_review.subprocess.run'), patch('owner_review.subprocess.check_output', side_effect=git):
-            self.assertEqual(build(checkout, run, plan)['members'], 5)
+            self.assertEqual(build(checkout, run, plan)['members'], 7)
             with self.assertRaises(FileExistsError):
                 build(checkout, run, plan)
-        self.assertEqual(verify(run / 'handoff', (self.head, self.tree))['members'], 5)
+        self.assertEqual(verify(run / 'handoff', (self.head, self.tree))['members'], 7)
 
 
 # The contributor and hosted packaging gate also owns the offline research

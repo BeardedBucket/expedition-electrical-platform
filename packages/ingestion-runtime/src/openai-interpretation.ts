@@ -93,12 +93,15 @@ const historicalSchema = record({
 export function openAIPlan(
   input: InterpretationRequest,
   outputLimit: number,
-  revision: 'targeted.v1' | 'source-observations.v2' = 'source-observations.v2',
+  revision:
+    'targeted.v1' | 'source-observations.v2' | 'source-observations.v3' = 'source-observations.v3',
 ) {
-  if (!['targeted.v1', 'source-observations.v2'].includes(revision))
+  if (!['targeted.v1', 'source-observations.v2', 'source-observations.v3'].includes(revision))
     throw Error('Unknown excerpt contract');
   const historical = revision === 'targeted.v1';
-  const instructions = historical ? historicalInstructions : observationInstructions('excerpt');
+  const instructions = historical
+    ? historicalInstructions
+    : observationInstructions('excerpt', revision);
   const schema = historical ? historicalSchema : observationForm('excerpt');
   if (!Number.isSafeInteger(outputLimit) || outputLimit < 1 || outputLimit > 2048)
     throw Error('Output outside pilot cap');
@@ -125,7 +128,11 @@ export function openAIPlan(
     text: {
       format: {
         type: 'json_schema',
-        name: historical ? 'source_nominations' : 'source_nominations_v2',
+        name: historical
+          ? 'source_nominations'
+          : revision === 'source-observations.v2'
+            ? 'source_nominations_v2'
+            : 'source_nominations_v3',
         strict: true,
         schema,
       },

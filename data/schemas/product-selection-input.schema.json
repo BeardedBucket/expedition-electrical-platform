@@ -70,6 +70,8 @@
             },
             "operating_point": { "const": "electrical-operating-point.v1" },
             "battery_interface_basis": { "const": "battery-interface-voltage.v1" },
+            "battery_point_basis": { "const": "active-battery-point.v1" },
+            "solar_path_basis": { "const": "reviewed-solar-path.v1" },
             "duty_binding": { "enum": ["functional-rating-duty.v1", "functional-rating-duty.v2"] },
             "decision_basis": {
               "enum": [

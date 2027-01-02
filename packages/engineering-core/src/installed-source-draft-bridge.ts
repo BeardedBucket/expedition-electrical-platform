@@ -10,6 +10,7 @@ import { parseEngineeringProfile } from './engineering-profile.js';
 import { sameEngineeringValue } from './engineering-value.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import { evaluateInstalledSystem } from './whole-system-evaluator.js';
+import { recordedFunctionalAdmission } from './functional-engineering-evaluation.js';
 import Ajv2020 from 'ajv/dist/2020.js';
 import scenarioSchema from '../../../data/schemas/installed-source-draft-scenario.schema.json' with { type: 'json' };
 import { sourceDraftPvChecks, type SourceDraftPvArray } from './source-draft-pv.js';
@@ -380,10 +381,7 @@ export function replayInstalledSourceDrafts(raw: unknown) {
     r.binding.scenario,
     r.passport.input.architecture.power_topology.terminal_rating_basis !== undefined ||
       r.passport.input.architecture.power_topology.published_domain_basis !== undefined,
-    r.passport.input.requirements.functional_engineering?.battery_interface_basis ||
-      r.passport.input.architecture.power_topology.published_domain_basis
-      ? true
-      : (r.passport.input.requirements.functional_engineering?.duty_binding ?? false),
+    recordedFunctionalAdmission([r.passport.input]),
   );
   if (serializePassportValue(rebuilt) !== serializePassportValue(raw))
     throw Error('Source draft replay mismatch');

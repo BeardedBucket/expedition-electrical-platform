@@ -8,12 +8,16 @@ export const observationKinds: readonly string[] = contract.kinds;
 export const observationCategories = Object.keys(contract.forms.checks);
 export const measurementFields = Object.keys(contract.forms.measurement);
 export const measurementScopes = contract.forms.measurement.scope.enum;
+type Version = 'source-observations.v2' | 'source-observations.v3';
 export function observationInstructions(
   task: 'research' | 'publication' | 'excerpt' | 'evidence' | 'benchmark',
+  version: Version = 'source-observations.v3',
 ) {
+  const current = version === contract.version;
+  if (!current && version !== 'source-observations.v2') throw Error('Unknown observation contract');
   const labels = ['roles', 'comparisons', 'domains', 'directions', 'basis'] as const;
   const vocabulary = labels
-    .filter((key) => task === 'benchmark' || key !== 'roles')
+    .filter((key) => task === 'benchmark' || (current && task === 'publication') || key !== 'roles')
     .map((key) => {
       const table = contract[key];
       return key + ' ' + (Array.isArray(table) ? table : Object.keys(table)).join(', ');
@@ -21,11 +25,15 @@ export function observationInstructions(
   const profile =
     task === 'research' ? [contract.research, 'Kinds ' + contract.kinds.join(', ')] : [];
   return [
-    contract.version,
+    version,
     ...contract.instructions,
+    ...(current ? [...contract.language, contract.reading[task]] : []),
     contract.tasks[task],
     ...profile,
     'Preferred labels when applicable. ' + vocabulary.join(' | '),
+    ...(current
+      ? ['Preferred concepts include ' + Object.keys(contract.quantities).join(', ')]
+      : []),
     ...contract.examples,
   ].join('\n');
 }
@@ -33,7 +41,13 @@ export function observationInstructions(
 type Shape = string | Shape[] | { enum: string[] } | { anyOf: Shape[] };
 type Enums = { properties: string[]; evidence: string[] };
 type Profile = 'original' | 'challenge' | 'publication' | 'excerpt' | 'evidence' | 'report';
-export function observationForm(profile: Profile, bindings?: Enums) {
+export function observationForm(
+  profile: Profile,
+  bindings?: Enums,
+  version: Version = 'source-observations.v3',
+) {
+  if (version !== contract.version && version !== 'source-observations.v2')
+    throw Error('Unknown observation contract');
   const forms: Record<string, Record<string, Shape>> = contract.forms;
   function compile(form: Shape): Record<string, unknown> {
     if (Array.isArray(form)) return { type: 'array', items: compile(form[0]) };
@@ -54,7 +68,14 @@ export function observationForm(profile: Profile, bindings?: Enums) {
   }
   function object(name: string) {
     const properties = Object.fromEntries(
-      Object.entries(forms[name]).map(([k, v]) => [k, compile(v)]),
+      Object.entries(forms[name])
+        // Only the publication envelope added a field. Preserve the exact
+        // insertion order of each previously bound v2 schema on replay.
+        .filter(
+          ([k]) =>
+            version !== 'source-observations.v2' || name !== 'statement' || k !== 'interpretation',
+        )
+        .map(([k, v]) => [k, compile(v)]),
     );
     return {
       type: 'object',
@@ -64,6 +85,15 @@ export function observationForm(profile: Profile, bindings?: Enums) {
     };
   }
   return object(profile);
+}
+
+// Canonical display labels only. Never apply spelling changes to an
+// identifier, quotation, arbitrary prose or underlying engineering value.
+export function canonicalEngineeringTerm(label: string) {
+  const token = space(label).toLowerCase();
+  for (const [canonical, variations] of Object.entries(contract.terminology))
+    if (token === canonical || variations.includes(token)) return canonical;
+  return label;
 }
 
 const space = (s: string) => s.replaceAll('−', '-').trim().replace(/\s+/gu, ' ');
@@ -101,15 +131,39 @@ export function observationCondition(text: string) {
   return value.replace(/(?<=\d)\s*(°[CF])\b/gu, ' $1');
 }
 
-const scalar = /^(<=|>=|≈|<|>|=)?\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(.*)$/u;
+const scalar = /^(<=|>=|≈|<|>|=)?\s*([+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+))\s*(.*)$/u;
+const previousScalar = /^(<=|>=|≈|<|>|=)?\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(.*)$/u;
+// A reader identifies a closed range. This checks the two signed magnitudes
+// independently of the connector's language. An explicit mathematical
+// inequality or a second symbol cannot disappear into the connector.
+export function observationInterval(literal: string) {
+  const numbers = [...literal.matchAll(/[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)/gu)];
+  if (numbers.length !== 2 || numbers[0]!.index !== 0) return;
+  const [a, b] = numbers as [RegExpMatchArray, RegExpMatchArray];
+  const join = literal.slice(a[0].length, b.index).trim();
+  const suffix = literal.slice(b.index! + b[0].length).trim();
+  if (!/^(?:\p{L}+|–|…|〜)$/u.test(join) || Object.hasOwn(contract.units, observationUnit(join)))
+    return;
+  const normalized = (s: string) => Number(s.replace('−', '-').replace(',', '.'));
+  const min = normalized(a[0]),
+    max = normalized(b[0]);
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min >= max) return;
+  return { min, max, suffix };
+}
+
 export function observeScalar(
   literal: string,
   quantity: string,
   requested: string | undefined,
   headings: string[],
   primary: string[] = [],
+  version: Version = 'source-observations.v3',
 ) {
-  const parsed = scalar.exec(aliases(space(literal), contract.comparisons));
+  const previous = version === 'source-observations.v2';
+  const range = !previous && thermal(quantity) ? observationInterval(literal) : undefined;
+  const parsed = (previous ? previousScalar : scalar).exec(
+    aliases(space(range ? String(range.min) + range.suffix : literal), contract.comparisons),
+  );
   if (!parsed) return undefined;
   const [, op, value, printed] = parsed;
   const domain = /\b(AC|DC)$/u.exec(printed);
@@ -160,22 +214,27 @@ export function observeScalar(
   // Only an explicit unit in the cell or a cited governing heading may
   // settle it. A unit in a nearby numerical observation is not a heading.
   const issue =
-    suffix && symbol(suffix) !== unit
-      ? 'unit differs from literal'
-      : !suffix && !attached.size && mixedScope
-        ? 'conflicting heading scope'
-        : !suffix && attached.size && (attached.size > 1 || !attached.has(unit))
-          ? 'unit differs from literal'
-          : !suffix && !attached.size && headingSymbols.size > 1
-            ? 'conflicting unit headings'
-            : unit && !suffix && !attached.size && !headingSymbols.has(unit)
-              ? 'missing unit heading'
-              : !Object.hasOwn(contract.units, unit)
-                ? 'unit unknown or unsupported'
-                : '';
+    !previous &&
+    suffix &&
+    headingSymbols.size &&
+    (headingSymbols.size > 1 || !headingSymbols.has(unit))
+      ? 'conflicting unit headings'
+      : suffix && symbol(suffix) !== unit
+        ? 'unit differs from literal'
+        : !suffix && !attached.size && mixedScope
+          ? 'conflicting heading scope'
+          : !suffix && attached.size && (attached.size > 1 || !attached.has(unit))
+            ? 'unit differs from literal'
+            : !suffix && !attached.size && headingSymbols.size > 1
+              ? 'conflicting unit headings'
+              : unit && !suffix && !attached.size && !headingSymbols.has(unit)
+                ? 'missing unit heading'
+                : !Object.hasOwn(contract.units, unit)
+                  ? 'unit unknown or unsupported'
+                  : '';
   return {
     literal,
-    value,
+    value: range ? range.min + '–' + range.max : value.replace(',', '.'),
     comparator: op ?? '=',
     unit: suffix ? symbol(suffix) : unit,
     domain: domain?.[1].toLowerCase() ?? '',

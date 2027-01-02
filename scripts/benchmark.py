@@ -14,7 +14,7 @@ import benchmark_plan as plan
 import benchmark_scoring as scoring
 import benchmark_calibration as calibration
 from observation_contract import (VERSION as OBSERVATIONS, decode_observations,
-                                  encode_observations, expand_claim)
+                                  encode_observations)
 from benchmark_admin import render
 from benchmark_scoring import (Reference, fields, items, parse, primary, string, unresolved,
                                valid_answer, valid_claim)
@@ -109,7 +109,8 @@ def sources(run):
     files += ['scripts/benchmark_calibration.py', 'scripts/observation_contract.py',
               'data/ingestion/observation-contract.json']
     files += ['packages/ingestion-runtime/dist/'+name+'.js' for name in (
-              'accounting', 'incremental-budget', 'reference-policy')]
+              'accounting', 'incremental-budget', 'reference-policy', 'benchmark-policy',
+              'reference-count', 'interpretation-provider')]
     code = {name: asset(read(plan.HERE.parent/name)) for name in files}
     inventory = dict(version=scoring.VERSION, exposed_only=True, originals=pins, rules=code,
         terms=asset(tariff), vectors={name:asset(body) for name,body in vectors.items()},
@@ -150,7 +151,7 @@ def simulated(complete, doc, metrics=None):
                        procedures=[complete['procedure']] if shared else []))
 
 
-def reconstruct(ref, by_doc):
+def reconstruct(ref, by_doc, metrics=None):
     """Bind model output to the enclosing task. Never trust a supplied label."""
     require(by_doc.keys()==ref.docs.keys(), 'Incomplete reply set')
     answer = dict(finished=True, claims=[], pages={}, held=[], unknowns={})
@@ -169,7 +170,7 @@ def reconstruct(ref, by_doc):
                     and string(page['kind']) in plan.TAGS, 'Repeated or invalid page')
             pages[str(i)] = plan.TAGS[page['kind']]
         for i,claim in enumerate(items(candidate['claims'],4096)):
-            expanded = dict(expand_claim(claim,candidate['contexts']), doc=doc)
+            expanded = calibration.grounded_view(doc, claim, candidate['contexts'], metrics)
             row = calibration.legacy_row(expanded)
             try:
                 valid_claim(row, ref.docs)
@@ -273,12 +274,12 @@ def variants(ref, complete):
     return tests
 
 
-def paired(ref, proposal, answers):
+def paired(ref, proposal, answers, metrics):
     reports = {}
     for model in plan.MODELS:
         tasks = [r for r in proposal['tasks'] if r['model']==model]
         by_doc = {r['doc']:answers[r['key']] for r in tasks}
-        result = reconstruct(ref, by_doc)
+        result = reconstruct(ref, by_doc, metrics)
         require(result['comparison']['counts']['eligible'] and not result['unrepresented'],
                 'Scripted legacy interchange failed')
         per_doc = {}
@@ -288,7 +289,8 @@ def paired(ref, proposal, answers):
             per_doc[doc] = dict(**asset(raw), pages=len(result['reconstructed']['pages'][doc]),
                 occurrences=len(hits), groups=len({ref.rows[r['match']]['spec'] for r in hits}),
                 unknowns=sum(r[0]==doc for r in result['reconstructed']['unknowns'].values()))
-        reports[model] = dict(result, documents=per_doc)
+        reports[model] = dict(result, documents=per_doc,
+                              pending_audit=calibration.pending_audit(ref,result,metrics))
     pairs = []
     for i, model in enumerate(plan.MODELS):
         for other in plan.MODELS[:i]:
@@ -338,7 +340,16 @@ def receipt(run, step):
                 'Incomplete metrics')
         pins[name] = asset(body)
     requests, proposal = plan.propose(assets, metrics, tariff)
+    counts = {key:value.encode() for key,value in proposal.pop('count_bodies').items()}
     pins['plan.json'] = stage('plan.json', encode(proposal),'prepare')
+    # Exercise the durable history as saved, separately from regeneration.
+    admission = parse(read(folder/'plan.json'))['admission']
+    replayed = plan.budget(dict(mode='replay',sequence=admission))
+    require(replayed['recognized_micro_usd']==admission['state']['spent']
+            and replayed['reservations']==admission['settled']
+            and not replayed['unresolved'] and not replayed['authorized_micro_usd'],
+            'Persisted benchmark simulation failed replay')
+    pins['financial-replay.json'] = stage('financial-replay.json', encode(replayed),'prepare')
     pins['preview.html'] = stage('preview.html', render(proposal,metrics),'prepare')
 
     def collection(name, artifacts, phase):
@@ -350,6 +361,7 @@ def receipt(run, step):
         return meta
 
     freeze = dict(preparation=pins, requests=collection('requests',requests,'prepare'),
+                  counts=collection('counts',counts,'prepare'),
                   comparison=scoring.VERSION, calibration=calibration.VERSION, observations=OBSERVATIONS,
                   protocol=plan.VERSION, live_authority=0, script='intercepted')
     frozen = stage('freeze.json', encode(freeze), 'prepare')
@@ -366,7 +378,7 @@ def receipt(run, step):
     sealed = stage('seal.json', encode(seal),'rehearse')
     replies = {key:read(folder/'replies'/(key+'.json')) for key in seal['replies']}
     require({k:asset(v) for k,v in replies.items()}==seal['replies'], 'Drift after seal')
-    results = paired(ref, proposal, replies)
+    results = paired(ref, proposal, replies, metrics)
     vectors = compare_vectors(ref, raw, cases, oracle)
     alternatives = variants(ref,complete)
     audit = calibration.calibrate(ref, parse(read(folder/'independent.json')), metrics, proposal,
