@@ -1,3 +1,4 @@
+import { registerPrintFace, printFace } from '../../src/pdf-print.js';
 import { createCanvas } from '@napi-rs/canvas';
 import { deflateSync } from 'node:zlib';
 import { controllerLayoutPdf } from './controller-layout-pdf.js';
@@ -6,6 +7,7 @@ import type { DiscoveryFinding, VisualRegion, VisualProposal } from '../../src/i
 // Independent artwork. Only the compressed RGB samples enter the PDF.
 // No text layer, image metadata, file name, legend alt text or hidden OCR.
 export function artwork(page: number) {
+  registerPrintFace();
   const canvas = createCanvas(1200, 900),
     g = canvas.getContext('2d');
   g.fillStyle = 'white';
@@ -15,7 +17,7 @@ export function artwork(page: number) {
     g.fillRect(x, y, w, h);
   };
   const label = (x: number, y: number, s: string, color = '#172c40', size = 34) => {
-    g.font = 'bold ' + size + 'px sans-serif';
+    g.font = 'bold ' + size + 'px ' + printFace;
     g.fillStyle = color;
     g.fillText(s, x, y);
   };

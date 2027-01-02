@@ -8,8 +8,7 @@ type Surface = { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D };
 // the finished display. The nontext render keeps obscuring images and fills,
 // so an unrelated dark mark in the same box cannot stand in for the glyph.
 export async function hiddenRuns(
-  pdf: PDFDocumentProxy,
-  page: PDFPageProxy,
+  rendering: () => Promise<{ pdf: PDFDocumentProxy; page: PDFPageProxy }>,
   ops: readonly number[],
   items: PositionedPdfItem[],
 ) {
@@ -32,6 +31,12 @@ export async function hiddenRuns(
   });
   if (!check) return unproven;
   try {
+    const { pdf, page } = await rendering();
+    // A standard-font outline can introduce its own dependencies. Filters
+    // must use exactly the operations being painted, never a shifted index.
+    const actual = (await page.getOperatorList()).fnArray;
+    if (actual.length !== ops.length || actual.some((code, i) => ops[i] !== code))
+      return new Set(items);
     // About 120 dpi for a letter sheet. Bound the three temporary passes
     // independently of extraction budgets. Never retain bitmaps in a job.
     const base = page.getViewport({ scale: 1 });

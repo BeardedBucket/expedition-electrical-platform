@@ -423,3 +423,22 @@ The administrator sets up one pinned pair in the intercepted host. The coordinat
 The renderedsupport and visual-premise-reconciliation entries bind visual observation and technical use separately. A charge comparison needs the actual rated output, model and class. Its current limit remains independent unless the shared column itself is contested. The PV string and tracker checks require correctly owned Voc. Check Isc as an independent numeric input even if both candidates fall below the receiver threshold. Preserve installation and fitted requirements independently. Test corruption, missing proof, sibling headers, partial clips, hidden text, contradictory limits, current requalification and selective restoration.
 
 Research recovery proofs live in scripts/test_reference_review.py and scripts/test_reference_inventory.py. Check local errors, common premises, multiple cited pages, marked and unmarked gaps, explicit coverage losses, receipt substitution and independent technical recovery. scripts/test_benchmark.py owns the exposed scoring mutations, alternate references and spend refusal. These have no product authority. Replay the sealed vectors and individual installed engineering cases separately.
+
+### Portable visible evidence
+
+The rendered support proof exercises two independent boundaries. A PDF's
+encoded layout supplies the model, row, class and publication imprint. The
+visible contribution of the same runs is checked in a separate local view
+with the locked PDF.js Standard 14 assets. Mixing the substitute font metrics
+into source geometry can change row grouping. Compare the operation sequence
+before filtering. Changed operations, missing ink, clips and masks still
+withhold the affected reading. Keep all three paint passes and thresholds.
+
+For raster originals, build both reference weights from the packaged
+Liberation Sans faces. A disconnected midline dash under an overhang can be
+segmented independently. Each component still has to match without a model
+dictionary. No character is supplied from the proposed answer. Exercise the
+same standard-font schedules, genuine raster, wrong column and blank cells
+on Windows and hosted Linux. Repeat with system font loading disabled. Record
+text visibility, preparation and rendered support separately. A passing
+platform cannot certify another host's fallback behavior.

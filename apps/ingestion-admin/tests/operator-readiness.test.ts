@@ -60,6 +60,8 @@ it('requires reinspection for changed intervention behavior even at unchanged pa
     'packages/ingestion/src/printed-lines.ts',
     'packages/ingestion/src/rendered-text.ts',
     'packages/ingestion/src/current-rendering.ts',
+    'packages/ingestion/src/pdf-print.ts',
+    'packages/ingestion/src/document-extraction.ts',
     'scripts/reference_queue.html',
     'scripts/operator-acceptance.ts',
     'docs/operator-acceptance.json',

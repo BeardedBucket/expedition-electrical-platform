@@ -1,3 +1,4 @@
+import { pdfPrintOptions } from './pdf-print.js';
 import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
 import { hiddenRuns } from './rendered-text.js';
@@ -208,6 +209,18 @@ export const extractPdfDocument = async (
       useWorkerFetch: false,
       verbosity: 0,
     });
+    // Preserve the original text geometry and replay selectors. Resolving a
+    // substitute font changes PDF.js ascent/descent and can regroup the table.
+    // Load a second view only for pages needing visible-ink verification.
+    let painted: ReturnType<typeof pdfjs.getDocument> | undefined;
+    const rendering = async (number: number) => {
+      painted ??= pdfjs.getDocument({
+        data: new Uint8Array(source.body.bytes),
+        ...pdfPrintOptions,
+      });
+      const pdf = await painted.promise;
+      return { pdf, page: await pdf.getPage(number) };
+    };
     try {
       const pdf = await loadingTask.promise;
       const diagnostics: ExtractionDiagnostic[] = [
@@ -366,7 +379,11 @@ export const extractPdfDocument = async (
             // retained geometry and source item links, never a fresh PDF parse.
             try {
               const operators = await page.getOperatorList();
-              const hidden = await hiddenRuns(pdf, page, operators.fnArray, positionedItems);
+              const hidden = await hiddenRuns(
+                () => rendering(pageNumber),
+                operators.fnArray,
+                positionedItems,
+              );
               if (hidden.size) {
                 // Preserve the source locator, ordinal and geometric slot.
                 // Dropping a cell would shift a neighbour into its column.
@@ -576,7 +593,11 @@ export const extractPdfDocument = async (
         extractor_version: '5.4.149',
       };
     } finally {
-      await loadingTask.destroy();
+      try {
+        await painted?.destroy();
+      } finally {
+        await loadingTask.destroy();
+      }
     }
   } catch (error) {
     const diagnostic = toDiagnostic(

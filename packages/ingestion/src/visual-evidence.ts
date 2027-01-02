@@ -1,3 +1,4 @@
+import { pdfPrintOptions } from './pdf-print.js';
 import { createHash } from 'node:crypto';
 import { printedLines } from './printed-lines.js';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -117,8 +118,7 @@ export async function visualPage(
   const c = retainedPdf(p, capture);
   const task = pdfjs.getDocument({
     data: Uint8Array.from(c.source!.body.bytes),
-    useWorkerFetch: false,
-    isEvalSupported: false,
+    ...pdfPrintOptions,
     stopAtErrors: true,
     verbosity: 0,
   });
